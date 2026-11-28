@@ -4,7 +4,6 @@ The state machine remains authoritative in F03. F04 never transitions it.
 """
 from __future__ import annotations
 
-import json
 import logging
 import re
 import time
@@ -201,11 +200,12 @@ def literal_history_coverage(question: str, spans: list[str]) -> bool:
             if i and q[cursor] in ("و", "and") and piece[0] != q[cursor]:
                 cursor += 1
             actual = q[cursor:cursor+len(piece)]
-            if actual != piece:
-                # Arabic conjunction can be copied or omitted at a span boundary.
-                if not (i and actual and actual[0] == "و" + piece[0]
-                        and actual[1:] == piece[1:]):
-                    break
+            # Arabic conjunction can be copied or omitted at a span boundary.
+            if actual != piece and not (
+                i and actual and actual[0] == "و" + piece[0]
+                and actual[1:] == piece[1:]
+            ):
+                break
             cursor += len(piece)
         else:
             if cursor == len(q):

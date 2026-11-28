@@ -1,9 +1,11 @@
 """N safety floor: explicit negative tests and natural whole reply preservation."""
 import pytest
 from fastapi import HTTPException
-from test_f04_core import FakeRepo, FakeModel
-from test_f04_general import result, part, question
+from test_f04_core import FakeModel, FakeRepo
+from test_f04_general import part, question, result
+
 from app.ai.f04.service import ChatService, literal_history_coverage
+
 
 @pytest.mark.parametrize('question_text,spans,expected', [
     ('الكحة بدأت امتى والنفس السريع بدأ امتى؟',['الكحة بدأت امتى','النفس السريع بدأ امتى'],True),
