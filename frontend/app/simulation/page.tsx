@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
 type Phase =
@@ -23,6 +23,36 @@ type SimulationSession = {
   is_paused?: boolean;
 };
 
+// F04_FRONTEND_INTEGRATION_V1: approved F02 -> F03 pinned session -> F04 messages.
+type PublishedCase = {
+  case_id: string;
+  version_number: number;
+  title: string;
+  specialty: string;
+  difficulty?: string;
+};
+
+type PublishedCasesResponse = {
+  items: PublishedCase[];
+  has_more: boolean;
+};
+
+type StoredMessage = {
+  role: "student" | "patient";
+  content: string;
+};
+
+type PatientChatResponse = {
+  reply: string;
+};
+
+const sessionStorageKey = (userId: string) => `ya-dok:f04:session:${userId}`;
+const toChatMessages = (saved: StoredMessage[]): ChatMessage[] =>
+  saved.map((message) => ({
+    role: message.role === "student" ? "doctor" : "patient",
+    content: message.content,
+  }));
+
 const PHASES: { id: Phase; label: string }[] = [
   { id: "introduction", label: "Introduction" },
   { id: "history_taking", label: "Medical History" },
@@ -31,27 +61,6 @@ const PHASES: { id: Phase; label: string }[] = [
   { id: "diagnosis_and_plan", label: "Diagnosis & Treatment" },
   { id: "completed", label: "Completed" },
 ];
-
-const SAMPLE_CASE = {
-  patient: {
-    name: "مريض تجريبي",
-    age: 35,
-    sex: "male",
-  },
-  chief_complaint: "ألم في البطن بقاله يومين",
-  history: {
-    symptoms: "ألم في البطن بدأ من يومين",
-    duration: "يومين",
-    associated_symptoms: [],
-    medical_history: [],
-    medications: [],
-    allergies: [],
-  },
-  physical_examination: {},
-  investigations: {},
-  diagnosis: "مثال تعليمي فقط - غير محدد",
-  treatment_plan: "مثال تعليمي فقط - يُحدد حسب الحالة",
-};
 
 const PHASE_DESCRIPTIONS: Record<Phase, string> = {
   introduction:
@@ -73,6 +82,14 @@ function getErrorMessage(data: unknown): string {
     const value = data as Record<string, unknown>;
 
     if (typeof value.detail === "string") return value.detail;
+    if (value.detail && typeof value.detail === "object") {
+      const detail = value.detail as Record<string, unknown>;
+      if (typeof detail.message === "string") {
+        return typeof detail.code === "string"
+          ? `${detail.code}: ${detail.message}`
+          : detail.message;
+      }
+    }
     if (typeof value.message === "string") return value.message;
     if (typeof value.error === "string") return value.error;
   }
@@ -106,9 +123,10 @@ function getResponseText(data: unknown): string {
 }
 
 export default function SimulationPage() {
-  const [caseJson, setCaseJson] = useState(
-    JSON.stringify(SAMPLE_CASE, null, 2),
-  );
+  const [publishedCases, setPublishedCases] = useState<PublishedCase[]>([]);
+  const [selectedCaseCode, setSelectedCaseCode] = useState("");
+  const [restoring, setRestoring] = useState(true);
+  const [authUserId, setAuthUserId] = useState<string | null>(null);
 
   const [session, setSession] = useState<SimulationSession | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -129,7 +147,12 @@ export default function SimulationPage() {
   ).replace(/\/+$/, "");
 
   const apiRequest = useCallback(
-    async (path: string, method = "GET", body?: unknown) => {
+    async (
+      path: string,
+      method = "GET",
+      body?: unknown,
+      extraHeaders?: Record<string, string>,
+    ) => {
       const supabase = createClient();
 
       const {
@@ -144,12 +167,13 @@ export default function SimulationPage() {
       }
 
       const response = await fetch(
-        `${apiBase}/api/v1/simulation${path}`,
+        `${apiBase}/api/v1${path.startsWith("/cases") ? "" : "/simulation"}${path}`,
         {
           method,
           headers: {
             Authorization: `Bearer ${authSession.access_token}`,
             "Content-Type": "application/json",
+            ...extraHeaders,
           },
           ...(body !== undefined
             ? { body: JSON.stringify(body) }
@@ -178,6 +202,84 @@ export default function SimulationPage() {
     },
     [apiBase],
   );
+
+  // Startup: use the same backend access control for restored sessions.
+  // Store only the session ID locally; never persist medical messages in the browser.
+  useEffect(() => {
+    let active = true;
+
+    async function initialize() {
+      try {
+        const supabase = createClient();
+        const { data, error: authError } = await supabase.auth.getSession();
+        const userId = data.session?.user.id;
+        if (authError || !userId) {
+          throw new Error("Sign in to load published cases and sessions.");
+        }
+        if (!active) return;
+        setAuthUserId(userId);
+
+        const allCases: PublishedCase[] = [];
+        let offset = 0;
+        // Fetch only public listing metadata, never private blueprints.
+        for (let page = 0; page < 20; page += 1) {
+          const list = (await apiRequest(
+            `/cases?limit=50&offset=${offset}`,
+          )) as PublishedCasesResponse;
+          if (!Array.isArray(list.items)) {
+            throw new Error("Case listing response is invalid.");
+          }
+          allCases.push(...list.items);
+          if (!list.has_more || list.items.length === 0) break;
+          offset += list.items.length;
+        }
+        if (!active) return;
+        setPublishedCases(allCases);
+        setSelectedCaseCode((current) => current || allCases[0]?.case_id || "");
+
+        const rememberedId = window.localStorage.getItem(sessionStorageKey(userId));
+        if (rememberedId) {
+          try {
+            const restored = (await apiRequest(
+              `/sessions/${encodeURIComponent(rememberedId)}`,
+            )) as SimulationSession;
+            if (!restored?.session_id) throw new Error("Invalid restored session.");
+            const history = (await apiRequest(
+              `/sessions/${encodeURIComponent(rememberedId)}/messages?limit=100`,
+            )) as StoredMessage[];
+            if (!Array.isArray(history)) {
+              throw new Error("Saved chat response is invalid.");
+            }
+            if (!active) return;
+            setSession(restored);
+            setMessages(toChatMessages(history));
+          } catch (err) {
+            // Clear stale/forbidden sessions only; don't hide temporary network errors.
+            if (err instanceof Error && /^HTTP 404:/.test(err.message)) {
+              window.localStorage.removeItem(sessionStorageKey(userId));
+            } else {
+              throw err;
+            }
+          }
+        }
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "Unable to load simulation.");
+      } finally {
+        if (active) setRestoring(false);
+      }
+    }
+
+    void initialize();
+    return () => { active = false; };
+  }, [apiRequest]);
+
+  function returnToCaseSelection() {
+    if (authUserId) window.localStorage.removeItem(sessionStorageKey(authUserId));
+    setSession(null);
+    setMessages([]);
+    setResultLog([]);
+    setError("");
+  }
 
   async function runAction(action: () => Promise<void>) {
     if (actionLock.current) return;
@@ -225,38 +327,25 @@ export default function SimulationPage() {
   }
 
   async function startSimulation() {
+    if (!selectedCaseCode) {
+      setError("Select an approved published case first.");
+      return;
+    }
+
     await runAction(async () => {
-      let parsedCase: unknown;
-
-      try {
-        parsedCase = JSON.parse(caseJson);
-      } catch {
-        throw new Error("The case data is not valid JSON.");
-      }
-
-      if (
-        !parsedCase ||
-        typeof parsedCase !== "object" ||
-        Array.isArray(parsedCase)
-      ) {
-        throw new Error("The case data must be a JSON object.");
-      }
-
-      const data = (await apiRequest("/sessions", "POST", {
-        case_data: parsedCase,
+      const created = (await apiRequest("/sessions/from-case", "POST", {
+        case_code: selectedCaseCode,
+        mode: "training",
       })) as SimulationSession;
-
-      if (!data?.session_id) {
+      if (!created?.session_id) {
         throw new Error("The backend did not return a session ID.");
       }
 
-      setSession(data);
-      setMessages([
-        {
-          role: "system",
-          content: "The simulation session started successfully.",
-        },
-      ]);
+      setSession(created);
+      if (authUserId) {
+        window.localStorage.setItem(sessionStorageKey(authUserId), created.session_id);
+      }
+      setMessages([]);
       setResultLog([]);
       setDiagnosis("");
       setTreatmentPlan("");
@@ -268,31 +357,29 @@ export default function SimulationPage() {
 
   async function sendQuestion() {
     if (!question.trim()) return;
-
-    if (
-      !requirePhase(
-        "history_taking",
-        "Patient questions are only available during the medical history phase. Move to the appropriate phase first.",
-      )
-    ) {
-      return;
-    }
+    if (!requirePhase(
+      "history_taking",
+      "Patient questions are available in the Medical History phase only.",
+    )) return;
 
     const submittedQuestion = question.trim();
-
     await runAction(async () => {
-      const data = await apiRequest(
-        `/sessions/${session!.session_id}/patient-question`,
+      const data = (await apiRequest(
+        `/sessions/${session!.session_id}/messages`,
         "POST",
-        { question: submittedQuestion },
-      );
-
+        {
+          client_message_id: crypto.randomUUID(),
+          content: submittedQuestion,
+        },
+      )) as PatientChatResponse;
+      if (typeof data?.reply !== "string" || !data.reply.trim()) {
+        throw new Error("The AI patient returned an invalid response.");
+      }
       setMessages((current) => [
         ...current,
         { role: "doctor", content: submittedQuestion },
-        { role: "patient", content: getResponseText(data) },
+        { role: "patient", content: data.reply },
       ]);
-
       setQuestion("");
     });
   }
@@ -316,6 +403,7 @@ export default function SimulationPage() {
         `/sessions/${session!.session_id}/examinations`,
         "POST",
         { examination_name: name },
+        { "Idempotency-Key": crypto.randomUUID() },
       );
 
       setResultLog((current) => [
@@ -346,6 +434,7 @@ export default function SimulationPage() {
         `/sessions/${session!.session_id}/investigations`,
         "POST",
         { investigation_name: name },
+        { "Idempotency-Key": crypto.randomUUID() },
       );
 
       setResultLog((current) => [
@@ -386,6 +475,7 @@ export default function SimulationPage() {
         `/sessions/${session.session_id}/phase`,
         "POST",
         { phase: nextPhase.id },
+        { "Idempotency-Key": crypto.randomUUID() },
       )) as Partial<SimulationSession>;
 
       // Use the phase returned by the backend when available.
@@ -446,6 +536,7 @@ export default function SimulationPage() {
           diagnosis: diagnosis.trim(),
           treatment_plan: treatmentPlan.trim(),
         },
+        { "Idempotency-Key": crypto.randomUUID() },
       );
 
       setResultLog((current) => [
@@ -469,6 +560,8 @@ export default function SimulationPage() {
       await apiRequest(
         `/sessions/${session.session_id}/complete`,
         "POST",
+        undefined,
+        { "Idempotency-Key": crypto.randomUUID() },
       );
 
       setSession((current) =>
@@ -529,6 +622,14 @@ export default function SimulationPage() {
               <span className="font-mono font-semibold">
                 {session.session_id.slice(0, 8)}
               </span>
+              <button
+                type="button"
+                disabled={loading || restoring}
+                onClick={returnToCaseSelection}
+                className="ml-4 text-xs font-semibold text-[#397253] underline disabled:opacity-50"
+              >
+                Change case
+              </button>
             </div>
           )}
         </header>
@@ -555,61 +656,45 @@ export default function SimulationPage() {
           <section className="rounded-2xl border border-[#DFE8DC] bg-white p-5 shadow-sm sm:p-8">
             <div className="max-w-3xl">
               <span className="rounded-full bg-[#ECF3EB] px-3 py-1.5 text-xs font-semibold text-[#397253]">
-                New Session
+                Published Cases
               </span>
-
-              <h2 className="mt-5 text-xl font-bold">
-                Start with a Medical Case
-              </h2>
-
+              <h2 className="mt-5 text-xl font-bold">Start with an approved case</h2>
               <p className="mt-2 text-sm leading-7 text-[#718174]">
-                Paste the case data in JSON format. You can use the sample
-                below for testing or replace it with case data from the case
-                management system.
+                Choose an available published clinical case. The session uses its
+                approved, pinned version; students cannot upload or modify case facts.
               </p>
             </div>
-
-            <div className="mt-6">
-              <div className="mb-2 flex items-center justify-between gap-3">
-                <label
-                  htmlFor="case-json"
-                  className="text-sm font-semibold"
-                >
-                  Medical Case Data
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCaseJson(JSON.stringify(SAMPLE_CASE, null, 2))
-                  }
-                  className="text-xs font-semibold text-[#397253] underline"
-                >
-                  Restore Example
-                </button>
-              </div>
-
-              <textarea
-                id="case-json"
-                value={caseJson}
-                onChange={(event) => setCaseJson(event.target.value)}
-                spellCheck={false}
-                className="min-h-[320px] w-full rounded-xl border border-[#DDE6DA] bg-[#FAFCF9] p-4 font-mono text-sm leading-6 outline-none focus:border-[#6A9A75] focus:ring-2 focus:ring-[#6A9A75]/15"
-              />
+            <div className="mt-6 max-w-2xl">
+              <label htmlFor="published-case" className="mb-2 block text-sm font-semibold">
+                Medical Case
+              </label>
+              <select
+                id="published-case"
+                value={selectedCaseCode}
+                onChange={(event) => setSelectedCaseCode(event.target.value)}
+                disabled={loading || restoring || publishedCases.length === 0}
+                className="w-full rounded-xl border border-[#DDE6DA] bg-white p-3 text-sm outline-none focus:border-[#6A9A75]"
+              >
+                {publishedCases.length === 0 && (
+                  <option value="">{restoring ? "Loading cases..." : "No published cases available"}</option>
+                )}
+                {publishedCases.map((item) => (
+                  <option key={`${item.case_id}-${item.version_number}`} value={item.case_id}>
+                    {item.title} — {item.specialty} (v{item.version_number})
+                  </option>
+                ))}
+              </select>
             </div>
-
             <button
               type="button"
               onClick={startSimulation}
-              disabled={loading}
+              disabled={loading || restoring || !selectedCaseCode || !authUserId}
               className="mt-5 rounded-xl bg-[#153E32] px-6 py-3 text-sm font-bold text-white transition hover:bg-[#245440] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {loading ? "Starting session..." : "Start Simulation"}
             </button>
-
             <p className="mt-4 text-xs leading-6 text-[#87958A]">
-              This sample is for technical integration testing only; it is not
-              a verified medical case or a treatment recommendation.
+              Training simulation only. Case publication is controlled by the clinical review workflow.
             </p>
           </section>
         ) : (
@@ -735,7 +820,7 @@ export default function SimulationPage() {
                       value={question}
                       onChange={(event) => setQuestion(event.target.value)}
                       placeholder="Example: When did the pain start?"
-                      maxLength={3000}
+                      maxLength={1000}
                       disabled={
                         loading || currentPhase !== "history_taking"
                       }

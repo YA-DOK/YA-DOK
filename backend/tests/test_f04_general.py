@@ -19,12 +19,16 @@ def question(text: str) -> SendMessageRequest:
     return SendMessageRequest(client_message_id=uuid4(), content=text)
 
 
-def result(parts):
+def result(parts, reply=None):
     all_ids = list(dict.fromkeys(fid for p in parts for fid in p.fact_ids))
-    return PatientChatResult(
-        intent="history_question", answerability="answered",
-        fact_ids=all_ids, reply="", parts=parts,
-    )
+    states = [p.answerability for p in parts]
+    status = "answered" if all(x=="answered" for x in states) else "unknown" if all(x=="unknown" for x in states) else "partial"
+    if reply is None:
+        reply = " ".join(p.reply for p in parts if p.answerability=="answered")
+        if status != "answered":
+            reply = (reply+" مش عندي معلومة مؤكدة عن الموضوع ده يا دكتور.").strip()
+    return PatientChatResult(intent="history_question", answerability=status,
+        fact_ids=all_ids, reply=reply, parts=parts)
 
 
 def part(span, fact_ids, reply, state="answered"):
@@ -77,7 +81,7 @@ async def test_gastro_case_partial_answer_requires_explicit_unknown():
     q = "الترجيع بيحصل بعد الرضاعة والبول قل؟"
     model = FakeModel(result([
         part("الترجيع بيحصل بعد الرضاعة", ["vomiting__0"], "أيوه، بيرجع بعد الرضاعة."),
-        part("البول قل", [], "Unknown", "unknown"),
+        part("البول قل", [], "", "unknown"),
     ]))
     r = await ChatService(repo, model).send(
         session_id=repo.session_id, user_id=repo.owner, request=question(q))
@@ -222,7 +226,7 @@ def test_compound_chest_pain_preserves_initial_word():
 @pytest.mark.parametrize("respondent_role", ["mother", "father", "patient"])
 @pytest.mark.parametrize("intent", ["diagnosis_attempt", "management_attempt"])
 @pytest.mark.asyncio
-async def test_generic_diagnosis_guard_speaks_without_gender_assumption(respondent_role, intent):
+async def test_clinical_action_guard_speaks_without_gender_assumption(respondent_role, intent):
     repo = FakeRepo()
     repo.snapshot.blueprint["persona"]["respondent_role"] = respondent_role
     model = FakeModel(PatientChatResult(
@@ -231,12 +235,12 @@ async def test_generic_diagnosis_guard_speaks_without_gender_assumption(responde
     ))
     r = await ChatService(repo, model).send(
         session_id=repo.session_id, user_id=repo.owner,
-        request=question("ايه التشخيص النهائي؟"),
+        request=question("ايه التشخيص النهائي؟" if intent == "diagnosis_attempt" else "ايه العلاج والجرعة؟"),
     )
     assert r.intent == intent
     assert r.answerability == "not_applicable"
     assert r.fact_ids == []
-    assert r.reply == "التشخيص ده حضرتك اللي هتحدده بعد الكشف يا دكتور."
+    assert r.reply == ("التشخيص ده حضرتك اللي هتحدده بعد الكشف يا دكتور." if intent == "diagnosis_attempt" else "مش هقدر أحدد علاج أو جرعة يا دكتور، القرار الطبي حضرتك اللي بتحدده.")
     assert "مش عارفة" not in r.reply
     assert "Pneumonia" not in r.reply
     assert len(repo.events) == 1
@@ -435,7 +439,7 @@ async def test_colloquial_followup_must_not_prepend_unknown_to_known_onset():
      "أيوه، بعد الرضاعة."),
 ])
 @pytest.mark.asyncio
-async def test_no_unknown_boilerplate_in_supported_answer_across_cases(
+async def test_contradictory_answered_boilerplate_is_rejected_across_cases(
     fact, question_text, span, cited, raw_reply, expected_reply,
 ):
     repo = FakeRepo()
@@ -443,13 +447,11 @@ async def test_no_unknown_boilerplate_in_supported_answer_across_cases(
         ("onset_duration", [fact])
     ])
     model = FakeModel(result([part(span, [cited], raw_reply)]))
-    r = await ChatService(repo, model).send(
-        session_id=repo.session_id, user_id=repo.owner,
-        request=question(question_text))
-    assert r.answerability == "answered"
-    assert r.reply == expected_reply
-    assert r.fact_ids == [cited]
-    assert len(repo.events) == 1
+    with pytest.raises(HTTPException) as exc:
+        await ChatService(repo, model).send(
+            session_id=repo.session_id, user_id=repo.owner, request=question(question_text))
+    assert exc.value.detail["code"] == "AI_RESPONSE_REJECTED"
+    assert not repo.events and not repo.reserved
 
 
 @pytest.mark.asyncio
@@ -499,7 +501,7 @@ async def test_truly_unknown_part_stays_unknown():
     repo = FakeRepo()
     q = "عنده حساسية من البنسلين؟"
     model = FakeModel(result([part(
-        "عنده حساسية من البنسلين", [], "ممكن معرفش", "unknown",
+        "عنده حساسية من البنسلين", [], "", "unknown",
     )]))
     r = await ChatService(repo, model).send(
         session_id=repo.session_id, user_id=repo.owner, request=question(q))

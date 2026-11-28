@@ -39,6 +39,91 @@ def available(session_id: str, user: CurrentUser, search: str = ""):
     return clinical_options(_owned_session(session_id,user),search)
 
 
+def build_patient_summary(session) -> dict:
+    """Allowlist from the authenticated session snapshot; never expose blueprint or findings."""
+    data = session.case_data if isinstance(session.case_data, dict) else {}
+    patient = data.get("patient") if isinstance(data.get("patient"), dict) else {}
+    persona = data.get("persona") if isinstance(data.get("persona"), dict) else {}
+    meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+
+    def safe_text(value):
+        return value[:160] if isinstance(value, str) and value.strip() else None
+
+    def safe_number(value):
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+    age = safe_number(patient.get("age_months"))
+    weight = safe_number(patient.get("weight_kg"))
+    return {
+        "display_name": safe_text(patient.get("display_name")),
+        "age_months": int(age) if age is not None and 0 <= age <= 1440 else None,
+        "sex": safe_text(patient.get("sex")),
+        "weight_kg": weight if weight is not None and 0 < weight < 400 else None,
+        "respondent_role": safe_text(persona.get("respondent_role")),
+        "short_brief": safe_text(meta.get("short_brief")),
+    }
+
+
+@router.get("/{session_id}/patient-summary")
+def patient_summary(session_id: str, user: CurrentUser):
+    return build_patient_summary(_owned_session(session_id, user))
+
+
+# V3: learner-visible baseline vital signs, independently from examination requests.
+# This is intentionally limited to structured vital fields and session ownership.
+_VITAL_ALIASES = {
+    "HR": {"heartrate", "pulserate", "pulse", "hr"},
+    "RR": {"respiratoryrate", "respirationrate", "rr"},
+    "Temp": {"temperature", "bodytemperature", "temp"},
+    "BP": {"bloodpressure", "bp"},
+    "SpO₂": {"oxygensaturation", "spo2", "o2saturation"},
+}
+_VITAL_UNITS = {"HR": "bpm", "RR": "/min", "Temp": "°C", "BP": "mmHg", "SpO₂": "%"}
+
+
+def build_baseline_vitals(session) -> dict[str, dict[str, str]]:
+    """Strict allowlist: no private narrative, diagnosis, or investigation results."""
+    import math
+    import re
+
+    case = session.case_data if isinstance(session.case_data, dict) else {}
+    items = case.get("exam_items")
+    if not isinstance(items, list):
+        return {}
+    output: dict[str, dict[str, str]] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("type", "")).lower() != "vital" and str(item.get("system", "")).lower() not in ("vitals", "vital_signs"):
+            continue
+        labels = (item.get("id"), item.get("label"))
+        normalized = {re.sub(r"[^a-z0-9]", "", s.lower().replace("₂", "2")) for s in labels if isinstance(s, str)}
+        key = next((code for code, aliases in _VITAL_ALIASES.items() if normalized & aliases), None)
+        if not key or key in output:
+            continue
+        value = item.get("value")
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)):
+            if not math.isfinite(value):
+                continue
+            value = str(value)
+        elif isinstance(value, str):
+            # Structured measurements only; never pass through free-text findings.
+            value = value.strip()
+            if not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,2})?(?:/[0-9]{1,3})?", value):
+                continue
+        else:
+            continue
+        output[key] = {"value": value, "unit": _VITAL_UNITS[key]}
+    return output
+
+
+@router.get("/{session_id}/baseline-vitals")
+def baseline_vitals(session_id: str, user: CurrentUser):
+    return build_baseline_vitals(_owned_session(session_id, user))
+
+
 @router.get("/{session_id}/clinical-review")
 def review_completed_session(session_id: str, user: CurrentUser):
     from app.feature05.clinical_review import build_clinical_review

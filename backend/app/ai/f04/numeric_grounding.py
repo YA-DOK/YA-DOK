@@ -26,9 +26,10 @@ _AR_UNITS = {
     "اربعتاشر": 14, "خمستاشر": 15, "ستاشر": 16, "سبعتاشر": 17,
     "تمنتاشر": 18, "تسعتاشر": 19, "عشرين": 20,
 }
-# Avoid parsing 'one' inside another word. A missing unit is intentionally
-# tolerated, because clinical questions can ask about any quantity.
-_NUM = re.compile(r"(?<!\w)\d+(?:[.,]\d+)?(?!\w)")
+# Extract the whole numeral even when adjacent to a letter or unit.
+# The former word boundaries could skip the integral part of an Arabic decimal.
+# This deliberately also screens digits in alphanumeric tokens.
+_NUM = re.compile(r"\d+(?:[.,]\d+)?")
 _WORD = re.compile(r"(?<!\w)[\w-]+(?!\w)", re.UNICODE)
 
 
@@ -50,7 +51,10 @@ def explicit_numbers(text: str) -> set[str]:
 
     words = [_strip_arabic(w) for w in _WORD.findall(text.replace("-", " "))]
     for i, word in enumerate(words):
-        if word in _EN_UNITS:
+        if word == "once":
+            # Common occurrence-count expression; lexical, not semantic evidence.
+            values.add("1")
+        elif word in _EN_UNITS:
             values.add(str(_EN_UNITS[word]))
         elif word in _EN_TENS:
             value = _EN_TENS[word]
