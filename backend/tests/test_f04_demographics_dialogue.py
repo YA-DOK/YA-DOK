@@ -25,8 +25,8 @@ def q(text):
 def single(span, text, ids, state="answered"):
     return PatientChatResult(
         intent="history_question", answerability=state, fact_ids=ids,
-        reply="", parts=[QuestionPart(span=span, answerability=state,
-                                       fact_ids=ids, reply=text)],
+        reply=text, parts=[QuestionPart(span=span, answerability=state,
+                                       fact_ids=ids, reply=text if state=="answered" else "")],
     )
 
 
@@ -90,7 +90,7 @@ def test_independent_questions_still_split():
 async def test_undocumented_sputum_quality_is_unknown_once():
     repo = FakeRepo()  # cough dry in this baseline -> remove evidence for sputum quality
     repo.snapshot.blueprint["history_items"][1]["facts"] = ["Child coughs frequently."]
-    model = FakeModel(single("ببلغم ولا ناشفة", "No reliable detail", [], "unknown"))
+    model = FakeModel(single("ببلغم ولا ناشفة", "مش عندي معلومة عن نوع الكحة.", [], "unknown"))
     result = await ChatService(repo, model).send(
         session_id=repo.session_id, user_id=repo.owner,
         request=q("ببلغم ولا ناشفة؟"))
@@ -103,10 +103,10 @@ async def test_undocumented_sputum_quality_is_unknown_once():
 async def test_two_unknown_questions_are_not_repetitive():
     repo = FakeRepo()
     model = FakeModel(PatientChatResult(
-        intent="history_question", answerability="unknown", fact_ids=[], reply="",
+        intent="history_question", answerability="unknown", fact_ids=[], reply="مش عندي معلومة عن الشخير أو الدوخة.",
         parts=[
-            QuestionPart(span="بتشخر", answerability="unknown", fact_ids=[], reply="none"),
-            QuestionPart(span="بيجيلها دوخة", answerability="unknown", fact_ids=[], reply="none"),
+            QuestionPart(span="بتشخر", answerability="unknown", fact_ids=[], reply=""),
+            QuestionPart(span="بيجيلها دوخة", answerability="unknown", fact_ids=[], reply=""),
         ],
     ))
     result = await ChatService(repo, model).send(
@@ -116,13 +116,16 @@ async def test_two_unknown_questions_are_not_repetitive():
     assert result.answerability == "unknown"
 
 
-def test_gender_and_social_policy_is_general_and_explicit():
-    assert "patient_sex" in SYSTEM_POLICY
-    assert "respondent_role" in SYSTEM_POLICY
-    assert "اديته" in SYSTEM_POLICY and "اديتها" in SYSTEM_POLICY
-    assert "professional" in SYSTEM_POLICY
-    assert "harassment" in SYSTEM_POLICY
-    assert "history_facts and demographic_facts" in SYSTEM_POLICY
+def test_grounded_persona_policy_and_data_contract():
+    # S is frozen; verify actual supplied persona and demographics, not old prose.
+    projection = project_history(FakeRepo().snapshot.blueprint)
+    data = json.loads(projection.as_prompt_data())
+    assert data["patient_sex"] == "male"
+    assert data["caregiver"] == "mother"
+    assert "including demographics" in SYSTEM_POLICY
+    assert "in character" in SYSTEM_POLICY
+    assert "never invent information" in SYSTEM_POLICY
+    assert "history_facts" in data and "demographic_facts" in data
 
 
 @pytest.mark.asyncio

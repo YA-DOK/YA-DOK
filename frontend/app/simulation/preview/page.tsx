@@ -1,21 +1,41 @@
 "use client";
 
-import F05ClinicalWorkspace from "@/components/simulation/F05ClinicalWorkspace";
 import F05ClinicalReview from "@/components/simulation/F05ClinicalReview";
+import F05ClinicalWorkspace from "@/components/simulation/F05ClinicalWorkspace";
 import type { F03Session } from "@/lib/simulation/f03-live";
-import Link from "next/link";
+import { f03Live, type F05PatientSummary } from "@/lib/simulation/f03-live";
 import { useF03Session } from "@/lib/simulation/use-f03-session";
-import { createClient } from "@/lib/supabase/client";
 import { useF04PatientChat } from "@/lib/simulation/use-f04-patient-chat";
+import { createClient } from "@/lib/supabase/client";
+import Link from "next/link";
 
-import { useEffect, useRef, useState } from "react";
 import {
-  Activity, ClipboardList, FlaskConical, HeartPulse,
-  Image as ImageIcon, Lightbulb, Menu, MessageCircle,
-  Mic, Pause, Play, Send, Stethoscope, Thermometer,
-  UserRound, X, Clock3, ChevronRight,
-  Volume2, CheckCircle2, GraduationCap, ClipboardCheck, LayoutDashboard,
+  Activity,
+  Bell,
+  CalendarDays,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ClipboardList,
+  Clock3,
+  FlaskConical,
+  Globe2,
+  GraduationCap,
+  HeartPulse,
+  Home,
+  Image as ImageIcon,
+  LayoutDashboard,
+  Menu, MessageCircle,
+  Mic,
+  Moon,
+  Pause, Play, Send, Stethoscope,
+  Sun,
+  Thermometer,
+  UserRound,
+  Volume2, VolumeX,
+  X
 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 const styles = {
   "activeTool": "ydokpreview_activeTool",
   "assistantArea": "ydokpreview_assistantArea",
@@ -179,6 +199,29 @@ export default function SimulationPreview() {
   const [sceneLoaded, setSceneLoaded] = useState(false);
   const [diagnosisText, setDiagnosisText] = useState("");
   const [planText, setPlanText] = useState("");
+  const [patientOpen, setPatientOpen] = useState(false);
+  const [vitalsOpen, setVitalsOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [seenActivity, setSeenActivity] = useState(0);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [language, setLanguage] = useState<"en" | "ar">("en");
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [patientInfo, setPatientInfo] = useState<F05PatientSummary | null>(null);
+  const [patientInfoError, setPatientInfoError] = useState("");
+  const [baselineVitals, setBaselineVitals] = useState<Record<string, { value: string; unit: string }>>({});
+  const [baselineVitalsError, setBaselineVitalsError] = useState("");
+  const [animatedReply, setAnimatedReply] = useState<{ id: string; text: string } | null>(null);
+  const [shownReplyChars, setShownReplyChars] = useState(0);
+  const awaitingReplyCountRef = useRef<number | null>(null);
+  const replySoundPlayedRef = useRef("");
+  const [voiceError, setVoiceError] = useState("");
+  const [recording, setRecording] = useState(false);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const audioRef = useRef<AudioContext | null>(null);
+  const enteredRef = useRef("");
+  const endedRef = useRef("");
+  const tickedRef = useRef(-1);
 
   // F04_PREVIEW_CHAT_V07: patient chat belongs to the current F03 session.
   const sessionId = liveSession?.session_id;
@@ -233,6 +276,10 @@ export default function SimulationPreview() {
       setToolsOpen(false);
       setToolPanelOpen(false);
       setChatOpen(false);
+      setPatientOpen(false);
+      setVitalsOpen(false);
+      setNotificationsOpen(false);
+      setProfileOpen(false);
     };
 
     window.addEventListener("keydown", onKeyDown);
@@ -243,12 +290,162 @@ export default function SimulationPreview() {
 
 
 
+  const tr = (en: string, ar: string) => language === "ar" ? ar : en;
+
+  // Theme/language/audio settings are local UI preferences, not part of the clinical session.
+  useEffect(() => {
+    try {
+      const savedLanguage = localStorage.getItem("yadok:simulation:lang");
+      const savedTheme = localStorage.getItem("yadok:simulation:theme");
+      const savedSound = localStorage.getItem("yadok:simulation:sound");
+      if (savedLanguage === "ar" || savedLanguage === "en") setLanguage(savedLanguage);
+      if (savedTheme === "light" || savedTheme === "dark") setTheme(savedTheme);
+      if (savedSound === "off") setSoundEnabled(false);
+    } catch { /* Storage can be disabled by user settings. */ }
+  }, []);
+
+  function chooseLanguage(value: "en" | "ar") {
+    setLanguage(value);
+    try { localStorage.setItem("yadok:simulation:lang", value); } catch { /* optional */ }
+  }
+  function chooseTheme(value: "dark" | "light") {
+    setTheme(value);
+    try { localStorage.setItem("yadok:simulation:theme", value); } catch { /* optional */ }
+  }
+  function chooseSound(value: boolean) {
+    setSoundEnabled(value);
+    try { localStorage.setItem("yadok:simulation:sound", value ? "on" : "off"); } catch { /* optional */ }
+  }
+
+  // Public, authenticated, session-owned patient demographics only. Never fetch a raw blueprint.
+  useEffect(() => {
+    if (!sessionId) { setPatientInfo(null); return; }
+    let cancelled = false;
+    setPatientInfo(null);
+    setPatientInfoError("");
+    void f03Live.patientSummary(sessionId).then((info) => {
+      if (!cancelled) setPatientInfo(info);
+    }).catch((error: unknown) => {
+      if (!cancelled) setPatientInfoError(error instanceof Error ? error.message : "Patient information unavailable.");
+    });
+    return () => { cancelled = true; };
+  }, [sessionId]);
+
+  // Baseline vitals are exposed by an authenticated, session-owned, vitals-only API.
+  // The server does not mark any clinical examination as requested for this display.
+  useEffect(() => {
+    if (!sessionId) { setBaselineVitals({}); setBaselineVitalsError(""); return; }
+    let cancelled = false;
+    setBaselineVitals({});
+    setBaselineVitalsError("");
+    void f03Live.baselineVitals(sessionId).then((values) => {
+      if (!cancelled) setBaselineVitals(values);
+    }).catch((error: unknown) => {
+      if (!cancelled) setBaselineVitalsError(error instanceof Error ? error.message : "Vitals unavailable.");
+    });
+    return () => { cancelled = true; };
+  }, [sessionId]);
+
+  // All four cues are client-side only and cannot influence the server's test deadline.
+  // Browsers may block sounds until the student first interacts with this page.
+  function playCue(kind: "enter" | "tick" | "end" | "reply") {
+    if (!soundEnabled) return;
+    try {
+      const context = audioRef.current ?? new window.AudioContext();
+      audioRef.current = context;
+      void context.resume().catch(() => { /* Browser autoplay restriction. */ });
+      const tones = kind === "enter" ? [620, 780, 930]
+        : kind === "end" ? [740, 490, 330]
+        : kind === "reply" ? [690, 925] : [880];
+      const spacing = kind === "tick" ? 0 : kind === "reply" ? .10 : .13;
+      const duration = kind === "tick" ? .065 : .14;
+      tones.forEach((frequency, i) => {
+        const start = context.currentTime + i * spacing;
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        oscillator.type = kind === "tick" ? "square" : "sine";
+        oscillator.frequency.value = frequency;
+        gain.gain.setValueAtTime(.0001, start);
+        gain.gain.exponentialRampToValueAtTime(kind === "tick" ? .065 : .075, start + .012);
+        gain.gain.exponentialRampToValueAtTime(.0001, start + duration);
+        oscillator.connect(gain); gain.connect(context.destination);
+        oscillator.start(start); oscillator.stop(start + duration + .02);
+      });
+    } catch { /* Audio is unavailable in some browser environments. */ }
+  }
+
+  useEffect(() => {
+    if (!sessionId) return;
+    if (enteredRef.current !== sessionId) {
+      enteredRef.current = sessionId;
+      if (!ended) playCue("enter");
+    }
+    // Intentionally depend on session identity/status; audio settings only affect future cues.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!sessionId || !ended || endedRef.current === sessionId) return;
+    endedRef.current = sessionId;
+    playCue("end");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId, ended]);
+
+  function startVoice() {
+    setVoiceError("");
+    if (recording) { recognitionRef.current?.stop(); return; }
+    type RecognitionInstance = {
+      lang: string; interimResults: boolean; continuous: boolean;
+      onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+      onerror: ((event: { error?: string }) => void) | null;
+      onend: (() => void) | null;
+      start: () => void; stop: () => void;
+    };
+    const browser = window as Window & {
+      SpeechRecognition?: new () => RecognitionInstance;
+      webkitSpeechRecognition?: new () => RecognitionInstance;
+    };
+    const Speech = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
+    if (!Speech) { setVoiceError(tr("Voice input isn't supported here. Use Chrome or type your question.", "الإملاء الصوتي غير مدعوم هنا. استخدم كروم أو اكتب سؤالك.")); return; }
+    try {
+      const recognition = new Speech();
+      recognition.lang = language === "ar" ? "ar-EG" : "en-US";
+      recognition.interimResults = false;
+      recognition.continuous = false;
+      recognition.onresult = (event) => { const transcript = event.results[0]?.[0]?.transcript?.trim(); if (transcript) patientChat.setDraft(transcript); };
+      recognition.onerror = (event) => { setVoiceError(event.error === "not-allowed" ? tr("Microphone access was denied.", "تم رفض صلاحية الميكروفون.") : tr("Voice input failed. You can type instead.", "تعذر الإملاء الصوتي. يمكنك الكتابة.")); };
+      recognition.onend = () => { setRecording(false); recognitionRef.current = null; };
+      recognitionRef.current = recognition;
+      recognition.start(); setRecording(true);
+    } catch { setRecording(false); setVoiceError(tr("Could not start the microphone.", "تعذر تشغيل الميكروفون.")); }
+  }
+
+  useEffect(() => () => {
+    recognitionRef.current?.stop();
+    if (audioRef.current) { void audioRef.current.close().catch(() => {}); audioRef.current = null; }
+  }, []);
+
+  const activity = (liveSession?.events ?? []).slice(-5).reverse();
+
   const hasTestDeadline = mode === "test" && typeof liveSession?.duration_minutes === "number" && liveSession.duration_minutes > 0;
   const remainingSeconds = hasTestDeadline ? Math.max(0, liveSession!.duration_minutes! * 60 - elapsed) : elapsed;
   const time = formatTime(remainingSeconds);
+  useEffect(() => {
+    if (!hasTestDeadline || ended || !sessionId || remainingSeconds > 10 || remainingSeconds < 1) {
+      tickedRef.current = -1;
+      return;
+    }
+    if (tickedRef.current !== remainingSeconds) {
+      tickedRef.current = remainingSeconds;
+      playCue("tick");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasTestDeadline, remainingSeconds, ended, sessionId]);
   const activeTool = tools.find((tool) => tool.id === selectedTool) ?? tools[0];
-  const vitalReadings = vitals.map((vital) => ({ ...vital, recorded: savedVital(liveSession, vital.short) }));
-  const hasRecordedVitals = vitalReadings.some((vital) => vital.recorded !== null);
+  const vitalReadings = vitals.map((vital) => ({
+    ...vital,
+    recorded: savedVital(liveSession, vital.short) ?? baselineVitals[vital.short] ?? null,
+  }));
 
   function resetPreview() {
     restart();
@@ -262,264 +459,158 @@ export default function SimulationPreview() {
     time: "Saved",
   }));
 
+  // F04 returns the complete text from POST; typewriter reveals those confirmed
+  // characters progressively. This is a presentation effect, not network streaming.
+  async function sendPatientQuestion() {
+    if (!canChat || patientChat.sending || !patientChat.draft.trim()) return;
+    awaitingReplyCountRef.current = patientChat.messages.filter((m) => m.role === "patient").length;
+    setAnimatedReply(null);
+    setShownReplyChars(0);
+    const sent = await patientChat.send(canChat);
+    if (!sent) awaitingReplyCountRef.current = null;
+  }
+
+  useEffect(() => {
+    awaitingReplyCountRef.current = null;
+    setAnimatedReply(null);
+    setShownReplyChars(0);
+    replySoundPlayedRef.current = "";
+  }, [sessionId]);
+
+  useEffect(() => {
+    const previous = awaitingReplyCountRef.current;
+    if (previous === null || !sessionId) return;
+    const replies = patientChat.messages.filter((m) => m.role === "patient");
+    if (replies.length <= previous) return;
+    const last = replies[replies.length - 1];
+    awaitingReplyCountRef.current = null;
+    setAnimatedReply({ id: `${sessionId}:${replies.length}`, text: last.content });
+    setShownReplyChars(0);
+  }, [patientChat.messages, sessionId]);
+
+  useEffect(() => {
+    if (!animatedReply) return;
+    const characters = Array.from(animatedReply.text);
+    if (characters.length === 0) return;
+    // Keep long answers readable without making the student wait indefinitely.
+    const step = Math.max(1, Math.ceil(characters.length / 160));
+    const interval = window.setInterval(() => {
+      setShownReplyChars((previous) => {
+        const next = Math.min(characters.length, previous + step);
+        if (next >= characters.length) window.clearInterval(interval);
+        return next;
+      });
+    }, 25);
+    return () => window.clearInterval(interval);
+  }, [animatedReply]);
+
+  const replyLength = animatedReply ? Array.from(animatedReply.text).length : 0;
+  const replyTyping = Boolean(animatedReply && shownReplyChars < replyLength);
+  const replyShown = animatedReply ? Array.from(animatedReply.text).slice(0, shownReplyChars).join("") : latestPatientReply ?? "";
+  useEffect(() => {
+    if (!animatedReply || shownReplyChars < replyLength || replySoundPlayedRef.current === animatedReply.id) return;
+    replySoundPlayedRef.current = animatedReply.id;
+    playCue("reply");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [animatedReply, shownReplyChars, replyLength]);
+
+  const lastPatientIndex = patientChat.messages.findLastIndex((message) => message.role === "patient");
+
   function openPatientChat() {
     setChatOpen(true);
     if (sessionId) void patientChat.retryRefresh();
   }
 
   return (
-    <main className={styles.root}>
+    <main className={`${styles.root} ydok-v2 ydok-v2--${theme}`} lang={language}>
       <link rel="stylesheet" href="/simulation/preview-ui.css" />
       <link rel="stylesheet" href="/simulation/f05-workspace.css" />
       <link rel="stylesheet" href="/simulation/f04-inline-chat-v08.css" />
-      <div className={styles.environment} aria-hidden="true">
-        <div className={styles.fallback}>
-          <div className={styles.poster}>YA-DOK<br /><span>CARE · LEARN · GROW</span></div>
-          <div className={styles.clinicWindow} />
-          <div className={styles.shelf} />
-          <div className={styles.examBed} />
-          <div className={styles.figures}>
-            <div className={`${styles.figure} ${styles.child}`}>
-              <div className={styles.hair} />
-              <div className={styles.face} />
-              <div className={styles.body} />
-            </div>
-            <div className={`${styles.figure} ${styles.mother}`}>
-              <div className={styles.hair} />
-              <div className={styles.face} />
-              <div className={styles.body} />
-            </div>
-          </div>
-          <div className={styles.desk} />
-          <div className={styles.clipboard} />
+      <link rel="stylesheet" href="/simulation/ya-dok-scene-v2.css" />
+      <div className="ydok-v2-photo" aria-hidden="true" />
+      <div className="ydok-v2-vignette" aria-hidden="true" />
+
+      <header className="ydok-v2-top">
+        <Link className="ydok-v2-home ydok-v2-glass" href="/dashboard" title={tr("Dashboard", "لوحة التحكم")} aria-label={tr("Dashboard", "لوحة التحكم")}><Home size={20}/></Link>
+        <div className="ydok-v2-brand ydok-v2-glass">
+          <img src="/brand/yadok-logo.png" alt="YA-DOK" className="ydok-v2-logo" />
+          <span className="ydok-v2-brand-divider"/>
+          <span className="ydok-v2-brand-sub">{tr("Clinical Simulation", "المحاكاة الإكلينيكية")}</span>
         </div>
-        <img
-          className={`${styles.scenePhoto} ${sceneLoaded ? styles.photoReady : ""}`}
-          src="/simulation/clinic-scene.webp"
-          alt=""
-          onLoad={() => setSceneLoaded(true)}
-          onError={() => setSceneLoaded(false)}
-        />
-      </div>
-
-      <div className={styles.sceneShade} />
-
-      <header className={styles.topBar}>
-        <div className={`${styles.glass} ${styles.brand}`}>
-          <HeartPulse size={26} />
-          <strong>YA-DOK</strong>
-          <span className={styles.brandSub}>Clinical Simulation</span>
+        <div className="ydok-v2-top-center">
+          <span className="ydok-v2-pill ydok-v2-glass"><i className="ydok-v2-dot"/>{!liveSession ? tr("Connecting", "جار الاتصال") : ended ? tr("Completed", "انتهت الجلسة") : paused ? tr("Paused", "متوقف مؤقتًا") : tr("In Session", "داخل الجلسة")}</span>
+          <span className="ydok-v2-pill ydok-v2-mode"><GraduationCap size={17}/>{mode === "test" ? tr("TEST MODE", "وضع الاختبار") : tr("TRAIN MODE", "وضع التدريب")}</span>
+          <span className={`ydok-v2-pill ydok-v2-clock ydok-v2-glass ${hasTestDeadline && !ended && remainingSeconds <= 60 ? "is-warning" : ""} ${hasTestDeadline && !ended && remainingSeconds <= 10 ? "is-critical" : ""}`}><Clock3 size={17}/><strong>{time}</strong><small>{hasTestDeadline ? tr("Remaining", "متبقي") : tr("Elapsed", "المنقضي")}</small></span>
         </div>
-
-        <div className={styles.topCenter}>
-          <span className={`${styles.glass} ${styles.status}`}>
-            <i className={styles.greenDot} />
-            {!liveSession
-              ? "Connecting"
-              : ended ? "Completed" : paused ? "Paused" : "In Session"}
-          </span>
-
-          <div
-            className={`${styles.glass} ${styles.modeButton}`}
-            title="Session mode is selected before starting"
-          >
-            {mode === "training" ? (
-              <>
-                <GraduationCap size={18} strokeWidth={2} />
-                <span>TRAIN MODE</span>
-              </>
-            ) : (
-              <>
-                <ClipboardCheck size={18} strokeWidth={2} />
-                <span>TEST MODE</span>
-              </>
-            )}
+        <div className="ydok-v2-top-actions">
+          <div className="ydok-v2-pop-anchor">
+            <button type="button" className="ydok-v2-round ydok-v2-glass" aria-label={tr("Session notifications", "إشعارات الجلسة")} title={tr("Session notifications", "إشعارات الجلسة")} aria-expanded={notificationsOpen} onClick={() => {setNotificationsOpen(v=>!v);setSeenActivity(liveSession?.events.length??0);setProfileOpen(false);}}><Bell size={19}/>{(liveSession?.events.length??0)>seenActivity&&<i className="ydok-v2-red-dot"/>}</button>
+            {notificationsOpen&&<section className="ydok-v2-popover ydok-v2-glass" aria-label="Session notifications"><strong>{tr("Session Activity", "نشاط الجلسة")}</strong>{activity.length===0 ? <p>{tr("No activity recorded yet.", "لا يوجد نشاط مسجل بعد.")}</p> : activity.map((event, i) => <p key={event.event_id||i}><small>{new Date(event.timestamp).toLocaleTimeString(language === "ar" ? "ar-EG" : "en-GB",{hour:"2-digit",minute:"2-digit"})}</small>{event.event_type.replace(/_/g," ")}</p>)}</section>}
           </div>
-
-          <div className={`${styles.glass} ${styles.timer}`}>
-            <Clock3 size={17} />
-            <strong>{time}</strong>
-            <small>{hasTestDeadline ? "Remaining" : "Elapsed"}</small>
-          </div>
-        </div>
-
-        <div className={`${styles.glass} ${styles.profile}`}>
-          <div className={styles.initials}>{studentInitials}</div>
-          <div className="ydokpreview_profileText">
-            <strong title={studentName}>{studentName}</strong>
-            <small>Medical Student</small>
+          <div className="ydok-v2-language ydok-v2-glass" aria-label="Language controls"><Globe2 size={17}/><button type="button" onClick={()=>chooseLanguage("ar")} aria-pressed={language==="ar"} className={language==="ar"?"selected":""}>عربي</button><button type="button" onClick={()=>chooseLanguage("en")} aria-pressed={language==="en"} className={language==="en"?"selected":""}>EN</button></div>
+          <div className="ydok-v2-theme ydok-v2-glass" aria-label="Appearance"><button type="button" aria-label="Light mode" aria-pressed={theme==="light"} className={theme==="light"?"selected":""} onClick={()=>chooseTheme("light")}><Sun size={19}/></button><button type="button" aria-label="Dark mode" aria-pressed={theme==="dark"} className={theme==="dark"?"selected":""} onClick={()=>chooseTheme("dark")}><Moon size={18}/></button></div>
+          <button type="button" className="ydok-v2-sound ydok-v2-round ydok-v2-glass" aria-label={soundEnabled?tr("Mute session sounds", "كتم أصوات الجلسة"):tr("Enable session sounds", "تفعيل أصوات الجلسة")} aria-pressed={soundEnabled} onClick={()=>chooseSound(!soundEnabled)} title={soundEnabled?tr("Mute sounds", "كتم الصوت"):tr("Enable sounds", "تفعيل الصوت")}>{soundEnabled?<Volume2 size={18}/>:<VolumeX size={18}/>}</button>
+          <div className="ydok-v2-pop-anchor">
+            <button className="ydok-v2-profile ydok-v2-glass" type="button" aria-expanded={profileOpen} onClick={()=>{setProfileOpen(v=>!v);setNotificationsOpen(false);}}><span className="ydok-v2-initials">{studentInitials}</span><span className="ydok-v2-profile-label"><b>{studentName}</b><small>{tr("Medical Student", "طالب طب")}</small></span><ChevronDown size={16}/></button>
+            {profileOpen&&<div className="ydok-v2-popover ydok-v2-glass"><strong>{studentName}</strong><Link href="/dashboard">{tr("Open Dashboard", "الذهاب للوحة التحكم")}</Link><Link href="/dashboard/cases">{tr("Case Library", "مكتبة الحالات")}</Link></div>}
           </div>
         </div>
       </header>
 
+      <nav className={`ydok-v2-rail ydok-v2-glass ${toolsOpen?"is-expanded":""}`} aria-label={tr("Simulation tools", "أدوات المحاكاة")}>
+        <button type="button" className="ydok-v2-rail-control" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(v=>!v)} title={tr("Expand tools", "توسيع الأدوات")}><Menu size={22}/>{toolsOpen&&<span>{tr("Clinical Tools", "الأدوات الإكلينيكية")}</span>}</button>
+        <div className="ydok-v2-rail-sep"/>
+        <button type="button" className={`ydok-v2-rail-control ${patientOpen?"is-active":""}`} aria-pressed={patientOpen} title={tr("Patient Information", "معلومات المريض")} onClick={()=>setPatientOpen(v=>!v)}><UserRound size={22}/>{toolsOpen&&<span>{tr("Patient Information", "معلومات المريض")}</span>}</button>
+        <button type="button" className="ydok-v2-rail-control" onClick={openPatientChat} title={tr("Chat History", "سجل المحادثة")}><MessageCircle size={22}/>{toolsOpen&&<span>{tr("Chat History", "سجل المحادثة")}</span>}</button>
+        <div className="ydok-v2-rail-sep"/>
+        {tools.filter(t=>t.id!=="vitals").map(({id,label,Icon})=><button type="button" key={id} disabled={!liveSession} className={`ydok-v2-rail-control ${toolPanelOpen&&selectedTool===id?"is-active":""}`} title={label} onClick={()=>{setSelectedTool(id);setToolPanelOpen(true);setPatientOpen(false);setVitalsOpen(false);}}><Icon size={21}/>{toolsOpen&&<span>{label}</span>}</button>)}
+        <button type="button" className={`ydok-v2-rail-control ${vitalsOpen?"is-active":""}`} title={tr("Vital Signs", "العلامات الحيوية")} aria-pressed={vitalsOpen} onClick={()=>setVitalsOpen(v=>!v)}><HeartPulse size={22}/>{toolsOpen&&<span>{tr("Vital Signs", "العلامات الحيوية")}</span>}</button>
+        <div className="ydok-v2-rail-sep"/>
+        <Link className="ydok-v2-rail-control" href={`/dashboard/cases?mode=${mode}`} title={tr("Case Library", "مكتبة الحالات")}><LayoutDashboard size={21}/>{toolsOpen&&<span>{tr("Case Library", "مكتبة الحالات")}</span>}</Link>
+      </nav>
 
-      <aside
-        className={`${styles.glass} ${styles.toolRail} ${
-          toolsOpen ? "ydokpreview_railExpanded" : ""
-        }`}
-        aria-label="Clinical tools"
-      >
-        <button
-          type="button"
-          className={`${styles.railButton} ydokpreview_railToggle`}
-          aria-label={toolsOpen ? "Collapse sidebar" : "Expand sidebar"}
-          aria-expanded={toolsOpen}
-          onClick={() => setToolsOpen((value) => !value)}
-          title="Clinical Tools"
-        >
-          {toolsOpen ? <X size={21}/> : <Menu size={21}/>}
-          {toolsOpen && <span className="ydokpreview_railLabel">Clinical Tools</span>}
-        </button>
+      {patientOpen&&<section className="ydok-v2-info ydok-v2-glass" aria-label={tr("Patient Information", "معلومات المريض")}>
+        <header><span><UserRound size={20}/>{tr("Patient Information", "معلومات المريض")}</span><button type="button" title={tr("Close", "إغلاق")} aria-label="Close patient panel" onClick={()=>setPatientOpen(false)}><X size={18}/></button></header>
+        {patientInfoError&&<p className="ydok-v2-message" role="alert">{patientInfoError}</p>}
+        {!patientInfo&&!patientInfoError&&<p className="ydok-v2-message">{tr("Loading patient details...", "جار تحميل بيانات المريض...")}</p>}
+        {patientInfo&&<>
+          <div className="ydok-v2-patient-name"><span className="ydok-v2-person-icon"><UserRound size={24}/></span><div><strong dir="auto">{patientInfo.display_name||tr("Name not provided", "لم يتم تسجيل الاسم")}</strong><small>{caseCode}</small></div></div>
+          <div className="ydok-v2-patient-row"><CalendarDays size={17}/><span>{tr("Age", "العمر")}</span><b>{patientInfo.age_months===null?"—":patientInfo.age_months>=24?tr(`${Math.floor(patientInfo.age_months/12)} years`,`${Math.floor(patientInfo.age_months/12)} سنوات`):tr(`${patientInfo.age_months} months`,`${patientInfo.age_months} شهر`)}</b></div>
+          <div className="ydok-v2-patient-row"><UserRound size={17}/><span>{tr("Sex", "النوع")}</span><b>{patientInfo.sex||"—"}</b></div>
+          <div className="ydok-v2-patient-row"><UserRound size={17}/><span>{tr("Respondent", "المُجيب")}</span><b>{patientInfo.respondent_role||"—"}</b></div>
+          <div className="ydok-v2-complaint"><ClipboardList size={18}/><b>{tr("Presenting Brief", "ملخص الحالة")}</b><p dir="auto">{patientInfo.short_brief||tr("Not provided", "غير متاح")}</p></div>
+        </>}
+      </section>}
 
-        <div className={styles.railSeparator}/>
+      {vitalsOpen&&<section className="ydok-v2-vitals ydok-v2-glass" aria-label={tr("Vital Signs", "العلامات الحيوية")}>
+        <header><span><Activity size={21}/>{tr("Vital Signs", "العلامات الحيوية")}</span><div><button title="Close" aria-label="Close vital signs" type="button" onClick={()=>setVitalsOpen(false)}><X size={18}/></button></div></header>
+        <div className="ydok-v2-vital-grid">{vitalReadings.map(({name,short,recorded,unit,Icon})=><div className="ydok-v2-vital" key={short} title={name}><span><Icon size={17}/>{short}</span><strong>{recorded?.value??"—"}</strong><small>{recorded?.unit||unit}</small></div>)}</div>
+        {baselineVitalsError&&<p className="ydok-v2-vital-note" role="alert">{tr("Vitals are temporarily unavailable.", "تعذّر تحميل العلامات الحيوية حاليًا.")}</p>}
+        {!baselineVitalsError && vitalReadings.every((v) => !v.recorded)&&<p className="ydok-v2-vital-note">{tr("No baseline values were documented for this case.", "لا توجد قياسات مسجلة في بيانات الحالة.")}</p>}
+      </section>}
 
-        {tools.map(({ id, label, Icon }) => (
-          <button
-            type="button"
-            key={id}
-            title={`Open ${label}`}
-            aria-label={`Open ${label}`}
-            disabled={!liveSession}
-            aria-pressed={selectedTool === id}
-            className={`${styles.railButton} ${
-              selectedTool === id ? styles.activeTool : ""
-            }`}
-            onClick={() => {
-              setSelectedTool(id);
-              setToolPanelOpen(true);
-            }}
-          >
-            <Icon size={21} strokeWidth={1.9}/>
-            {toolsOpen && <span className="ydokpreview_railLabel">{label}</span>}
-          </button>
-        ))}
+      {!chatOpen&&(patientChat.sending||latestPatientReply||replyTyping)&&<div className="f04v08-scene-reply ydok-v2-chat-bubble" aria-live="off"><div className="f04v08-reply-heading"><MessageCircle size={15}/>{patientChat.sending?tr("YA-DOK is thinking...", "يادوك بيفكر..."):replyTyping?tr("Patient is replying...", "المريض بيرد..."):tr("Patient", "المريض")}{(patientChat.sending||replyTyping)&&<span className="ydok-v3-typing-dots" aria-hidden="true"><i/><i/><i/></span>}</div><p dir="auto">{patientChat.sending?tr("Preparing a response...", "بيجهز الرد..."):replyShown}{replyTyping&&<span className="ydok-v3-caret" aria-hidden="true"/>}</p></div>}
+      {!chatOpen&&patientChat.error&&<div className="f04v08-scene-error" role="alert">{patientChat.error}<button onClick={()=>void patientChat.retryRefresh()}>{tr("Retry", "إعادة المحاولة")}</button></div>}
 
-        <div className="ydokpreview_railSpacer"/>
-
-        <Link
-          href={`/dashboard/cases?mode=${mode}`}
-          className="ydokpreview_railLink"
-          title="Back to Case Library"
-          aria-label="Back to Case Library"
-        >
-          <LayoutDashboard size={20}/>
-          {toolsOpen && <span className="ydokpreview_railLabel">Case Library</span>}
-        </Link>
-      </aside>
-
-      <section className={`${styles.glass} ${styles.patientCard}`}>
-      <div className={styles.cardHeading}>
-        <UserRound size={18} /> Patient Information
-      </div>
-      <div className={styles.patientLine}>
-        <span className={styles.avatarIcon}>ID</span>
-        <div>
-          <strong>{caseCode || "Loading case..."}</strong>
-          <p>Case details follow clinical access rules.</p>
-        </div>
-      </div>
-    </section>
-
-
-      <section className={`${styles.glass} ${styles.vitalsPanel}`}>
-        <div className={styles.vitalsHeading}>
-          <span><Activity size={19} /> Vital Signs</span>
-          <small>{hasRecordedVitals ? "Recorded" : "Not measured"}</small>
-        </div>
-        <div className={styles.vitalGrid}>
-          {vitalReadings.map(({ name, short, recorded, unit, Icon }) => (
-            <div className={styles.vitalItem} key={name} title={name}>
-              <span className={styles.vitalName}><Icon size={16} />{short}</span>
-              <strong>{recorded?.value ?? "--"}</strong>
-              <small>{recorded?.unit || unit}</small>
-            </div>
-          ))}
-        </div>
-        <p className={styles.vitalsDisclaimer}>Readings appear after you request the relevant examination.</p>
-        <button
-          type="button"
-          className={styles.dockButton}
-          disabled={!liveSession}
-          onClick={() => { setSelectedTool("vitals"); setToolPanelOpen(true); }}
-          style={{ marginTop: 10, minHeight: 36, width: "100%", justifyContent: "center" }}
-        >Open Vital Signs</button>
-      </section>
-
-      {!chatOpen && (patientChat.sending || latestPatientReply) && (
-        <div className="f04v08-scene-reply" aria-live="polite" aria-atomic="true">
-          <div className="f04v08-reply-heading">
-            <MessageCircle size={15} /> {patientChat.sending ? "YA-DOK is thinking..." : "Patient"}
-          </div>
-          <p dir="auto">{patientChat.sending ? "بيفكر في الرد..." : latestPatientReply}</p>
-        </div>
-      )}
-      {!chatOpen && patientChat.error && (
-        <div className="f04v08-scene-error" role="alert">
-          {patientChat.error}
-          <button type="button" onClick={() => void patientChat.retryRefresh()} aria-label="Reload chat history">Retry</button>
-        </div>
-      )}
-
-      <footer className={`${styles.glass} ${styles.dock} f04v08-dock`}>
-        <button className={styles.dockButton} onClick={() => void runAction(paused ? "resume" : "pause")}
-          title={mode === "test" ? "The assessment clock cannot be paused" : undefined}
-          disabled={!liveSession || busy || ended || mode === "test"}>
-          {paused ? <Play size={18} /> : <Pause size={18} />}
-          <span>{paused ? "Resume" : "Pause"}</span>
-        </button>
-
-        <button type="button" className={`${styles.dockButton} f04v08-history-button`} onClick={openPatientChat}>
-          <MessageCircle size={18} />
-          <span>Chat History</span>
-        </button>
-
-        <form
-          className={`${styles.voiceButton} f04v08-dock-form`}
-          aria-label="Message the virtual patient"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void patientChat.send(canChat);
-          }}
-        >
-          <span className={styles.micCircle} title="Voice interaction is not available yet"><Mic size={22} /></span>
-          <input
-            className="f04v08-dock-input"
-            aria-label="Type your question to the patient"
-            dir="auto"
-            placeholder={canChat ? "اكتب سؤالك للمريض هنا..." : "المحادثة غير متاحة حاليًا"}
-            value={patientChat.draft}
-            onChange={(event) => patientChat.setDraft(event.target.value)}
-            autoComplete="off"
-            maxLength={1000}
-            disabled={!canChat || patientChat.sending}
-          />
-          <button
-            type="submit"
-            className="f04v08-send-button"
-            aria-label="Send to patient"
-            title="Send message"
-            disabled={!canChat || patientChat.sending || !patientChat.draft.trim()}
-          >
-            {patientChat.sending ? <span className="f04v08-spinner" aria-label="Sending" /> : <Send size={19} />}
-          </button>
+      <div className="ydok-v2-case-id ydok-v2-glass"><ClipboardList size={17}/>{caseCode||"—"}</div>
+      <footer className="ydok-v2-dock ydok-v2-glass">
+        <button type="button" className="ydok-v2-dock-btn" onClick={()=>void runAction(paused?"resume":"pause")} disabled={!liveSession||busy||ended||mode==="test"} title={mode==="test"?tr("Cannot pause an assessment", "لا يمكن إيقاف وقت الاختبار"):undefined}>{paused?<Play size={19}/>:<Pause size={19}/>}<span>{paused?tr("Resume", "استئناف"):tr("Pause", "إيقاف مؤقت")}</span></button>
+        <button type="button" className="ydok-v2-dock-btn" onClick={openPatientChat}><MessageCircle size={20}/><span>{tr("Chat History", "سجل المحادثة")}</span></button>
+        <form className="ydok-v2-chat-form" onSubmit={event=>{event.preventDefault();void sendPatientQuestion();}}>
+          <button type="button" className={`ydok-v2-mic ${recording?"is-recording":""}`} title={tr("Voice dictation", "الإملاء الصوتي")} aria-label={recording?tr("Stop voice input", "إيقاف التسجيل"):tr("Voice input", "الإملاء الصوتي")} disabled={!canChat||patientChat.sending} onClick={startVoice}><Mic size={23}/></button>
+          <input aria-label={tr("Your question to the patient", "سؤالك للمريض")} dir="auto" placeholder={tr("Type or speak to your patient...", "اكتب أو اتكلم مع المريض...")} value={patientChat.draft} onChange={event=>patientChat.setDraft(event.target.value)} maxLength={1000} disabled={!canChat||patientChat.sending} autoComplete="off"/>
+          <button type="submit" className="ydok-v2-send" aria-label={tr("Send message", "إرسال")} disabled={!canChat||patientChat.sending||!patientChat.draft.trim()}>{patientChat.sending?<span className="f04v08-spinner"/>:<Send size={19}/>}</button>
         </form>
-
-        <button className={styles.endButton} onClick={() => setConfirmEnd(true)} disabled={!liveSession || busy || paused || ended}>
-          <span>End Session</span>
-          <ChevronRight size={18} />
-        </button>
+        <span className="ydok-v2-dock-sep"/>
+        <button type="button" className="ydok-v2-end" disabled={!liveSession||busy||paused||ended} onClick={()=>setConfirmEnd(true)}><span>☎</span>{tr("End Session", "إنهاء الجلسة")}</button>
       </footer>
-
-      <div className={styles.demoLabel}>CASE {caseCode || "LOADING"}</div>
-      {liveError && (
-        <div className={styles.toast} role="alert">{liveError}</div>
-      )}
-
+      {voiceError&&<div className="ydok-v2-voice-error" role="alert">{voiceError}<button onClick={()=>setVoiceError("")}>×</button></div>}
+      {liveError&&<div className={styles.toast} role="alert">{liveError}</div>}
       {toolPanelOpen && (
         <div className={`${styles.overlay} ydokpreview_f05Overlay`} onClick={() => setToolPanelOpen(false)}>
           <aside className={`${styles.drawer} ydokpreview_f05Drawer`} onClick={(event) => event.stopPropagation()} aria-label="Clinical workspace">
             <div className={`${styles.drawerHeader} ydokpreview_f05Header`}>
-              <div><small>CLINICAL WORKSPACE</small><h2>Diagnostic Tools</h2><p>Request a finding to reveal the case-defined result.</p></div>
+              <div><small>CLINICAL WORKSPACE</small><h2>{tr("Diagnostic Tools", "الأدوات التشخيصية")}</h2><p>{tr("Request a finding to reveal the case-defined result.", "اطلب الفحص لعرض النتائج المعتمدة للحالة.")}</p></div>
               <button className={styles.iconButton} onClick={() => setToolPanelOpen(false)} aria-label="Close tools"><X /></button>
             </div>
             <div className={`${styles.toolList} ydokpreview_f05Tabs`}>
@@ -538,7 +629,7 @@ export default function SimulationPreview() {
             <div className={`${styles.drawerDetail} ydokpreview_f05Detail`}>
               <div className="ydokpreview_f05SectionHeading">
                 <div className="ydokpreview_f05SectionIcon"><activeTool.Icon size={24}/></div>
-                <div className="ydokpreview_f05SectionName"><h3>{activeTool.label}</h3><p>Case-linked tools and saved results</p></div>
+                <div className="ydokpreview_f05SectionName"><h3>{activeTool.label}</h3><p>{tr("Case-linked tools and saved results", "الفحوصات والنتائج المسجلة للحالة")}</p></div>
               </div>
               {liveSession && <F05ClinicalWorkspace
                 session={liveSession}
@@ -555,7 +646,7 @@ export default function SimulationPreview() {
         <div className={styles.overlay} onClick={() => setChatOpen(false)}>
           <aside className={`${styles.drawer} ${styles.chatDrawer}`} onClick={(event) => event.stopPropagation()}>
             <div className={styles.drawerHeader}>
-              <div><small>LIVE PATIENT</small><h2>Chat History</h2></div>
+              <div><small>LIVE PATIENT</small><h2>{tr("Chat History", "سجل المحادثة")}</h2></div>
               <button className={styles.iconButton} aria-label="Close chat" onClick={() => setChatOpen(false)}><X /></button>
             </div>
             <div className={styles.transcript} aria-live="polite" aria-label="Saved patient conversation">
@@ -566,7 +657,7 @@ export default function SimulationPreview() {
               {displayMessages.map((message) => (
                 <div key={message.id} className={`${styles.message} ${message.role === "student" ? styles.studentMessage : ""}`}>
                   <small>{message.role === "student" ? "You · Student" : "Patient"} · {message.time}</small>
-                  <p dir="auto" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{message.text}</p>
+                  <p dir="auto" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{message.role === "patient" && message.id === lastPatientIndex && animatedReply ? replyShown : message.text}{message.role === "patient" && message.id === lastPatientIndex && replyTyping && <span className="ydok-v3-caret" aria-hidden="true"/>}</p>
                 </div>
               ))}
               <div ref={chatTailRef} />
@@ -593,10 +684,9 @@ export default function SimulationPreview() {
       {confirmEnd && (
         <div className={styles.modalOverlay}>
           <div className={`${styles.glass} ${styles.modal}`} role="dialog" aria-modal="true" aria-labelledby="end-title">
-            <h2 id="end-title">Complete this session?</h2>
+            <h2 id="end-title">{tr("Complete this session?", "هل تريد إنهاء الجلسة؟")}</h2>
             <p>
-              You can finish at any point. Submit your diagnosis; skipped clinical
-              steps will remain recorded as not performed. Treatment is optional.
+              {tr("You can finish at any point. Submit your diagnosis; skipped clinical steps will remain recorded as not performed. Treatment is optional.", "يمكنك إنهاء الجلسة الآن بعد إدخال التشخيص. الخطوات التي لم تُجرَ ستبقى مسجلة، وخطة العلاج اختيارية.")}
             </p>
             {!liveSession?.diagnosis && (
               <div style={{ display: "grid", gap: 10, marginTop: 16 }}>
@@ -617,7 +707,7 @@ export default function SimulationPreview() {
               </div>
             )}
             <div className={styles.modalActions}>
-              <button className={styles.dockButton} onClick={() => setConfirmEnd(false)}>Cancel</button>
+              <button className={styles.dockButton} onClick={() => setConfirmEnd(false)}>{tr("Cancel", "إلغاء")}</button>
               <button
               className={styles.endButton}
               disabled={!liveSession || busy || paused || ended}
@@ -627,7 +717,7 @@ export default function SimulationPreview() {
                 });
               }}
             >
-              {busy ? "Saving..." : "Submit & Complete"}
+              {busy ? tr("Saving...", "جار الحفظ...") : tr("Submit & Complete", "حفظ وإنهاء") }
             </button>
             </div>
           </div>
@@ -638,12 +728,12 @@ export default function SimulationPreview() {
         <div className={styles.modalOverlay}>
           <div className={`${styles.glass} ${styles.modal}`} role="status" style={{ maxHeight: "90vh", overflowY: "auto" }}>
             <CheckCircle2 size={36} className={styles.successIcon} />
-            <h2>Session completed</h2>
-            <p>This simulation session was completed and saved.</p>
+            <h2>{tr("Session completed", "انتهت الجلسة")}</h2>
+            <p>{tr("This simulation session was completed and saved.", "تم إنهاء الجلسة وحفظها بنجاح.")}</p>
             {liveSession && <F05ClinicalReview sessionId={liveSession.session_id} />}
             <div className={styles.modalActions}>
               <a className={styles.dockButton} href="/dashboard">Dashboard</a>
-              <button className={styles.endButton} onClick={resetPreview}>Try Again</button>
+              <button className={styles.endButton} onClick={resetPreview}>{tr("Try Again", "محاولة جديدة")}</button>
             </div>
           </div>
         </div>

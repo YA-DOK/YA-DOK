@@ -57,6 +57,16 @@ export type F05ClinicalReview = {
   essential_actions: { total: number; attempted: number; not_requested: number };
 };
 
+/** Learner-safe demographics from the owned, published session blueprint. */
+export type F05PatientSummary = {
+  display_name: string | null;
+  age_months: number | null;
+  sex: string | null;
+  weight_kg: number | null;
+  respondent_role: string | null;
+  short_brief: string | null;
+};
+
 export class F03HttpError extends Error {
   constructor(
     public status: number,
@@ -130,6 +140,12 @@ async function request<T>(
 }
 
 export const f03Live = {
+  patientSummary(sessionId: string) {
+    return request<F05PatientSummary>(`/sessions/${sessionId}/patient-summary`);
+  },
+  baselineVitals(sessionId: string) {
+    return request<Record<string, { value: string; unit: string }>>(`/sessions/${sessionId}/baseline-vitals`);
+  },
   clinicalOptions(sessionId: string) {
     return request<F05ClinicalOptions>(`/sessions/${sessionId}/clinical-options`);
   },

@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from app.ai.f04.blueprint import project_history
 from app.ai.f04.contracts import (
     PatientChatResult,
+    QuestionPart,
     Reservation,
     SendMessageRequest,
     SessionSnapshot,
@@ -94,14 +95,18 @@ class FakeRepo:
         return self.messages[-limit:]
 
 
+def history_prediction(span, reply, ids, state="answered"):
+    """A valid N fixture: whole reply plus explicit evidence per property."""
+    return PatientChatResult(intent="history_question", answerability=state,
+        fact_ids=ids, reply=reply, parts=[QuestionPart(span=span,
+        answerability=state, fact_ids=ids, reply=reply if state=="answered" else "")])
+
+
 class FakeModel:
     def __init__(self, answer=None):
         self.calls = 0
         self.last_messages = []
-        self.answer = answer or PatientChatResult(
-            intent="history_question", answerability="answered",
-            fact_ids=["fever__0"], reply="الحرارة بدأت من يومين يا دكتور.",
-        )
+        self.answer = answer or history_prediction("هل عنده سخونية", "الحرارة بدأت من يومين يا دكتور.", ["fever__0"])
 
     async def generate(self, *, messages, allowed_fact_ids, session_key):
         self.calls += 1
@@ -195,10 +200,11 @@ async def test_unknown_does_not_invent():
         intent="history_question", answerability="unknown", fact_ids=[],
         reply="عنده حساسية قوية من البنسلين.",
     ))
-    result = await ChatService(repo, model).send(
-        session_id=repo.session_id, user_id=repo.owner, request=call(repo))
-    assert "البنسلين" not in result.reply
-    assert result.fact_ids == []
+    with pytest.raises(HTTPException) as exc:
+        await ChatService(repo, model).send(
+            session_id=repo.session_id, user_id=repo.owner, request=call(repo))
+    assert exc.value.detail["code"] == "AI_RESPONSE_REJECTED"
+    assert not repo.events and not repo.reserved
 
 
 @pytest.mark.asyncio
@@ -217,10 +223,7 @@ async def test_examination_does_not_autocall_f03_or_fake_results():
 @pytest.mark.asyncio
 async def test_reject_diagnosis_leak_and_no_persistence():
     repo = FakeRepo()
-    model = FakeModel(PatientChatResult(
-        intent="history_question", answerability="answered", fact_ids=["fever__0"],
-        reply="عنده التهاب رئوي",
-    ))
+    model = FakeModel(history_prediction("هل عنده سخونية", "عنده التهاب رئوي", ["fever__0"]))
     with pytest.raises(HTTPException) as exc:
         await ChatService(repo, model).send(
             session_id=repo.session_id, user_id=repo.owner, request=call(repo))
@@ -232,10 +235,7 @@ async def test_reject_diagnosis_leak_and_no_persistence():
 @pytest.mark.asyncio
 async def test_reject_unsupported_numeric():
     repo = FakeRepo()
-    model = FakeModel(PatientChatResult(
-        intent="history_question", answerability="answered", fact_ids=["fever__0"],
-        reply="حرارته 41 درجة",
-    ))
+    model = FakeModel(history_prediction("هل عنده سخونية", "حرارته 41 درجة", ["fever__0"]))
     with pytest.raises(HTTPException) as exc:
         await ChatService(repo, model).send(
             session_id=repo.session_id, user_id=repo.owner, request=call(repo))
@@ -250,9 +250,7 @@ async def test_provider_failure_retry_can_use_same_key():
         await ChatService(repo, model).send(
             session_id=repo.session_id, user_id=repo.owner, request=request)
     assert exc.value.status_code == 503
-    model.answer = PatientChatResult(
-        intent="history_question", answerability="answered",
-        fact_ids=["fever__0"], reply="الحرارة بدأت من يومين.")
+    model.answer = history_prediction("هل عنده سخونية", "الحرارة بدأت من يومين.", ["fever__0"])
     response = await ChatService(repo, model).send(
         session_id=repo.session_id, user_id=repo.owner, request=request)
     assert response.reply
@@ -301,10 +299,7 @@ async def test_single_history_question_uses_general_model_not_symptom_specific_r
         "id": "cough_duration", "category": "cough", "known": True,
         "facts": ["The child has been coughing for two days."],
     })
-    model = FakeModel(PatientChatResult(
-        intent="history_question", answerability="answered", fact_ids=["cough_duration__0"],
-        reply="من يومين يا دكتور.",
-    ))
+    model = FakeModel(history_prediction("ابنك بيكح من امتى", "من يومين يا دكتور.", ["cough_duration__0"]))
     service = ChatService(repo, model)
     request = SendMessageRequest(client_message_id=uuid4(), content="ابنك بيكح من امتى؟")
     response = await service.send(session_id=repo.session_id, user_id=repo.owner, request=request)
@@ -384,10 +379,7 @@ async def test_duration_questions_do_not_require_case_specific_python_aliases():
         {"id": "cough", "category": "cough", "known": True,
          "facts": ["Cough is frequent.", "Cough has become more noticeable over the last day."]},
     ]
-    model = FakeModel(PatientChatResult(
-        intent="history_question", answerability="answered", fact_ids=["onset_duration__0"],
-        reply="من تلات ايام يا دكتور.",
-    ))
+    model = FakeModel(history_prediction("ابنك بيكح من امتى", "من تلات ايام يا دكتور.", ["onset_duration__0"]))
     request = SendMessageRequest(client_message_id=uuid4(), content="ابنك بيكح من امتى؟")
     service = ChatService(repo, model)
     result = await service.send(session_id=repo.session_id, user_id=repo.owner, request=request)
@@ -433,10 +425,7 @@ async def test_worsening_question_uses_model_and_worsening_fact_not_onset_rule()
         {"id": "cough", "category": "cough", "known": True,
          "facts": ["Cough is frequent.", "Cough has become more noticeable over the last day."]},
     ]
-    model = FakeModel(PatientChatResult(
-        intent="history_question", answerability="answered", fact_ids=["cough__1"],
-        reply="الكحة بقت أوضح خلال آخر يوم يا دكتور.",
-    ))
+    model = FakeModel(history_prediction("الكحة زادت امتى", "الكحة بقت أوضح خلال آخر يوم يا دكتور.", ["cough__1"]))
     result = await ChatService(repo, model).send(
         session_id=repo.session_id, user_id=repo.owner,
         request=SendMessageRequest(client_message_id=uuid4(), content="الكحة زادت امتى؟"),
