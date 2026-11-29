@@ -1,0 +1,93 @@
+{
+  "stage": "sandbox_enrichment",
+  "generator": "sandbox_templates_v1",
+  "assembly_sha256": "0ffd631a47a74deeb555edb3e060055d5eced3d527ce13a4623ed7d7a3557ff4",
+  "clinical_approval": false,
+  "publication_allowed": false,
+  "student_scoring_allowed": false,
+  "cases": [
+    {
+      "case_id": "IMPORT-1ba944e673a817fbbb728edf",
+      "status": "sandbox_proposals_only",
+      "clinical_approval": false,
+      "publication_allowed": false,
+      "student_scoring_allowed": false,
+      "generator": "sandbox_templates_v1",
+      "persona_proposal": {
+        "origin": "simulation_template",
+        "respondent_role": "caregiver",
+        "speech_language": "ar-EG",
+        "speech_style": "plain",
+        "verbosity": "short",
+        "emotional_state": null,
+        "opening_lines": {
+          "ar-EG": "ممكن أجاوب على أسئلة حضرتك حسب اللي أعرفه.",
+          "en": "I can answer your questions based on what I know."
+        },
+        "role_basis": "recorded_age_under_one_year",
+        "fictional": true,
+        "allowed_history_fact_ids": [
+          "allergy_status",
+          "extracted_c001",
+          "vaccination_status"
+        ],
+        "unknown_answer": {
+          "ar-EG": "المعلومة دي مش متاحة عندي.",
+          "en": "I do not have that information."
+        }
+      },
+      "learning_objective_proposals": [
+        {
+          "id": "process_history",
+          "text": "Practice eliciting documented history while distinguishing absent, uncertain and undocumented information.",
+          "fact_ids": [
+            "allergy_status",
+            "extracted_c001",
+            "vaccination_status"
+          ]
+        },
+        {
+          "id": "process_exam",
+          "text": "Practice reviewing documented examination findings without inventing missing findings.",
+          "fact_ids": [
+            "blood_pressure",
+            "general_condition",
+            "heart_rate",
+            "height",
+            "respiratory_rate",
+            "spo2",
+            "temperature",
+            "weight"
+          ]
+        },
+        {
+          "id": "process_results",
+          "text": "Practice reading recorded results and recognizing missing units or reference ranges without guessing.",
+          "fact_ids": [
+            "extracted_c004_result"
+          ]
+        }
+      ],
+      "clinical_content_deferred": [
+        "differential_candidates",
+        "expected_management",
+        "clinical_hints",
+        "clinical_debrief",
+        "relevance_ratings",
+        "scoring_rubrics"
+      ],
+      "assembly_status": "quarantined_partial_blueprint",
+      "unassembled_count": 2,
+      "publication_preflight": [
+        "meta.title missing",
+        "meta.short_brief missing",
+        "synthetic example: not eligible for real clinical publication",
+        "privacy review not attested",
+        "clinical approval metadata missing; authoritative approval must be checked separately",
+        "persona incomplete",
+        "confirmed final diagnosis missing",
+        "educational management missing"
+      ]
+    }
+  ]
+}

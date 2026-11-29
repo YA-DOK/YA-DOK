@@ -15,7 +15,8 @@ from app.api.routes.cases import require_admin
 from app.core.database import get_db
 from app.models.case import CaseVersion, ClinicalCase
 from app.models.case_review import CaseReviewApproval
-from app.schemas.case_blueprint import CaseBlueprintV32, publication_issues
+from app.schemas.case_blueprint import CaseBlueprintV32
+from app.services.blueprint_versions import draft_publication_issues, validate_blueprint
 from app.services.case_lifecycle import _public_metadata_issues
 from app.services.case_review import blueprint_hash
 
@@ -29,6 +30,7 @@ class AdminVersionSummary(BaseModel):
     has_clinical_approval: bool
     publication_blocker_count: int
     review_status: str
+    schema_version: str | None = None
 
 
 class AdminCaseSummary(BaseModel):
@@ -60,22 +62,25 @@ def _view(db: Session, case: ClinicalCase) -> AdminCaseSummary:
     version_views = []
     for ver in versions:
         try:
-            bp = CaseBlueprintV32.model_validate(ver.blueprint)
-            issues = publication_issues(bp) + _public_metadata_issues(bp)
+            bp = validate_blueprint(ver.blueprint)
+            issues = draft_publication_issues(bp)
+            if isinstance(bp, CaseBlueprintV32):
+                issues += _public_metadata_issues(bp)
         except Exception:  # noqa: BLE001
             bp = None
             issues = ["Blueprint validation failed"]
         audit = review_lookup.get(str(ver.id))
-        reviewed = bool(audit and audit.blueprint_sha256 == blueprint_hash(ver.blueprint))
+        reviewed = bool(isinstance(bp, CaseBlueprintV32) and audit and audit.blueprint_sha256 == blueprint_hash(ver.blueprint))
         # A valid approved JSON is still not publishable without independent audit evidence.
         blockers = len(issues) + (0 if reviewed else 1)
         version_views.append(AdminVersionSummary(
             version_number=ver.version_number,
             created_at=ver.created_at.isoformat() if ver.created_at else None,
-            is_published=case.published_version_number == ver.version_number and case.archived_at is None and ver.published_at is not None,
+            is_published=isinstance(bp, CaseBlueprintV32) and case.published_version_number == ver.version_number and case.archived_at is None and ver.published_at is not None,
             has_clinical_approval=reviewed,
             publication_blocker_count=blockers,
             review_status=bp.meta.review_status if bp else "invalid",
+            schema_version=bp.schema_version if bp else None,
         ))
     latest = versions[0] if versions else None
     safe_meta = (latest.blueprint or {}).get("meta", {}) if latest else {}

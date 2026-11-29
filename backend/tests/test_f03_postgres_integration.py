@@ -52,7 +52,7 @@ def pg():
 
     with engine.begin() as conn:
         conn.execute(
-            text("INSERT INTO profiles (id) VALUES (:a), (:b)"),
+            text("INSERT INTO auth.users (id) VALUES (:a), (:b)"),
             {"a": owner, "b": stranger},
         )
 
@@ -66,7 +66,7 @@ def pg():
     finally:
         with engine.begin() as conn:
             conn.execute(
-                text("DELETE FROM profiles WHERE id IN (:a, :b)"),
+                text("DELETE FROM auth.users WHERE id IN (:a, :b)"),
                 {"a": owner, "b": stranger},
             )
         engine.dispose()

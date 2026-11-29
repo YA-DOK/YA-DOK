@@ -100,3 +100,25 @@ class CaseAsset(Base):
     __table_args__ = (
         UniqueConstraint("case_version_id", "storage_path", name="uq_case_asset_path"),
     )
+
+
+class CaseBuilderImport(Base):
+    """Private builder audit tied to one immutable draft version."""
+
+    __tablename__ = "case_builder_imports"
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    case_version_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("case_versions.id", ondelete="RESTRICT"), nullable=False
+    )
+    bundle_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    audit_payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint("case_version_id", "bundle_sha256", name="uq_builder_import_version_bundle"),
+    )
