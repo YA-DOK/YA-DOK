@@ -5,6 +5,8 @@ import { CaseBuilderPanel } from "@/components/dashboard/case-builder-panel";
 import "@/components/dashboard/admin-cases.css";
 import "@/components/dashboard/case-builder.css";
 
+export const instant = false;
+
 export default async function CaseBuilderPage() {
   await connection();
   if (process.env.CASE_BUILDER_LOCAL_UI !== "1") {
