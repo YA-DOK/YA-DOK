@@ -134,6 +134,6 @@ def test_shared_preview_requires_known_fixture(setup, monkeypatch):
     db.get_bind.return_value.url = make_url(url)
     with TestClient(app) as client:
         assert client.get(URL).status_code == 404
-        version.blueprint["meta"]["source_refs"][0]["import_id"] = sorted(FIXTURE_HASHES)[0]
+        version.blueprint["meta"]["source_refs"][0]["import_id"] = min(FIXTURE_HASHES)
         db.scalar.side_effect = [version, audit]
         assert client.get(URL).status_code == 200

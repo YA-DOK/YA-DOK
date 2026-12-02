@@ -119,9 +119,15 @@ def verify_database(engine, *, shared: bool = False) -> None:
         required = {"cases", "case_versions", "case_builder_imports"}
         if not required.issubset(inspect(conn).get_table_names(schema="public")):
             raise ValueError("Missing migration")
-        if shared:
-            if not conn.scalar(text("SELECT has_table_privilege(current_user, 'public.case_builder_imports', 'SELECT') AND has_table_privilege(current_user, 'public.case_builder_imports', 'INSERT')")):
-                raise ValueError("Builder audit privileges missing")
+        if shared and not conn.scalar(
+            text(
+                "SELECT has_table_privilege(current_user, "
+                "'public.case_builder_imports', 'SELECT') AND "
+                "has_table_privilege(current_user, "
+                "'public.case_builder_imports', 'INSERT')"
+            )
+        ):
+            raise ValueError("Builder audit privileges missing")
 
 
 def persist(engine, drafts: list, *, shared: bool = False) -> list:

@@ -23,7 +23,12 @@ from app.core.database import get_db
 from app.core.security import get_current_user
 from app.feature05.clinical_review import build_clinical_review
 from app.models.case import CaseBuilderImport, CaseVersion, ClinicalCase
-from app.services.builder_database import FIXTURE_HASHES, bind_url, builder_url_allowed, flag
+from app.services.builder_database import (
+    FIXTURE_HASHES,
+    bind_url,
+    builder_url_allowed,
+    flag,
+)
 from app.services.v4_sandbox_patient import (
     synthetic_patient_messages,
     validate_synthetic_reply,

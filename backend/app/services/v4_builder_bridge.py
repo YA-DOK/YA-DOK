@@ -20,8 +20,8 @@ from sqlalchemy.orm import Session
 from app.models.case import CaseBuilderImport, CaseVersion, ClinicalCase
 from app.schemas.case_blueprint_v4 import CaseBlueprintV40, publication_preflight
 from app.services.blueprint_versions import require_v4_draft
-from app.services.case_import import import_case_draft
 from app.services.builder_database import FIXTURE_HASHES, require_shared_database
+from app.services.case_import import import_case_draft
 
 
 def _require(condition: bool, message: str) -> None:

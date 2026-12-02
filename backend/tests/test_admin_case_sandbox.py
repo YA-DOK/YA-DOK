@@ -273,6 +273,7 @@ def test_actual_engine_orders_and_review(setup):
 
 def test_shared_sandbox_and_real_query_compilation(setup, monkeypatch):
     from sqlalchemy.dialects import postgresql
+
     from app.services.builder_database import settings
 
     s = setup

@@ -18,7 +18,12 @@ from app.models.case import CaseBuilderImport, CaseVersion, ClinicalCase
 from app.models.case_review import CaseReviewApproval
 from app.schemas.case_blueprint import CaseBlueprintV32
 from app.services.blueprint_versions import draft_publication_issues, validate_blueprint
-from app.services.builder_database import FIXTURE_HASHES, bind_url, builder_url_allowed, shared_enabled
+from app.services.builder_database import (
+    FIXTURE_HASHES,
+    bind_url,
+    builder_url_allowed,
+    shared_enabled,
+)
 from app.services.case_lifecycle import _public_metadata_issues
 from app.services.case_review import blueprint_hash
 
