@@ -17,6 +17,8 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+from app.models.case import CaseVersion  # noqa: F401
+from app.models.profile import Profile  # noqa: F401
 
 
 class SimulationSessionModel(Base):

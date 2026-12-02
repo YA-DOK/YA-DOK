@@ -1,0 +1,387 @@
+{
+  "version": "0.1",
+  "status": "draft_mapping_spec_not_executable",
+  "source": "New Google Form PDF, 45 numbered questions; legacy aliases from Member 02 field_mapping.py and builder.py",
+  "target_schema": "4.0 draft",
+  "policies": {
+    "source": "Preserve original row/column provenance and exact supporting excerpt; do not use row index alone as persistent case identity.",
+    "missing": "Blank and explicit unknown are not evidence of absence. Preserve raw meaning in review sidecar when schema cannot express it.",
+    "privacy": "Use de-identified inputs only; no timestamp in clinical blueprint; never send identifiers or raw patient records to an external model without authorization.",
+    "legacy": "Aliases are candidates for adapter logic, not automatic merged values. Validate against actual exported headers; keep conflicts for review.",
+    "review": "All outputs draft; never publish automatically. Extraction requires grounding check; no fabricated facts.",
+    "scope": "The review_sidecar target is not a v4 schema field. Pending fields are retained outside the validated blueprint."
+  },
+  "fields": [
+    {
+      "question": 1,
+      "header": "Age Unit",
+      "target": "patient.age.unit",
+      "method": "python",
+      "rule": "Normalize recorded unit only; require value and unit together; old explicit months header is unit evidence.",
+      "legacy_headers": []
+    },
+    {
+      "question": 2,
+      "header": "Age Value",
+      "target": "patient.age.value",
+      "method": "python",
+      "rule": "Preserve numeric original precision; no exact-day conversion.",
+      "legacy_headers": [
+        "Patient Age (month)"
+      ]
+    },
+    {
+      "question": 3,
+      "header": "Patient Gender",
+      "target": "patient.sex",
+      "method": "python",
+      "rule": "Normalize male/female; Not documented becomes null.",
+      "legacy_headers": []
+    },
+    {
+      "question": 4,
+      "header": "Case type",
+      "target": "meta.setting",
+      "method": "python",
+      "rule": "Preserve recorded setting; unknown becomes null.",
+      "legacy_headers": []
+    },
+    {
+      "question": 5,
+      "header": "Pediatric Specialty",
+      "target": "meta.specialty",
+      "method": "python",
+      "rule": "Preserve recorded specialty; unknown becomes null.",
+      "legacy_headers": []
+    },
+    {
+      "question": 6,
+      "header": "Chief Complaint & Duration",
+      "target": "clinical_history",
+      "method": "extract",
+      "rule": "Split complaint facts and explicit timing; preserve source excerpt.",
+      "legacy_headers": []
+    },
+    {
+      "question": 7,
+      "header": "Important Negative Symptoms",
+      "target": "clinical_history",
+      "method": "extract",
+      "rule": "Explicit negatives only; blank is not documented.",
+      "legacy_headers": []
+    },
+    {
+      "question": 8,
+      "header": "History of Present Illness & Associated Symptoms",
+      "target": "clinical_history",
+      "method": "extract",
+      "rule": "Split atomic facts and timing; retain both legacy fields.",
+      "legacy_headers": [
+        "History of Present Illness",
+        "Associated Symptoms"
+      ]
+    },
+    {
+      "question": 9,
+      "header": "Past Medical History",
+      "target": "clinical_history",
+      "method": "extract",
+      "rule": "Preserve explicit history and negation.",
+      "legacy_headers": []
+    },
+    {
+      "question": 10,
+      "header": "Current Medications",
+      "target": "clinical_history",
+      "method": "extract",
+      "rule": "Preserve drug names and recorded details; no inferred doses.",
+      "legacy_headers": []
+    },
+    {
+      "question": 11,
+      "header": "Drug Allergies",
+      "target": "clinical_history",
+      "method": "python",
+      "rule": "Preserve distinction between No and No known allergies; do not infer allergy details.",
+      "legacy_headers": []
+    },
+    {
+      "question": 12,
+      "header": "Allergy Details",
+      "target": "clinical_history",
+      "method": "extract",
+      "rule": "Preserve recorded allergens and reactions; flag conflicts with allergy status.",
+      "legacy_headers": []
+    },
+    {
+      "question": 13,
+      "header": "Nutritional / Feeding History",
+      "target": "clinical_history",
+      "method": "extract",
+      "rule": "Preserve explicit feeding facts.",
+      "legacy_headers": []
+    },
+    {
+      "question": 14,
+      "header": "Birth & Neonatal History",
+      "target": "clinical_history",
+      "method": "extract",
+      "rule": "Preserve recorded neonatal facts.",
+      "legacy_headers": []
+    },
+    {
+      "question": 15,
+      "header": "Vaccination Status",
+      "target": "clinical_history",
+      "method": "python",
+      "rule": "Preserve stated status; Unknown remains unknown.",
+      "legacy_headers": []
+    },
+    {
+      "question": 16,
+      "header": "Family History",
+      "target": "clinical_history",
+      "method": "extract",
+      "rule": "Preserve explicit family history.",
+      "legacy_headers": []
+    },
+    {
+      "question": 17,
+      "header": "General Condition",
+      "target": "physical_examination",
+      "method": "python",
+      "rule": "Record selected finding without inferring clinical abnormality.",
+      "legacy_headers": []
+    },
+    {
+      "question": 18,
+      "header": "Temperature (°C)",
+      "target": "physical_examination",
+      "method": "python",
+      "rule": "Parse explicit measurement; do not impute missing or infer abnormality.",
+      "legacy_headers": []
+    },
+    {
+      "question": 19,
+      "header": "Heart Rate (bpm)",
+      "target": "physical_examination",
+      "method": "python",
+      "rule": "Parse explicit measurement; do not impute missing or infer abnormality.",
+      "legacy_headers": []
+    },
+    {
+      "question": 20,
+      "header": "Respiratory Rate (breaths/min)",
+      "target": "physical_examination",
+      "method": "python",
+      "rule": "Parse explicit measurement; do not impute missing or infer abnormality.",
+      "legacy_headers": []
+    },
+    {
+      "question": 21,
+      "header": "Blood Pressure (mmHg)",
+      "target": "physical_examination",
+      "method": "python",
+      "rule": "Preserve explicit systolic/diastolic string; do not infer missing components.",
+      "legacy_headers": []
+    },
+    {
+      "question": 22,
+      "header": "SpO₂ (%)",
+      "target": "physical_examination",
+      "method": "python",
+      "rule": "Normalize based on explicit unit and Excel number format; do not guess ambiguous fractional values.",
+      "legacy_headers": []
+    },
+    {
+      "question": 23,
+      "header": "Weight (kg)",
+      "target": "physical_examination",
+      "method": "python",
+      "rule": "Parse explicit measurement; do not impute missing or infer abnormality. Link canonical exam ID and value to patient.weight_fact_id and patient.weight_kg.",
+      "legacy_headers": []
+    },
+    {
+      "question": 24,
+      "header": "Height (cm)",
+      "target": "physical_examination",
+      "method": "python",
+      "rule": "Parse explicit measurement; do not impute missing or infer abnormality. Link canonical exam ID and value to patient.height_fact_id and patient.height_cm.",
+      "legacy_headers": []
+    },
+    {
+      "question": 25,
+      "header": "Relevant Examination Systems",
+      "target": "review_sidecar",
+      "method": "review",
+      "rule": "Preserve selected systems; selection alone is not evidence of normal or abnormal findings. Schema destination pending.",
+      "legacy_headers": []
+    },
+    {
+      "question": 26,
+      "header": "Respiratory Examination",
+      "target": "physical_examination",
+      "method": "extract",
+      "rule": "Extract atomic documented observations; retain explicit negatives; no inferred normality.",
+      "legacy_headers": []
+    },
+    {
+      "question": 27,
+      "header": "Cardiovascular Examination",
+      "target": "physical_examination",
+      "method": "extract",
+      "rule": "Extract atomic documented observations; retain explicit negatives; no inferred normality.",
+      "legacy_headers": []
+    },
+    {
+      "question": 28,
+      "header": "Abdominal Examination",
+      "target": "physical_examination",
+      "method": "extract",
+      "rule": "Extract atomic documented observations; retain explicit negatives; no inferred normality.",
+      "legacy_headers": []
+    },
+    {
+      "question": 29,
+      "header": "Neurological Examination",
+      "target": "physical_examination",
+      "method": "extract",
+      "rule": "Extract atomic documented observations; retain explicit negatives; no inferred normality.",
+      "legacy_headers": []
+    },
+    {
+      "question": 30,
+      "header": "ENT Examination",
+      "target": "physical_examination",
+      "method": "extract",
+      "rule": "Extract atomic documented observations; retain explicit negatives; no inferred normality.",
+      "legacy_headers": []
+    },
+    {
+      "question": 31,
+      "header": "Skin Examination",
+      "target": "physical_examination",
+      "method": "extract",
+      "rule": "Extract atomic documented observations; retain explicit negatives; no inferred normality.",
+      "legacy_headers": []
+    },
+    {
+      "question": 32,
+      "header": "General Examination",
+      "target": "physical_examination",
+      "method": "extract",
+      "rule": "Extract atomic documented observations; retain explicit negatives; no inferred normality.",
+      "legacy_headers": []
+    },
+    {
+      "question": 33,
+      "header": "Musculoskeletal Examination",
+      "target": "physical_examination",
+      "method": "extract",
+      "rule": "Extract atomic documented observations; retain explicit negatives; no inferred normality.",
+      "legacy_headers": []
+    },
+    {
+      "question": 34,
+      "header": "Other Examination Findings",
+      "target": "physical_examination",
+      "method": "extract",
+      "rule": "Extract atomic documented observations; retain explicit negatives; no inferred normality.",
+      "legacy_headers": []
+    },
+    {
+      "question": 35,
+      "header": "Differential Diagnoses",
+      "target": "ground_truth.recorded_differentials",
+      "method": "extract",
+      "rule": "Preserve recorded candidates only; separate from AI educational proposals.",
+      "legacy_headers": []
+    },
+    {
+      "question": 36,
+      "header": "Laboratory Investigations & Results",
+      "target": "investigations.laboratory",
+      "method": "hybrid",
+      "rule": "Interpret explicit None as not performed; blank as not documented. Extract tests, results and units only as recorded.",
+      "legacy_headers": [
+        "Laboratory Investigations Performed",
+        "Laboratory Results"
+      ]
+    },
+    {
+      "question": 37,
+      "header": "Radiological Investigations & Findings",
+      "target": "investigations.imaging",
+      "method": "hybrid",
+      "rule": "Preserve performed/not performed/unknown distinction; extract reports and modality only as recorded.",
+      "legacy_headers": [
+        "Radiological Investigations",
+        "Radiology Findings"
+      ]
+    },
+    {
+      "question": 38,
+      "header": "Other Diagnostic Procedures",
+      "target": "investigations.other",
+      "method": "hybrid",
+      "rule": "Preserve explicit procedure status and findings.",
+      "legacy_headers": []
+    },
+    {
+      "question": 39,
+      "header": "Final Clinical Diagnosis",
+      "target": "ground_truth.final_diagnosis",
+      "method": "python",
+      "rule": "Copy recorded label; do not infer confirmed certainty unless supported; missing remains null.",
+      "legacy_headers": []
+    },
+    {
+      "question": 40,
+      "header": "Actual Management Provided",
+      "target": "ground_truth.actual_management",
+      "method": "extract",
+      "rule": "Extract only documented actual management.",
+      "legacy_headers": []
+    },
+    {
+      "question": 41,
+      "header": "Recommended Management Plan",
+      "target": "ground_truth.recommended_management_in_record",
+      "method": "extract",
+      "rule": "Preserve recorded recommendations; not automatically the educational gold standard.",
+      "legacy_headers": []
+    },
+    {
+      "question": 42,
+      "header": "Was the patient admitted to the hospital?",
+      "target": "review_sidecar",
+      "method": "review",
+      "rule": "Preserve admission status verbatim; schema destination pending.",
+      "legacy_headers": []
+    },
+    {
+      "question": 43,
+      "header": "Patient Outcome",
+      "target": "ground_truth.outcome_in_record",
+      "method": "python",
+      "rule": "Preserve explicit recorded outcome; unknown remains null.",
+      "legacy_headers": []
+    },
+    {
+      "question": 44,
+      "header": "Case Complexity",
+      "target": "meta.difficulty",
+      "method": "python",
+      "rule": "Map Easy/Moderate/Difficult; Not assessed becomes null; evidence required by builder policy.",
+      "legacy_headers": []
+    },
+    {
+      "question": 45,
+      "header": "Additional Notes",
+      "target": "review_sidecar",
+      "method": "review",
+      "rule": "Preserve de-identified notes for review; do not auto-classify or expose identifiers.",
+      "legacy_headers": []
+    }
+  ]
+}

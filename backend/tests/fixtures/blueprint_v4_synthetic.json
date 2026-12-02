@@ -1,0 +1,528 @@
+{
+  "schema_version": "4.0",
+  "case_id": "SYN-NEO-001",
+  "meta": {
+    "title": "Yellow eyes in a newborn",
+    "subtitle": null,
+    "short_brief": "A newborn is brought to the outpatient clinic.",
+    "specialty": "Neonatology",
+    "setting": "Outpatient",
+    "content_language": "en",
+    "difficulty": null,
+    "estimated_duration_minutes": 10,
+    "thumbnail": null,
+    "source_refs": [
+      {
+        "id": "synthetic_row",
+        "kind": "synthetic_fixture",
+        "import_id": "demo_001",
+        "name": "synthetic_form_row.json",
+        "row": 2
+      }
+    ],
+    "field_evidence": {
+      "specialty": [
+        {
+          "origin": "record",
+          "source_ref_id": "synthetic_row",
+          "column": "Pediatric Specialty",
+          "page": null,
+          "excerpt": "Neonatology",
+          "authored_by": null,
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ],
+      "setting": [
+        {
+          "origin": "record",
+          "source_ref_id": "synthetic_row",
+          "column": "Case type",
+          "page": null,
+          "excerpt": "Outpatient",
+          "authored_by": null,
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ],
+      "title": [
+        {
+          "origin": "ai_proposed",
+          "source_ref_id": null,
+          "column": null,
+          "page": null,
+          "excerpt": null,
+          "authored_by": "fixture_author_demo_proposal",
+          "fact_ids": [
+            "yellow_eyes"
+          ],
+          "medical_reference_ids": []
+        }
+      ],
+      "short_brief": [
+        {
+          "origin": "ai_proposed",
+          "source_ref_id": null,
+          "column": null,
+          "page": null,
+          "excerpt": null,
+          "authored_by": "fixture_author_demo_proposal",
+          "fact_ids": [
+            "yellow_eyes"
+          ],
+          "medical_reference_ids": []
+        }
+      ],
+      "estimated_duration_minutes": [
+        {
+          "origin": "ai_proposed",
+          "source_ref_id": null,
+          "column": null,
+          "page": null,
+          "excerpt": null,
+          "authored_by": "fixture_author_demo_proposal",
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    "anonymized": false,
+    "review_status": "draft",
+    "reviewed_by": null
+  },
+  "patient": {
+    "display_name": "Mariam (fictional)",
+    "age": {
+      "value": 9.0,
+      "unit": "days",
+      "precision": "as_recorded",
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "synthetic_row",
+          "column": "Age Value",
+          "page": null,
+          "excerpt": "9",
+          "authored_by": null,
+          "fact_ids": [],
+          "medical_reference_ids": []
+        },
+        {
+          "origin": "record",
+          "source_ref_id": "synthetic_row",
+          "column": "Age Unit",
+          "page": null,
+          "excerpt": "Days",
+          "authored_by": null,
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    "sex": "female",
+    "weight_kg": 3.1,
+    "height_cm": null,
+    "weight_fact_id": "weight",
+    "height_fact_id": null,
+    "field_evidence": {
+      "sex": [
+        {
+          "origin": "record",
+          "source_ref_id": "synthetic_row",
+          "column": "Patient Gender",
+          "page": null,
+          "excerpt": "Female",
+          "authored_by": null,
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ],
+      "display_name": [
+        {
+          "origin": "ai_proposed",
+          "source_ref_id": null,
+          "column": null,
+          "page": null,
+          "excerpt": null,
+          "authored_by": "fixture_author_demo_proposal",
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ]
+    }
+  },
+  "persona": {
+    "respondent_role": "mother",
+    "speech_language": "ar-EG",
+    "speech_style": "Natural Egyptian Arabic",
+    "emotional_state": "Concerned",
+    "verbosity": "short",
+    "opening_line": "يا دكتور، بنتي عينيها مصفرّة من يومين.",
+    "evidence": [
+      {
+        "origin": "ai_proposed",
+        "source_ref_id": null,
+        "column": null,
+        "page": null,
+        "excerpt": null,
+        "authored_by": "fixture_author_demo_proposal",
+        "fact_ids": [
+          "yellow_eyes"
+        ],
+        "medical_reference_ids": []
+      }
+    ]
+  },
+  "clinical_history": [
+    {
+      "id": "yellow_eyes",
+      "category": "chief_complaint",
+      "text": "Yellow discoloration of eyes.",
+      "status": "present",
+      "timing": "2 days",
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "synthetic_row",
+          "column": "Chief Complaint & Duration",
+          "page": null,
+          "excerpt": "Yellow eyes for 2 days",
+          "authored_by": null,
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "fever",
+      "category": "fever",
+      "text": "Fever",
+      "status": "absent",
+      "timing": null,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "synthetic_row",
+          "column": "Important Negative Symptoms",
+          "page": null,
+          "excerpt": "No fever",
+          "authored_by": null,
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "feeding",
+      "category": "feeding",
+      "text": "Breastfed.",
+      "status": "present",
+      "timing": null,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "synthetic_row",
+          "column": "Nutritional / Feeding History",
+          "page": null,
+          "excerpt": "Breastfed",
+          "authored_by": null,
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "allergy",
+      "category": "allergy",
+      "text": null,
+      "status": "not_documented",
+      "timing": null,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "synthetic_row",
+          "column": "Drug Allergies",
+          "page": null,
+          "excerpt": "Not documented",
+          "authored_by": null,
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ]
+    }
+  ],
+  "physical_examination": [
+    {
+      "id": "weight",
+      "system": "vitals",
+      "label": "Weight",
+      "type": "measurement",
+      "value": 3.1,
+      "unit": "kg",
+      "finding": null,
+      "status": "documented",
+      "abnormal": null,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "synthetic_row",
+          "column": "Weight (kg)",
+          "page": null,
+          "excerpt": "3.1",
+          "authored_by": null,
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "skin_color",
+      "system": "skin",
+      "label": "Skin color",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Yellow discoloration of skin",
+      "status": "documented",
+      "abnormal": null,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "synthetic_row",
+          "column": "Skin Examination",
+          "page": null,
+          "excerpt": "Yellow discoloration of skin",
+          "authored_by": null,
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "heart_rate",
+      "system": "vitals",
+      "label": "Heart rate",
+      "type": "measurement",
+      "value": null,
+      "unit": null,
+      "finding": null,
+      "status": "not_documented",
+      "abnormal": null,
+      "evidence": []
+    }
+  ],
+  "investigations": {
+    "laboratory": {
+      "status": "performed",
+      "items": [
+        {
+          "id": "bilirubin",
+          "label": "Bilirubin",
+          "status": "performed",
+          "result_status": "partial",
+          "modality": null,
+          "body_part": null,
+          "report_text": null,
+          "asset_ref": null,
+          "results": [
+            {
+              "id": "total_bilirubin",
+              "label": "Total bilirubin",
+              "status": "available",
+              "value": 8,
+              "unit": "mg/dL",
+              "ref_range": null,
+              "flag": null,
+              "evidence": [
+                {
+                  "origin": "record",
+                  "source_ref_id": "synthetic_row",
+                  "column": "Laboratory Investigations & Results",
+                  "page": null,
+                  "excerpt": "Total bilirubin: 8 mg/dL. Direct bilirubin: result unavailable.",
+                  "authored_by": null,
+                  "fact_ids": [],
+                  "medical_reference_ids": []
+                }
+              ]
+            },
+            {
+              "id": "direct_bilirubin",
+              "label": "Direct bilirubin",
+              "status": "not_available",
+              "value": null,
+              "unit": null,
+              "ref_range": null,
+              "flag": null,
+              "evidence": [
+                {
+                  "origin": "record",
+                  "source_ref_id": "synthetic_row",
+                  "column": "Laboratory Investigations & Results",
+                  "page": null,
+                  "excerpt": "Total bilirubin: 8 mg/dL. Direct bilirubin: result unavailable.",
+                  "authored_by": null,
+                  "fact_ids": [],
+                  "medical_reference_ids": []
+                }
+              ]
+            }
+          ],
+          "evidence": [
+            {
+              "origin": "record",
+              "source_ref_id": "synthetic_row",
+              "column": "Laboratory Investigations & Results",
+              "page": null,
+              "excerpt": "Total bilirubin: 8 mg/dL. Direct bilirubin: result unavailable.",
+              "authored_by": null,
+              "fact_ids": [],
+              "medical_reference_ids": []
+            }
+          ]
+        }
+      ],
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "synthetic_row",
+          "column": "Laboratory Investigations & Results",
+          "page": null,
+          "excerpt": "Total bilirubin: 8 mg/dL. Direct bilirubin: result unavailable.",
+          "authored_by": null,
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    "imaging": {
+      "status": "not_performed",
+      "items": [],
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "synthetic_row",
+          "column": "Radiological Investigations & Findings",
+          "page": null,
+          "excerpt": "None",
+          "authored_by": null,
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    "other": {
+      "status": "not_documented",
+      "items": [],
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "synthetic_row",
+          "column": "Other Diagnostic Procedures",
+          "page": null,
+          "excerpt": "Not documented",
+          "authored_by": null,
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ]
+    }
+  },
+  "ground_truth": {
+    "final_diagnosis": {
+      "id": "final_neonatal_jaundice",
+      "label": "Neonatal jaundice",
+      "certainty": "confirmed",
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "synthetic_row",
+          "column": "Final Clinical Diagnosis",
+          "page": null,
+          "excerpt": "Neonatal jaundice (recorded final diagnosis in fictional fixture)",
+          "authored_by": null,
+          "fact_ids": [],
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    "recorded_differentials": [],
+    "actual_management": [],
+    "recommended_management_in_record": [],
+    "outcome_in_record": null,
+    "secondary_findings": [],
+    "severity": null
+  },
+  "educational_content": {
+    "diagnosis_leak_terms": [
+      "Neonatal jaundice"
+    ],
+    "differential_candidates": [],
+    "expected_management": [],
+    "learning_objectives": [
+      {
+        "id": "objective_documentation",
+        "text": "Distinguish a documented negative symptom from a missing finding or unavailable test result.",
+        "evidence": [
+          {
+            "origin": "ai_proposed",
+            "source_ref_id": null,
+            "column": null,
+            "page": null,
+            "excerpt": null,
+            "authored_by": "fixture_author_demo_proposal",
+            "fact_ids": [
+              "fever",
+              "heart_rate",
+              "direct_bilirubin"
+            ],
+            "medical_reference_ids": []
+          }
+        ]
+      }
+    ],
+    "debrief": {
+      "id": "debrief_demo",
+      "text": "The fictional record documents yellow eyes for two days, no fever, and a partially available laboratory result. Missing information remains unknown.",
+      "evidence": [
+        {
+          "origin": "ai_proposed",
+          "source_ref_id": null,
+          "column": null,
+          "page": null,
+          "excerpt": null,
+          "authored_by": "fixture_author_demo_proposal",
+          "fact_ids": [
+            "yellow_eyes",
+            "fever",
+            "direct_bilirubin"
+          ],
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    "relevance_by_item_id": [],
+    "difficulty_factors": null,
+    "hint_content": [
+      {
+        "id": "hint_history",
+        "text": "Ask about the onset and duration of the presenting complaint.",
+        "evidence": [
+          {
+            "origin": "ai_proposed",
+            "source_ref_id": null,
+            "column": null,
+            "page": null,
+            "excerpt": null,
+            "authored_by": "fixture_author_demo_proposal",
+            "fact_ids": [
+              "yellow_eyes"
+            ],
+            "medical_reference_ids": []
+          }
+        ]
+      }
+    ],
+    "medical_references": []
+  }
+}

@@ -44,6 +44,7 @@ export default async function DashboardLayout({
       <DashboardShell
         name={name}
         email={user.email || ""}
+        caseBuilderEnabled={process.env.CASE_BUILDER_LOCAL_UI === "1"}
       >
         {children}
       </DashboardShell>

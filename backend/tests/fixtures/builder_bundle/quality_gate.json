@@ -1,0 +1,39 @@
+{
+  "stage": "quality_gate",
+  "policy": "quarantined_drafts_v1",
+  "assembly_sha256": "0ffd631a47a74deeb555edb3e060055d5eced3d527ce13a4623ed7d7a3557ff4",
+  "clinical_approval": false,
+  "publication_allowed": false,
+  "student_scoring_allowed": false,
+  "cases": [
+    {
+      "case_id": "IMPORT-1ba944e673a817fbbb728edf",
+      "status": "blocked_for_publication",
+      "schema": "PASS",
+      "field_statuses": {
+        "mapped": 19,
+        "assembled": 2,
+        "review": 5,
+        "missing": 19
+      },
+      "mapped_candidates": 2,
+      "unassembled_candidates": 2,
+      "preflight_issue_count": 8,
+      "blockers": [
+        "upstream_case_quarantine",
+        "clinical_approval_missing",
+        "educational_content_deferred",
+        "privacy_attestation_missing",
+        "unassembled_candidates",
+        "unresolved_fields",
+        "unmapped_source_cells",
+        "missing_fields",
+        "schema_publication_preflight_issues"
+      ],
+      "clinical_approval": false,
+      "sandbox_proposals_only": true,
+      "publication_allowed": false,
+      "student_scoring_allowed": false
+    }
+  ]
+}
