@@ -18,10 +18,12 @@ from sqlalchemy.orm import Session
 from app.ai.f04.provider import ModelSettings, OpenRouterTextModel
 from app.api.routes.case_builder import require_local_builder
 from app.api.routes.cases import require_admin
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.feature05.clinical_review import build_clinical_review
 from app.models.case import CaseBuilderImport, CaseVersion, ClinicalCase
+from app.services.builder_database import FIXTURE_HASHES, bind_url, builder_url_allowed, flag
 from app.services.v4_sandbox_patient import (
     synthetic_patient_messages,
     validate_synthetic_reply,
@@ -37,13 +39,6 @@ from app.simulation.engine import (
     submit_diagnosis_and_plan,
 )
 
-# Exact hashes of the two developer-created workbooks shipped in Steps 03/06.
-FIXTURE_HASHES = frozenset(
-    {
-        "aa9045a5bbb336baf7eb89470d9ddc14958b43042d085825f26748de96109798",
-        "594fdff541b43412f547e751e895e2a0b1aac4281347a42e978099291ef56094",
-    }
-)
 MAX_SESSIONS = 16
 TTL_SECONDS = 3600
 MAX_CHAT_CALLS = 12
@@ -54,14 +49,9 @@ User = Annotated[dict, Depends(get_current_user)]
 
 def require_sandbox(db: DB, response: Response) -> None:
     response.headers["Cache-Control"] = "private, no-store"
-    url = db.get_bind().url
     if (
-        os.getenv("YA_DOK_CASE_BUILDER_SANDBOX") != "1"
-        or url.drivername != "postgresql+psycopg"
-        or url.host != "127.0.0.1"
-        or url.port != 25432
-        or url.database != "yadok_f03_test"
-        or url.query
+        not flag("YA_DOK_CASE_BUILDER_SANDBOX")
+        or not builder_url_allowed(bind_url(db))
     ):
         raise HTTPException(404, "Not found")
 
@@ -209,14 +199,11 @@ def _catalog(session: SimulationSession) -> dict:
 
 @router.post("/start", status_code=201)
 def start(payload: Start, db: DB, user: User):
-    if db.scalar(text("SELECT current_database()")) != "yadok_f03_test":
+    if db.scalar(text("SELECT current_database()")) != bind_url(db).database:
         raise HTTPException(404, "Not found")
     row = db.scalar(
         select(CaseVersion)
-        .join(
-    ClinicalCase,
-    CaseVersion.case_id == ClinicalCase.id,
-)
+        .join(ClinicalCase, CaseVersion.case_id == ClinicalCase.id)
         .where(
             ClinicalCase.case_code == payload.case_id,
             ClinicalCase.archived_at.is_(None),
@@ -278,8 +265,8 @@ async def action(sid: UUID, payload: Action, request: Request, user: User):
         if payload.kind == "chat":
             if not payload.authorize_paid:
                 raise HTTPException(400, "Explicit paid chat authorization required")
-            key = os.getenv("OPENROUTER_API_KEY", "")
-            if os.getenv("YA_DOK_CASE_BUILDER_SANDBOX_LIVE") != "1" or not key.strip():
+            key = os.getenv("OPENROUTER_API_KEY", settings.openrouter_api_key)
+            if not flag("YA_DOK_CASE_BUILDER_SANDBOX_LIVE") or not key.strip():
                 raise HTTPException(503, "Live sandbox chat is disabled")
             if box.calls >= MAX_CHAT_CALLS:
                 raise HTTPException(429, "Sandbox chat request limit reached")

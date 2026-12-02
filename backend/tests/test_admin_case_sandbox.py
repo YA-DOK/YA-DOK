@@ -270,3 +270,21 @@ def test_actual_engine_orders_and_review(setup):
     assert review["request_counts"]["examination"] == 1
     assert review["request_counts"]["investigation_or_imaging"] == 3
     assert action(s, sid, "investigation", "CRP").status_code == 409
+
+def test_shared_sandbox_and_real_query_compilation(setup, monkeypatch):
+    from sqlalchemy.dialects import postgresql
+    from app.services.builder_database import settings
+
+    s = setup
+    url = "postgresql+psycopg://example:fake@aws-0-eu-west-1.pooler.supabase.com:5432/postgres"
+    monkeypatch.setenv("YA_DOK_CASE_BUILDER_SHARED", "1")
+    monkeypatch.setattr(settings, "database_url", url)
+    s.db.get_bind.return_value.url = make_url(url)
+    s.db.scalar.side_effect = ["postgres", SimpleNamespace(id=uuid4(), blueprint=s.bp)]
+    response = start(s)
+    assert response.status_code == 201, response.text
+    query = s.db.scalar.call_args_list[1].args[0]
+    sql = str(query.compile(dialect=postgresql.dialect()))
+    assert "case_versions.case_id = cases.id" in sql
+    s.db.add.assert_not_called()
+    s.db.commit.assert_not_called()

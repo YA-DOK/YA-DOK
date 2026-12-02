@@ -15,6 +15,8 @@ from app.case_builder import (
     pipeline,
 )
 from app.case_builder.extraction_benchmark import request_json
+from app.core import database
+from app.services.builder_database import shared_url_allowed
 from app.services.case_builder_diagnostics import summarize_demo
 from app.services.case_builder_preflight import MAPPING, _check_workbook
 from app.services.v4_builder_bridge import import_bundle, load_bundle, local_test_url
@@ -107,36 +109,52 @@ def build_demo(raw: bytes, root: Path, key: str, send) -> tuple[dict, list]:
     )
 
 
-def verify_database(engine) -> None:
+def verify_database(engine, *, shared: bool = False) -> None:
+    if shared and not shared_url_allowed(engine.url):
+        raise ValueError("Shared builder database not enabled")
     with engine.connect() as conn:
-        if conn.scalar(text("SELECT current_database()")) != "yadok_f03_test":
+        expected = "postgres" if shared else "yadok_f03_test"
+        if conn.scalar(text("SELECT current_database()")) != expected:
             raise ValueError("Wrong database")
         required = {"cases", "case_versions", "case_builder_imports"}
         if not required.issubset(inspect(conn).get_table_names(schema="public")):
             raise ValueError("Missing migration")
+        if shared:
+            if not conn.scalar(text("SELECT has_table_privilege(current_user, 'public.case_builder_imports', 'SELECT') AND has_table_privilege(current_user, 'public.case_builder_imports', 'INSERT')")):
+                raise ValueError("Builder audit privileges missing")
 
 
-def persist(engine, drafts: list) -> list:
+def persist(engine, drafts: list, *, shared: bool = False) -> list:
     with Session(engine) as db, db.begin():
-        return import_bundle(db, drafts)
+        return import_bundle(db, drafts, shared=True) if shared else import_bundle(db, drafts)
 
 
-def run_demo(raw: bytes, key: str, url: str) -> dict:
+def run_demo(raw: bytes, key: str, url: str = "", *, shared: bool = False) -> dict:
     validate_demo(raw)
     if not key.strip():
         raise ValueError("Missing provider credentials")
-    url = local_test_url(url)
+    if shared:
+        if url or database.engine is None or not shared_url_allowed(database.engine.url):
+            raise ValueError("Shared demo requires configured runtime engine")
+    else:
+        url = local_test_url(url)
     if not RUN_LOCK.acquire(blocking=False):
         raise DemoBusy("A demo is already running")
     try:
-        engine = create_engine(
+        engine = database.engine if shared else create_engine(
             url, connect_args={"connect_timeout": 5, "sslmode": "disable"}
         )
         try:
-            verify_database(engine)
+            if shared:
+                verify_database(engine, shared=True)
+            else:
+                verify_database(engine)
             with TemporaryDirectory(prefix="yadok_synthetic_demo_") as tmp:
                 outcome, drafts = build_demo(raw, Path(tmp), key, request_json)
-                saved = persist(engine, drafts) if drafts else []
+                saved = (
+                    (persist(engine, drafts, shared=True) if shared else persist(engine, drafts))
+                    if drafts else []
+                )
                 return {
                     "status": outcome["status"],
                     "case_count": outcome["case_count"],
@@ -153,6 +171,7 @@ def run_demo(raw: bytes, key: str, url: str) -> dict:
                     "student_scoring_allowed": False,
                 }
         finally:
-            engine.dispose()
+            if not shared:
+                engine.dispose()
     finally:
         RUN_LOCK.release()

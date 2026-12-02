@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-import os
-
 from fastapi import APIRouter, Depends, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
 from app.api.routes.cases import require_admin
+from app.services.builder_database import builder_enabled
 from app.services.case_builder_preflight import MAX_UPLOAD_BYTES, prepare_workbook
 
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def require_local_builder() -> None:
-    if os.getenv("APP_ENV") != "local" or os.getenv("YA_DOK_CASE_BUILDER_LOCAL") != "1":
+    if not builder_enabled():
         raise HTTPException(404, "Not found")
 
 

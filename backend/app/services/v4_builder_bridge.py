@@ -21,6 +21,7 @@ from app.models.case import CaseBuilderImport, CaseVersion, ClinicalCase
 from app.schemas.case_blueprint_v4 import CaseBlueprintV40, publication_preflight
 from app.services.blueprint_versions import require_v4_draft
 from app.services.case_import import import_case_draft
+from app.services.builder_database import FIXTURE_HASHES, require_shared_database
 
 
 def _require(condition: bool, message: str) -> None:
@@ -128,10 +129,14 @@ def require_synthetic(drafts: list[BuilderDraft]) -> None:
         _require(bool(refs) and all(ref.kind == "synthetic_fixture" for ref in refs), "Writes currently restricted to synthetic fixtures")
 
 
-def import_bundle(db: Session, drafts: list[BuilderDraft]) -> list[dict]:
+def import_bundle(db: Session, drafts: list[BuilderDraft], *, shared: bool = False) -> list[dict]:
     """Caller owns one transaction; repeat bundle returns its original version."""
     require_synthetic(drafts)
-    _require(db.scalar(text("SELECT current_database()")) == "yadok_f03_test", "Wrong database")
+    if shared:
+        require_shared_database(db)
+        _require(all(ref.import_id in FIXTURE_HASHES for draft in drafts for ref in draft.blueprint.meta.source_refs), "Only shipped synthetic workbook sources may use shared DB")
+    else:
+        _require(db.scalar(text("SELECT current_database()")) == "yadok_f03_test", "Wrong database")
     rows = []
     for draft in drafts:
         bp = draft.blueprint

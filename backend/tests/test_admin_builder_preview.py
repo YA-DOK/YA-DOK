@@ -123,3 +123,17 @@ def test_preview_rejects_ineligible_versions(setup, mode):
         db.scalar.side_effect = [version, None]
     with TestClient(app) as client:
         assert client.get(URL).status_code == 404
+
+def test_shared_preview_requires_known_fixture(setup, monkeypatch):
+    from app.services.builder_database import FIXTURE_HASHES, settings
+
+    app, db, version, audit = setup
+    url = "postgresql+psycopg://example:fake@aws-0-eu-west-1.pooler.supabase.com:5432/postgres"
+    monkeypatch.setenv("YA_DOK_CASE_BUILDER_SHARED", "1")
+    monkeypatch.setattr(settings, "database_url", url)
+    db.get_bind.return_value.url = make_url(url)
+    with TestClient(app) as client:
+        assert client.get(URL).status_code == 404
+        version.blueprint["meta"]["source_refs"][0]["import_id"] = sorted(FIXTURE_HASHES)[0]
+        db.scalar.side_effect = [version, audit]
+        assert client.get(URL).status_code == 200

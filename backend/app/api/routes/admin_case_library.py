@@ -5,7 +5,6 @@ Catalogue responses contain safe metadata only. The separate local builder previ
 
 from __future__ import annotations
 
-import os
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -19,6 +18,7 @@ from app.models.case import CaseBuilderImport, CaseVersion, ClinicalCase
 from app.models.case_review import CaseReviewApproval
 from app.schemas.case_blueprint import CaseBlueprintV32
 from app.services.blueprint_versions import draft_publication_issues, validate_blueprint
+from app.services.builder_database import FIXTURE_HASHES, bind_url, builder_url_allowed, shared_enabled
 from app.services.case_lifecycle import _public_metadata_issues
 from app.services.case_review import blueprint_hash
 
@@ -225,20 +225,7 @@ def _preview_gate(audit: dict) -> dict | None:
 
 
 def _local_builder_preview_enabled(db: Session) -> bool:
-    if (
-        os.environ.get("APP_ENV") != "local"
-        or os.environ.get("YA_DOK_CASE_BUILDER_LOCAL") != "1"
-    ):
-        return False
-    bind = db.get_bind()
-    url = getattr(getattr(bind, "engine", bind), "url", None)
-    return bool(
-        url
-        and url.drivername == "postgresql+psycopg"
-        and url.host == "127.0.0.1"
-        and url.port == 25432
-        and url.database == "yadok_f03_test"
-    )
+    return builder_url_allowed(bind_url(db))
 
 
 @router.get(
@@ -279,6 +266,8 @@ def get_builder_preview(
             for ref in refs
         )
     ):
+        raise HTTPException(status_code=404, detail="Builder draft not found")
+    if shared_enabled() and any(ref.get("import_id") not in FIXTURE_HASHES for ref in refs):
         raise HTTPException(status_code=404, detail="Builder draft not found")
     audit = db.scalar(
         select(CaseBuilderImport)
