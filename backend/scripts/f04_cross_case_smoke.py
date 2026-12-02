@@ -33,7 +33,6 @@ from app.ai.f04.contracts import (
 from app.ai.f04.coverage import question_parts
 from app.ai.f04.provider import ModelSettings, OpenRouterTextModel
 from app.ai.f04.service import ChatService
-from app.core.config import settings
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
@@ -115,7 +114,7 @@ class MemoryRepository:
         item = self.reservations.get((session_id, client_message_id))
         return item[1] if item and item[0] == content else None
 
-    async def reserve_message(self, *, session_id, client_message_id, content):
+    async def reserve_message(self, *, session_id, client_message_id, content, snapshot):
         key = (session_id, client_message_id)
         old = self.reservations.get(key)
         if old is not None:
@@ -161,6 +160,7 @@ def offline_check():
 
 
 async def live_run():
+    from app.core.config import settings
     if not settings.openrouter_api_key:
         raise SystemExit("Missing OPENROUTER_API_KEY in project .env; no requests made")
     timeout = 25.0
@@ -168,7 +168,6 @@ async def live_run():
     async with httpx.AsyncClient() as client:
         model = OpenRouterTextModel(ModelSettings(
             api_key=settings.openrouter_api_key,
-            model=settings.llm_model or "openai/gpt-6-luna",
             timeout_seconds=timeout,
         ), client)
         for case_name, entry in SCENARIOS.items():

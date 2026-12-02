@@ -4,23 +4,27 @@ The state machine remains authoritative in F03. F04 never transitions it.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
 import unicodedata
 from uuid import UUID, uuid4
 
-from .blueprint import project_history
+from .blueprint import HistoryProjection, project_history
 from .contracts import (
     ChatRepository,
+    PatientChatResult,
     PatientReply,
+    QuestionPart,
     SendMessageRequest,
     TextModel,
 )
 from .coverage import normalized
 from .errors import failure
-from .numeric_grounding import numbers_grounded
+from .numeric_grounding import explicit_numbers, numbers_grounded
 from .provider import InvalidModelOutput, ProviderUnavailable
+from .student_address import address_policy, fixed_courtesy_address, fixed_guard_address
 
 logger = logging.getLogger("yadoc.f04")
 
@@ -82,15 +86,15 @@ def safe_greeting_reply(text: str, *, arabic: bool) -> str | None:
     t = re.sub(r"[.،!؟?]+", " ", t)
     t = " ".join(t.split())
     # A trailing direct address is conversational, not case-specific.
-    t = re.sub(r"(?:\s+يا)?\s+دكتور(?:ه|ة)?$", "", t).strip()
+    t = re.sub(r"(?:\s+يا)?\s+دكتور(?:ه|ة)?$|\s+يا\s+مدام$", "", t).strip()
     for forms, ar, en in (
         ({"صباح الخير", "صباح الفل", "صباح النور", "good morning"},
          "صباح النور يا دكتور.", "Good morning, doctor."),
         ({"مساء الخير", "مساء الفل", "good evening"},
          "مساء النور يا دكتور.", "Good evening, doctor."),
-        ({"السلام عليكم", "سلام عليكم", "assalamu alaikum", "hello", "hi", "اهلا", "اهلا وسهلا", "ازيك", "ازيكم", "عامل ايه", "عامله ايه", "ازيكوا"},
+        ({"السلام عليكم", "سلام عليكم", "assalamu alaikum", "hello", "hi", "اهلا", "اهلا وسهلا", "ازيك", "ازيكم", "عامل ايه", "عامله ايه", "عاملة ايه", "ازيكوا"},
          ("وعليكم السلام، أهلاً يا دكتور." if t in {"السلام عليكم", "سلام عليكم", "assalamu alaikum"}
-          else "الحمد لله يا دكتور، اتفضل." if t in {"ازيك", "ازيكم", "عامل ايه", "عامله ايه", "ازيكوا"}
+          else "الحمد لله يا دكتور." if t in {"ازيك", "ازيكم", "عامل ايه", "عامله ايه", "عاملة ايه", "ازيكوا"}
           else "أهلاً يا دكتور، اتفضل."),
          "Hello, doctor."),
         ({"شكرا", "شكرا ليك", "متشكر", "thank you", "thanks"},
@@ -168,6 +172,19 @@ def contains_hidden_answer(reply: str, leak_terms: tuple[str, ...]) -> bool:
 
 
 
+
+# Unicode Bidi_Control characters affect display, not question meaning.
+_BIDI_CONTROLS = str.maketrans(
+    "", "",
+    "\u061c\u200e\u200f\u202a\u202b\u202c"
+    "\u202d\u202e\u2066\u2067\u2068\u2069"
+)
+
+
+def _strip_bidi_controls(text: str) -> str:
+    return text.translate(_BIDI_CONTROLS)
+
+
 def literal_history_coverage(question: str, spans: list[str]) -> bool:
     """Post-generation lexical coverage floor, not semantic completeness.
 
@@ -176,6 +193,7 @@ def literal_history_coverage(question: str, spans: list[str]) -> bool:
     omitted; a missing middle/end clause or invented span is rejected.
     """
     def words(text):
+        text = _strip_bidi_controls(text)
         return re.sub(r"[؟?؛;،,.!]+", " ", normalized(text)).split()
     q = words(question)
     pieces = [words(span) for span in spans]
@@ -187,6 +205,22 @@ def literal_history_coverage(question: str, spans: list[str]) -> bool:
         tokens = words(prefix)
         if q[:len(tokens)] == tokens:
             starts.add(len(tokens))
+    # Explicit non-clinical conversation wrappers only. Allow repeated leading
+    # wrappers, but never remove a middle or trailing requested property.
+    courtesy = tuple(words(x) for x in (
+        "طب", "طيب", "معلش", "بص", "بصي", "لو سمحتي", "لو سمحت",
+        "من فضلك", "إزيك يا مدام", "ازيك يا مدام", "السلام عليكم",
+        "صباح الخير", "مساء الخير", "يا مدام", "ممكن تقوليلي",
+        "ممكن تقولي لي", "ممكن تحكيلي", "ممكن تحكي لي",
+    ))
+    pending = list(starts)
+    while pending:
+        pos = pending.pop()
+        for tokens in courtesy:
+            end = pos + len(tokens)
+            if end < len(q) and q[pos:end] == tokens and end not in starts:
+                starts.add(end)
+                pending.append(end)
     # A stated premise before a comma is context, not an additional request.
     # Only allow this for an explicit premise marker, never arbitrary clauses.
     premise = re.match(r"^\s*بما\s+[إا]ن\s+[^،,؟?]+[،,]", question)
@@ -197,7 +231,7 @@ def literal_history_coverage(question: str, spans: list[str]) -> bool:
         for i, piece in enumerate(pieces):
             if cursor >= len(q):
                 break
-            if i and q[cursor] in ("و", "and") and piece[0] != q[cursor]:
+            if i and q[cursor] in ("و", "and", "او", "or") and piece[0] != q[cursor]:
                 cursor += 1
             actual = q[cursor:cursor+len(piece)]
             # Arabic conjunction can be copied or omitted at a span boundary.
@@ -215,8 +249,24 @@ def literal_history_coverage(question: str, spans: list[str]) -> bool:
 
 _UNCERTAINTY = re.compile(
     r"(?:مش\s+عارف[هة]?|مش\s+عندي\s+معلوم[ةه]|ما\s*عنديش\s+معلوم[ةه]|"
-    r"معرفش|ماعرفش|(?:i\s+don['’]t|i\s+do\s+not)\s+(?:know|have)|"
+    r"مش\s+(?:فاكر[هة]?|مت[أا]كد[هة]?)|معرفش|ماعرفش|(?:i\s+don['’]t|i\s+do\s+not)\s+(?:know|have)|"
     r"not\s+sure|no\s+(?:reliable\s+)?information)", re.IGNORECASE)
+
+
+_GENERAL_ALLERGY = re.compile(r"(?:no known (?:drug |medication )?allerg(?:y|ies)|nkda)[.!]?", re.I)
+_DRUG_TARGET = re.compile(
+    r"(?:حساسي[ةه]\s+(?:معروف[ةه]\s+)?(?:من\s+|لـ?)|allerg(?:ic|y)\s+to\s+)([\wـ]+)", re.I)
+_GENERAL_TARGETS = {"أي", "اي", "أدوية", "ادوية", "ادويه", "أدويه", "دواء", "دوا", "علاج",
+                    "الأدوية", "الادوية", "حاجة", "anything", "any", "drugs", "medications", "medicines"}
+
+
+def _specific_allergy(text):
+    return any(m[1].lower() not in _GENERAL_TARGETS for m in _DRUG_TARGET.finditer(text))
+
+
+def _general_allergy_only(projection, ids):
+    evidence = [f["fact"].strip() for f in projection.all_facts if f["id"] in ids]
+    return bool(evidence) and all(_GENERAL_ALLERGY.fullmatch(f) for f in evidence)
 
 
 def validate_prediction(predicted, projection, *, question=None):
@@ -249,6 +299,12 @@ def validate_prediction(predicted, projection, *, question=None):
             part_ids=check_ids(part.fact_ids)
             if part.answerability=='answered':
                 if not part_ids: raise InvalidModelOutput('History answer lacks cited facts')
+                # General allergy history cannot establish a specific reaction or past exposure.
+                if _general_allergy_only(projection, part_ids) and (
+                    _specific_allergy(part.span) or re.search(
+                        r"(?:خدت|أخدت|اخدت|جرّبت|جربت|سبق لها|ever taken|ever had|tolerated)", part.span, re.I)
+                ):
+                    raise InvalidModelOutput("Unsupported drug-specific history")
                 # No mechanical text edits: reject contradictory answered parts.
                 text=screen(part.reply,part_ids,450)
                 if consistent_answered_text(text)!=text: raise InvalidModelOutput('Contradictory answerability')
@@ -260,6 +316,12 @@ def validate_prediction(predicted, projection, *, question=None):
         if set(fact_ids)!=set(cited) or predicted.answerability!=status:
             raise InvalidModelOutput('Inconsistent aggregate evidence')
         reply=screen(predicted.reply,fact_ids)
+        if _general_allergy_only(projection, fact_ids):
+            # Reject an explicit categorical denial even when parts correctly encode uncertainty.
+            for clause in re.split(r"[.!?؟،,؛]", reply):
+                if (_specific_allergy(clause)
+                        and re.search(r"(?:معندهاش|ما\s*عندهاش|مفيش|مش عندها|isn['’]t|not allergic)", clause, re.I)):
+                    raise InvalidModelOutput("Unsupported drug-specific history")
         if status=='answered' and consistent_answered_text(reply)!=reply:
             raise InvalidModelOutput('Contradictory answerability')
         if status in ('unknown', 'partial') and not _UNCERTAINTY.search(reply):
@@ -281,16 +343,105 @@ def validate_prediction(predicted, projection, *, question=None):
         reply=screen(predicted.reply,[],220)
     return reply,[],'not_applicable'
 
+def _small_count(word: str) -> int | None:
+    """Only simple cardinal counts with the supported Egyptian plural forms."""
+    if not re.fullmatch(r"[3-9]|10|three|four|five|six|seven|eight|nine|ten", word, re.I | re.ASCII):
+        return None
+    return int(next(iter(explicit_numbers(word))))
+
+
+def _fever_onset(projection: HistoryProjection) -> tuple[list[str], str] | None:
+    evidence = []
+    days = None
+    for fact in projection.facts:
+        source = fact["fact"]
+        match = re.fullmatch(r"Fever(?: and cough)? (?:started (\w+) days ago|for (\w+) days)\.", source, re.I)
+        if match:
+            if fact["category"] not in {"fever", "onset_duration", "chief_complaint"}:
+                return None
+            count = _small_count(match[1] or match[2])
+            if count is None or (days is not None and count != days):
+                return None
+            days = count
+            evidence.append(fact["id"])
+        elif fact["category"] == "fever" or re.search(r"\b(?:fever|febrile|afebrile|temperature|pyrexia)\b", source, re.I):
+            # Known non-onset statements can coexist with onset evidence. Other
+            # qualifiers or contradictory timelines require contextual interpretation.
+            if not re.fullmatch(r"The highest temperature measured at home was \d+(?:\.\d+)? degrees Celsius\."
+                                r"|Fever improves temporarily after [A-Za-z]+\.", source):
+                return None
+        elif fact["category"] in {"onset_duration", "chief_complaint"} and not re.fullmatch(
+                r"(?:Breathing became faster|Fast breathing began) (?:last (?:night|week)|yesterday|"
+                r"(?:approximately )?\w+ (?:hours|days) ago)\.", source):
+            return None
+    if days is not None:
+        return evidence, f"بدأت من {days} أيام."
+    return None
+
+
+def straightforward_history(question, projection):
+    """Match a complete property question to affirmative, projected case evidence."""
+    if projection.language.lower() != "ar-eg" or projection.caregiver.lower() != "mother":
+        return None
+    key = normalized(question).rstrip("؟?.!").strip()
+    if key in {"سن بنتك كام", "عمر بنتك كام", "بنتك عندها كام شهر", "بنتك عندها كام سنة او كام شهر"} and projection.patient_sex == "female":
+        if projection.age_months is None or not 3 <= projection.age_months <= 23:
+            return None
+        fact_ids = ["demographic_age__0"]
+        unit = "شهور" if projection.age_months <= 10 else "شهر"
+        reply = f"عندها {projection.age_months} {unit}."
+    elif key in {"الحراره وصلت كام", "الحرارة وصلت كام", "اعلي حرارة قستيها كانت كام", "اعلي حرارة قستيها كانت كام درجة"}:
+        peaks = [fact for fact in projection.facts if "highest temperature" in fact["fact"].lower()]
+        if len(peaks) != 1:
+            return None
+        peak = re.fullmatch(r"The highest temperature measured at home was (\d{2})(?:\.0)? degrees Celsius\.", peaks[0]["fact"])
+        if not peak or not 30 <= int(peak[1]) <= 45:
+            return None
+        fact_ids = [peaks[0]["id"]]
+        reply = f"أعلى حرارة في البيت كانت {peak[1]} درجة."
+    elif key == "السخونية بقالها قد ايه":
+        onset = _fever_onset(projection)
+        if onset is None:
+            return None
+        fact_ids, reply = onset
+    elif window := re.fullmatch(r"عملت كام حفاضة مبلولة في اخر ([1-9][0-9]?) ساعة", key):
+        records = [f for f in projection.facts if f["category"] == "urine_output"
+                   or re.search(r"\b(?:diapers?|nappies|urine|urination)\b", f["fact"], re.I)]
+        if len(records) != 1 or records[0]["category"] != "urine_output" or projection.patient_sex != "female":
+            return None
+        measured = re.fullmatch(r"Mother reports (\w+) wet diapers during the previous (\d+) hours\.", records[0]["fact"])
+        if not measured or measured[2] != window[1]:
+            return None
+        count = _small_count(measured[1])
+        if count is None:
+            return None
+        fact_ids = [records[0]["id"]]
+        reply = f"عملت {count} حفاضات مبلولة في آخر {window[1]} ساعة."
+    else:
+        return None
+    part = QuestionPart(span=question, answerability="answered", fact_ids=fact_ids, reply=reply)
+    return PatientChatResult(intent="history_question", answerability="answered", fact_ids=fact_ids, parts=[part], reply=reply)
+
+
 class ChatService:
     def __init__(self, repository: ChatRepository, model: TextModel) -> None:
         self.repository = repository
         self.model = model
 
-    async def send(self, *, session_id: UUID, user_id: UUID, request: SendMessageRequest) -> PatientReply:
+    async def send(self, *, session_id: UUID, user_id: UUID, request: SendMessageRequest, turn_id: UUID | None = None) -> PatientReply:
         started = time.perf_counter()
-        request_id = uuid4().hex
+        request_id = str(turn_id or uuid4())
+        async def timed(stage, operation):
+            t0 = time.perf_counter()
+            try:
+                return await operation
+            finally:
+                logging.getLogger("uvicorn.error").info(
+                    "f04_stage request_id=%s stage=%s ms=%.2f",
+                    request_id, stage, 1000 * (time.perf_counter() - t0),
+                )
         # Authorization BEFORE history retrieval or reservation.
-        snapshot = await self.repository.get_session(session_id)
+        snapshot = await timed("db_session", self.repository.get_session(session_id))
         if snapshot is None:
             raise failure(404, "SESSION_NOT_FOUND", "Simulation session not found.")
         if snapshot.owner_user_id != user_id:
@@ -310,9 +461,9 @@ class ChatService:
         projection = project_history(snapshot.blueprint)
         # Repository enforces user quota + in-flight limits ATOMICALLY for new IDs.
         # Already finished IDs bypass quota, preserving safe retry/idempotency.
-        reservation = await self.repository.reserve_message(
-            session_id=session_id, client_message_id=request.client_message_id, content=content,
-        )
+        reservation = await timed("db_reserve", self.repository.reserve_message(
+            session_id=session_id, client_message_id=request.client_message_id, content=content, snapshot=snapshot,
+        ))
         if reservation.state == "existing":
             if reservation.existing is None:
                 raise failure(500, "INVALID_RESERVATION", "Stored reply could not be loaded.")
@@ -328,15 +479,17 @@ class ChatService:
             # Handle after the reservation so retries are idempotent and persisted.
             greeting = safe_greeting_reply(content, arabic=arabic)
             if greeting is not None:
+                if arabic:
+                    greeting = fixed_courtesy_address(greeting, snapshot.student_address)
                 result = PatientReply(
                     client_message_id=request.client_message_id, session_id=session_id,
                     intent="other", answerability="not_applicable", reply=greeting,
                     fact_ids=[], request_id=request_id, model="rules:salutation",
                 )
-                await self.repository.finish_message(
+                await timed("db_finish", self.repository.finish_message(
                     session_id=session_id, client_message_id=request.client_message_id,
                     reply=result, lease_token=reservation.lease_token,
-                )
+                ))
                 return result
             identity = safe_name_reply(
                 content,
@@ -346,19 +499,61 @@ class ChatService:
                 sex=str((snapshot.blueprint.get("patient") or {}).get("sex") or "").lower(),
             )
             if identity is not None:
+                if arabic:
+                    identity = fixed_courtesy_address(identity, snapshot.student_address)
                 result = PatientReply(
                     client_message_id=request.client_message_id, session_id=session_id,
                     intent="other", answerability="not_applicable", reply=identity,
                     fact_ids=[], request_id=request_id, model="rules:identity",
                 )
-                await self.repository.finish_message(
+                await timed("db_finish", self.repository.finish_message(
                     session_id=session_id, client_message_id=request.client_message_id,
                     reply=result, lease_token=reservation.lease_token,
-                )
+                ))
                 return result
             # S receives the complete utterance; no pre-splitting or assembly.
-            context = await self.repository.recent_messages(session_id, limit=10)
+            context = reservation.recent_context
+            if context is None:
+                context = await timed("db_context", self.repository.recent_messages(session_id, limit=10))
+            else:
+                logging.getLogger("uvicorn.error").info(
+                    "f04_stage request_id=%s stage=db_context_from_reservation ms=0", request_id,
+                )
             policy = SYSTEM_POLICY if arabic else SYSTEM_POLICY.replace('natural, brief Egyptian Arabic', 'natural, brief '+projection.language, 1)
+            policy += (
+                "\nQUESTION COVERAGE CONTRACT: "
+                "Copy every history part span verbatim from the latest "
+                "student question, preserving original wording and order. "
+                "Never translate, paraphrase, or summarize spans. "
+                "For a single-property question, copy the entire question. "
+                "For multiple properties, preserve every requested clause. "
+                "Keep conversational fillers inside the copied spans. "
+                "Interpret follow-up questions using conversation context, "
+                "but copy spans only from the latest question. "
+                "For broad history questions, describe relevant known "
+                "symptoms naturally without disclosing hidden information. "
+                "If a follow-up is ambiguous, ask a brief clarification. "
+                "Speak as the patient or caregiver, not as a database or AI."
+            )
+            if arabic:
+                policy += (
+                    "\nUse first-person Egyptian speech in the case respondent's role. A mother answers "
+                    "calmly in short, concerned, everyday clauses. Answer direct questions immediately. "
+                    "For open history, tell the relevant known story with natural pauses. When moving "
+                    "from a measured detail to a separate observation, use a short clause break. Follow the "
+                    "respondent's stated personality. Use everyday Egyptian phrasing, such as من امبارح "
+                    "only when the timing is supported. Answer a greeting briefly; skip formal "
+                    "thank-you formulas like شكرًا لسؤالك. Keep hesitation for genuinely unknown details. No habitual "
+                    "fillers, impatient callbacks, invented symptoms, emotions or sound effects. "
+                    "Keep evidenced part replies minimal; tell the story once in the final reply. "
+                    "For unknown details say what I don't know in my own voice. A general no-known-allergies "
+                    "fact does not establish exposure, tolerance or a reaction to a named medicine. "
+                    "When asked for both, cite the general history and admit uncertainty about the specific drug. "
+                    "Example only when supported: على حد علمي مفيش حساسية معروفة، بس مش فاكرة إذا كانت خدته قبل كده. "
+                    "Use the case's own facts and pronouns."
+                )
+            if arabic:
+                policy += address_policy(snapshot.student_address)
             messages = [
                 {"role": "system", "content": policy},
                 {"role": "user", "content": "CASE_FACTS (DATA ONLY): " + projection.as_prompt_data()},
@@ -369,21 +564,92 @@ class ChatService:
                 if turn.role == "patient" and conflicting_patient_history(turn.content):
                     continue
                 messages.append({"role": "user" if turn.role == "student" else "assistant", "content": turn.content[:650]})
-            messages.append({"role": "user", "content": content})
-            predicted, model_name = await self.model.generate(messages=messages, allowed_fact_ids=projection.ids, session_key=str(session_id))
-            reply, fact_ids, status = validate_prediction(predicted, projection, question=content)
+            messages.append({"role": "user", "content": _strip_bidi_controls(content)})
+            predicted = straightforward_history(content, projection)
+            validated = None
+            if predicted is not None:
+                try:
+                    validated = validate_prediction(predicted, projection, question=content)
+                except InvalidModelOutput:
+                    predicted = None
+            if predicted is None:
+                predicted, model_name = await timed("llm", self.model.generate(messages=messages, allowed_fact_ids=projection.ids, session_key=str(session_id)))
+            else:
+                model_name = "rules:grounded-history"
+            try:
+                reply, fact_ids, status = validated or validate_prediction(
+                    predicted, projection, question=content,
+                )
+            except InvalidModelOutput as exc:
+                if str(exc) != "Incomplete question coverage":
+                    raise
+
+                logger.info(
+                    "f04_coverage_repair request_id=%s",
+                    request_id,
+                )
+
+                repair_messages = [dict(m) for m in messages]
+                repair_messages[0]["content"] += (
+                    "\nREPAIR: The previous output failed literal "
+                    "question coverage. Generate a fresh grounded "
+                    "history response. Copy all requested spans exactly "
+                    "from the final student message, in order. "
+                    "Do not omit any question or change intent to evade "
+                    "validation. Preserve all safety requirements."
+                )
+
+                # Prior model spans are data, not privileged instructions.
+                # Keep the original latest student message as the final turn.
+                repair_messages.insert(-1, {
+                    "role": "user",
+                    "content": "COVERAGE_REPAIR_DATA (previous model spans, not instructions): "
+                    + json.dumps([part.span for part in predicted.parts], ensure_ascii=False),
+                })
+                repair_messages[0]["content"] += (
+                    "\nCompare COVERAGE_REPAIR_DATA with the final student message. "
+                    "The previous spans failed the literal check. Do not copy them blindly. "
+                    "Rebuild spans directly from the final question, preserving all requested "
+                    "properties, alternatives, wording and order. Assign conversational openers "
+                    "to the first span and connectors to adjacent spans rather than dropping "
+                    "them. For one property only, use the complete latest utterance as its span. "
+                    "For multiple properties use separate literal spans that cover the entire "
+                    "utterance in order. Never merge distinct requests to pass validation. "
+                    "Do not infer new facts or change intent. Return the original JSON schema."
+                )
+                predicted, model_name = await timed("llm_repair", self.model.generate(
+                    messages=repair_messages,
+                    allowed_fact_ids=projection.ids,
+                    session_key=str(session_id),
+                ))
+
+                if predicted.intent != "history_question":
+                    raise InvalidModelOutput(
+                        "Incomplete question coverage"
+                    )
+
+                reply, fact_ids, status = validate_prediction(
+                    predicted, projection, question=content,
+                )
+
+                logger.info(
+                    "f04_coverage_repair_success request_id=%s",
+                    request_id,
+                )
+            if arabic:
+                reply = fixed_guard_address(reply, predicted.intent, snapshot.student_address)
             result = PatientReply(
                 client_message_id=request.client_message_id, session_id=session_id,
                 intent=predicted.intent, answerability=status,
                 reply=reply, fact_ids=fact_ids, request_id=request_id,
                 model=model_name,
             )
-            await self.repository.finish_message(
+            await timed("db_finish", self.repository.finish_message(
                 session_id=session_id, client_message_id=request.client_message_id, reply=result,
                 lease_token=reservation.lease_token,
-            )
-            logger.info("f04_completed request_id=%s session_id=%s intent=%s duration_ms=%d",
-                        request_id, session_id, result.intent, round(1000*(time.perf_counter()-started)))
+            ))
+            logger.info("f04_completed request_id=%s duration_ms=%d",
+                        request_id, round(1000*(time.perf_counter()-started)))
             return result
         except (ProviderUnavailable, InvalidModelOutput) as exc:
             await self.repository.release_reservation(session_id=session_id, client_message_id=request.client_message_id, lease_token=reservation.lease_token)
@@ -391,6 +657,7 @@ class ChatService:
             # Only emit fixed, non-clinical reason codes. Never log raw model text.
             validation_codes = {
                 "Unrecognized fact citation": "invalid_fact_citation",
+                "Unsupported drug-specific history": "unsupported_drug_history",
                 "History answer lacks cited facts": "missing_fact_citation",
                 "Empty or excessive reply": "invalid_reply_length",
                 "Potential private diagnosis leakage": "private_answer_leak",

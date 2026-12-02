@@ -1,8 +1,12 @@
 
+from contextlib import asynccontextmanager
 from typing import Annotated
+import time
+import logging
+from uuid import UUID
 
 import httpx
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.config import settings
@@ -10,11 +14,38 @@ from app.core.config import settings
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+def turn_id(request: Request | None) -> UUID | None:
+    try:
+        return UUID(request.headers.get("X-YADOK-Turn-ID", ""))
+    except (ValueError, AttributeError):
+        return None
+
+
+def log_stage(request, stage: str, started: float) -> None:
+    logging.getLogger("uvicorn.error").info(
+        "voice_stage turn_id=%s stage=%s ms=%.2f",
+        turn_id(request) or "-", stage, 1000 * (time.perf_counter() - started),
+    )
+
+
+@asynccontextmanager
+async def _auth_client(request):
+    # App-scoped transport; every request still validates its own bearer token.
+    client = getattr(request.app.state, "yadok_auth_http_client", None) if request is not None else None
+    if client is not None:
+        yield client
+    else:
+        # Preserve direct-call and no-lifespan test compatibility.
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            yield client
+
+
 async def get_current_user(
     credentials: Annotated[
         HTTPAuthorizationCredentials | None,
         Depends(bearer_scheme),
     ],
+    request: Request = None,
 ) -> dict:
     if credentials is None:
         raise HTTPException(
@@ -40,8 +71,9 @@ async def get_current_user(
         f"{settings.supabase_url.rstrip('/')}/auth/v1/user"
     )
 
+    auth_started = time.perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with _auth_client(request) as client:
             response = await client.get(
                 auth_url,
                 headers={
@@ -55,21 +87,16 @@ async def get_current_user(
         print(
             "SUPABASE CONNECTION ERROR:",
             type(exc).__name__,
-            str(exc),
         )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Authentication service unavailable",
         ) from None
 
-    print("SUPABASE AUTH HTTP STATUS:", response.status_code)
+    log_stage(request, "authentication", auth_started)
 
     if response.status_code != 200:
         if response.status_code >= 500:
-            print(
-                "SUPABASE SERVER RESPONSE:",
-                response.text[:500],
-            )
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Authentication service unavailable",

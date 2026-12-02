@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     llm_model: str = ""
 
+    # Point06 voice (opt-in development only)
+    voice_enabled: bool = False
+    elevenlabs_api_key: str = ""
+    elevenlabs_voice_id: str = ""
+
     # Redis
     redis_url: str = ""
 

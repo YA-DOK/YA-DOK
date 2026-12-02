@@ -36,6 +36,7 @@ class PatientReply(BaseModel):
 
 
 class StoredMessage(BaseModel):
+    client_message_id: UUID | None = None
     role: Literal["student", "patient"]
     content: str
 
@@ -70,6 +71,8 @@ class SessionSnapshot:
     blueprint: dict[str, Any]
     case_version_id: str
     is_approved_version: bool
+    # None preserves compatibility with older/test repositories. Real PG sets a hint.
+    student_address: Literal["masculine", "feminine", "neutral"] | None = None
 
 
 @dataclass(frozen=True)
@@ -78,6 +81,8 @@ class Reservation:
     state: Literal["reserved", "existing", "in_progress"]
     existing: PatientReply | None = None
     lease_token: str | None = None
+    # Captured while the session row is locked at reservation. None = legacy repository.
+    recent_context: tuple[StoredMessage, ...] | None = None
 
 
 class ChatRepository(Protocol):
@@ -86,7 +91,7 @@ class ChatRepository(Protocol):
         ...
 
     async def find_completed_reply(
-        self, *, session_id: UUID, client_message_id: UUID, content: str
+        self, *, session_id: UUID, client_message_id: UUID, content: str, snapshot: SessionSnapshot
     ) -> PatientReply | None:
         """Return existing completed reply for same content even if session has since finished.
 

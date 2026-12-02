@@ -1,7 +1,9 @@
 """OpenRouter HTTP adapter with schema-constrained output; no provider secrets logged."""
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from dataclasses import dataclass
 
 import httpx
@@ -24,7 +26,7 @@ class ModelSettings:
     model: str = "openai/gpt-6-luna"
     base_url: str = "https://openrouter.ai/api/v1"
     timeout_seconds: float = 12.0
-    max_completion_tokens: int = 650
+    max_completion_tokens: int = 1000
 
 
 class OpenRouterTextModel:
@@ -74,20 +76,46 @@ class OpenRouterTextModel:
                 "allow_fallbacks": True,
             },
         }
-        try:
-            r = await self.client.post(
+
+        async def request_completion():
+            return await self.client.post(
                 f"{self.settings.base_url.rstrip('/')}/chat/completions",
                 json=payload,
                 headers={"Authorization": f"Bearer {self.settings.api_key}", "Content-Type": "application/json"},
                 timeout=httpx.Timeout(self.settings.timeout_seconds, connect=2.0),
             )
+        try:
+            # A connect error precedes HTTP request transmission. A read or write
+            # failure has ambiguous delivery and must not repeat a generation.
+            async with asyncio.timeout(self.settings.timeout_seconds):
+                try:
+                    r = await request_completion()
+                except (httpx.ConnectError, httpx.ConnectTimeout):
+                    r = await request_completion()
             r.raise_for_status()
             body = r.json()
-            content = body["choices"][0]["message"]["content"]
+            if not isinstance(body, dict) or body.get("model") != self.settings.model:
+                raise InvalidModelOutput("Unexpected model identity")
+            choice = body["choices"][0]
+            reason = choice.get("finish_reason")
+            if reason not in ("stop", "length", "content_filter", "tool_calls", "error"):
+                reason = "unknown"
+
+            usage = body.get("usage") or {}
+            tokens = usage.get("completion_tokens")
+            if not isinstance(tokens, int):
+                tokens = None
+
+            logging.getLogger("uvicorn.error").info(
+                "f04_provider finish_reason=%s completion_tokens=%s token_limit=%s",
+                reason, tokens, self.settings.max_completion_tokens,
+            )
+
+            content = choice["message"]["content"]
             if not isinstance(content, str):
                 raise InvalidModelOutput("No text completion")
             result = PatientChatResult.model_validate(json.loads(content))
-            return result, body.get("model") if isinstance(body.get("model"), str) else self.settings.model
+            return result, self.settings.model
         except (httpx.HTTPError, TimeoutError) as exc:
             # Do not include raw provider response; it may contain sensitive prompt fragments.
             raise ProviderUnavailable("Upstream provider failed or timed out") from exc

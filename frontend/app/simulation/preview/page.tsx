@@ -6,6 +6,12 @@ import type { F03Session } from "@/lib/simulation/f03-live";
 import { f03Live, type F05PatientSummary } from "@/lib/simulation/f03-live";
 import { useF03Session } from "@/lib/simulation/use-f03-session";
 import { useF04PatientChat } from "@/lib/simulation/use-f04-patient-chat";
+import { VoiceConversation, type VoiceState } from "@/lib/voice/voice-conversation";
+import { startVoiceCapture } from "@/lib/voice/voice-capture";
+import { openRealtime } from "@/lib/voice/voice-realtime";
+import { VoiceTiming } from "@/lib/voice/voice-timing";
+import { transcribeVoice, synthesizeVoice, realtimeToken } from "@/lib/voice/voice-api";
+import { playVoiceAudio } from "@/lib/voice/voice-playback";
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
 
@@ -215,9 +221,22 @@ export default function SimulationPreview() {
   const [shownReplyChars, setShownReplyChars] = useState(0);
   const awaitingReplyCountRef = useRef<number | null>(null);
   const replySoundPlayedRef = useRef("");
-  const [voiceError, setVoiceError] = useState("");
-  const [recording, setRecording] = useState(false);
-  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const [voicePanelOpen, setVoicePanelOpen] = useState(false);
+  const [voiceTabPaused, setVoiceTabPaused] = useState(false);
+  const [voiceConsent, setVoiceConsent] = useState(false);
+  const [manualReview, setManualReview] = useState(false);
+  const [recognition, setRecognition] = useState("batch");
+  const recognitionRun = useRef("batch");
+  const diagnosticConsent = useRef(false);
+  const [diagnosticsEnabled, setDiagnosticsEnabled] = useState(false);
+  const [voiceTrace, setVoiceTrace] = useState<{id:string; fields:Record<string,string>}[]>([]);
+  const [voiceState, setVoiceState] = useState<VoiceState>({phase:"idle", transcript:"", error:""});
+  const voiceRef = useRef<VoiceConversation | null>(null);
+  // Ephemeral, session-scoped clips. No storage, provider request, or chat POST on replay.
+  const [replayCache, setReplayCache] = useState<{sessionId: string; clips: Map<string, {blob: Blob; turnId: string}>} | null>(null);
+  const replayAbortRef = useRef<AbortController | null>(null);
+  const [replaying, setReplaying] = useState<string | null>(null);
+  const [replayError, setReplayError] = useState("");
   const audioRef = useRef<AudioContext | null>(null);
   const enteredRef = useRef("");
   const endedRef = useRef("");
@@ -231,6 +250,138 @@ export default function SimulationPreview() {
     if (chatOpen) chatTailRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [chatOpen, patientChat.messages.length]);
   const canChat = Boolean(liveSession) && !paused && !ended && !busy;
+  const voiceActive = voiceState.phase !== "idle" && voiceState.phase !== "error";
+  const deadlineReached = mode === "test" && typeof liveSession?.duration_minutes === "number" && liveSession.duration_minutes > 0 && elapsed >= liveSession.duration_minutes * 60;
+  const canVoice = soundEnabled && canChat && !deadlineReached && !confirmEnd && !toolPanelOpen && !chatOpen;
+  const canStartVoice = canVoice && !patientChat.sending && !patientChat.loading && !patientChat.draft.trim();
+  const canReplay = soundEnabled && Boolean(sessionId) && chatOpen && canChat && !deadlineReached && !confirmEnd && !toolPanelOpen && !patientChat.sending;
+  useEffect(() => {
+    setReplayCache(null);
+    setReplayError("");
+    return () => { replayAbortRef.current?.abort(); replayAbortRef.current = null; };
+  }, [sessionId]);
+  useEffect(() => {
+    if (!canReplay) {
+      replayAbortRef.current?.abort();
+      replayAbortRef.current = null;
+      setReplaying(null);
+      setReplayError("");
+    }
+    if (ended || deadlineReached) setReplayCache(null);
+  }, [canReplay, ended, deadlineReached]);
+  useEffect(() => {
+    const stopHidden = () => {
+      if (document.hidden) {
+        replayAbortRef.current?.abort();
+        replayAbortRef.current = null;
+        setReplaying(null);
+      }
+    };
+    const stopReplay = () => replayAbortRef.current?.abort();
+    window.addEventListener("pagehide", stopReplay);
+    document.addEventListener("visibilitychange", stopHidden);
+    return () => {
+      window.removeEventListener("pagehide", stopReplay);
+      document.removeEventListener("visibilitychange", stopHidden);
+    };
+  }, []);
+  // Read current session/permissions at every async boundary, not a stale render.
+  const voiceLatest = useRef({sessionId, canVoice, canStartVoice, patientChat});
+  voiceLatest.current = {sessionId, canVoice, canStartVoice, patientChat};
+  useEffect(() => {
+    setVoicePanelOpen(false);
+    setVoiceTabPaused(false);
+    setVoiceConsent(false);
+    setManualReview(false);
+    setRecognition("batch");
+    diagnosticConsent.current = false;
+    setDiagnosticsEnabled(false);
+    setVoiceTrace([]);
+    setVoiceState({phase:"idle", transcript:"", error:""});
+    if (!sessionId) return;
+    let disposed = false;
+    const allowed = () => !disposed && voiceLatest.current.sessionId === sessionId && voiceLatest.current.canVoice && !document.hidden;
+    const controller = new VoiceConversation({
+      diagnosticForTurn: id => {
+        if (process.env.NODE_ENV !== "development" || !diagnosticConsent.current || !allowed()) return;
+        return (field, value) => {
+          if (!diagnosticConsent.current || !allowed()) return;
+          setVoiceTrace(rows => {
+            const existing = rows.find(row => row.id === id);
+            return [...rows.filter(row => row.id !== id), {id, fields:{...existing?.fields, [field]:value}}].slice(-2);
+          });
+        };
+      },
+      sessionId, canContinue: allowed,
+      capture: startVoiceCapture,
+      realtime: (signal, partial, fatal, turnId, diagnose) => recognitionRun.current === "batch" ? undefined : openRealtime(s => realtimeToken(sessionId, s, turnId), signal, partial, fatal, recognitionRun.current === "mixed", diagnose),
+      transcribe: (wav, signal, turnId, diagnose) => transcribeVoice(sessionId, wav, signal, turnId, diagnose),
+      send: async (content, turnId) => {
+        if (!allowed()) return null;
+        // Canonical text is shown immediately in voice mode; no competing typewriter cue.
+        awaitingReplyCountRef.current = null;
+        setAnimatedReply(null);
+        setShownReplyChars(0);
+        return voiceLatest.current.patientChat.sendContent(content, allowed(), turnId);
+      },
+      synthesize: async (reply, signal, turnId) => {
+        const source = await synthesizeVoice(reply, signal, turnId);
+        signal.throwIfAborted();
+        const onComplete = (blob: Blob) => {
+          if (signal.aborted || !allowed()) return;
+          const key = reply.client_message_id;
+          setReplayCache(previous => {
+            const clips = new Map(previous?.sessionId === sessionId ? previous.clips : undefined);
+            clips.delete(key);
+            clips.set(key, {blob, turnId});
+            // Limit cache to 12 distinct exchanges or 16 MiB, whichever comes first.
+            let bytes = Array.from(clips.values()).reduce((sum, item) => sum + item.blob.size, 0);
+            while (clips.size > 12 || bytes > 16 * 1024 * 1024) {
+              const first = clips.keys().next().value;
+              if (first === undefined) break;
+              bytes -= clips.get(first)!.blob.size;
+              clips.delete(first);
+            }
+            return {sessionId, clips};
+          });
+        };
+        return {stream: source, onComplete};
+      },
+      play: playVoiceAudio,
+      onState: state => { if (!disposed) setVoiceState(state); },
+    });
+    voiceRef.current = controller;
+    const onVisibility = () => {
+      if (!document.hidden) return;
+      const state = controller.snapshot;
+      if (state.phase === "idle" || state.phase === "error") return;
+      // Preserve a reviewed but unsent question. An in-flight canonical POST
+      // may still commit; the chat hook owns its success/failure and draft.
+      if (state.phase === "review" && state.transcript.trim()) {
+        voiceLatest.current.patientChat.setDraft(state.transcript);
+      }
+      controller.stop();
+      setVoiceTabPaused(true);
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { controller.stop(); setVoicePanelOpen(false); }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    const onPageHide = () => controller.stop();
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("keydown", onEscape);
+    return () => {
+      disposed = true;
+      controller.stop();
+      if (voiceRef.current === controller) voiceRef.current = null;
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("keydown", onEscape);
+    };
+  }, [sessionId, mode]);
+  useEffect(() => {
+    if (!canVoice) { voiceRef.current?.stop(); setVoicePanelOpen(false); setVoiceTabPaused(false); }
+  }, [canVoice]);
   // The patient can be questioned at any point during an active session.
   const latestPatientReply = [...patientChat.messages].reverse().find((item) => item.role === "patient")?.content;
 
@@ -313,6 +464,7 @@ export default function SimulationPreview() {
     try { localStorage.setItem("yadok:simulation:theme", value); } catch { /* optional */ }
   }
   function chooseSound(value: boolean) {
+    if (!value) { voiceRef.current?.stop(); replayAbortRef.current?.abort(); }
     setSoundEnabled(value);
     try { localStorage.setItem("yadok:simulation:sound", value ? "on" : "off"); } catch { /* optional */ }
   }
@@ -391,37 +543,27 @@ export default function SimulationPreview() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, ended]);
 
-  function startVoice() {
-    setVoiceError("");
-    if (recording) { recognitionRef.current?.stop(); return; }
-    type RecognitionInstance = {
-      lang: string; interimResults: boolean; continuous: boolean;
-      onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-      onerror: ((event: { error?: string }) => void) | null;
-      onend: (() => void) | null;
-      start: () => void; stop: () => void;
-    };
-    const browser = window as Window & {
-      SpeechRecognition?: new () => RecognitionInstance;
-      webkitSpeechRecognition?: new () => RecognitionInstance;
-    };
-    const Speech = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
-    if (!Speech) { setVoiceError(tr("Voice input isn't supported here. Use Chrome or type your question.", "الإملاء الصوتي غير مدعوم هنا. استخدم كروم أو اكتب سؤالك.")); return; }
-    try {
-      const recognition = new Speech();
-      recognition.lang = language === "ar" ? "ar-EG" : "en-US";
-      recognition.interimResults = false;
-      recognition.continuous = false;
-      recognition.onresult = (event) => { const transcript = event.results[0]?.[0]?.transcript?.trim(); if (transcript) patientChat.setDraft(transcript); };
-      recognition.onerror = (event) => { setVoiceError(event.error === "not-allowed" ? tr("Microphone access was denied.", "تم رفض صلاحية الميكروفون.") : tr("Voice input failed. You can type instead.", "تعذر الإملاء الصوتي. يمكنك الكتابة.")); };
-      recognition.onend = () => { setRecording(false); recognitionRef.current = null; };
-      recognitionRef.current = recognition;
-      recognition.start(); setRecording(true);
-    } catch { setRecording(false); setVoiceError(tr("Could not start the microphone.", "تعذر تشغيل الميكروفون.")); }
+  function closeVoice() {
+    voiceRef.current?.stop();
+    setVoicePanelOpen(false);
+    setVoiceTabPaused(false);
   }
-
+  function startVoice() {
+    if (!voiceConsent || !voiceLatest.current.canStartVoice || document.hidden) return;
+    replayAbortRef.current?.abort();
+    setVoiceTabPaused(false);
+    patientChat.dismissSendError();
+    // Direct click preserves the browser's microphone/audio user activation.
+    recognitionRun.current = recognition;
+    voiceRef.current?.start({consent:voiceConsent, autoSend:!manualReview});
+  }
+  function toggleVoice() {
+    if (voiceRef.current?.snapshot.phase === "patient-speaking") { voiceRef.current.interrupt(); return; }
+    if (voicePanelOpen) { closeVoice(); return; }
+    if (!canVoice || patientChat.sending || patientChat.loading) return;
+    setVoicePanelOpen(true);
+  }
   useEffect(() => () => {
-    recognitionRef.current?.stop();
     if (audioRef.current) { void audioRef.current.close().catch(() => {}); audioRef.current = null; }
   }, []);
 
@@ -448,6 +590,7 @@ export default function SimulationPreview() {
   }));
 
   function resetPreview() {
+    closeVoice();
     restart();
   }
 
@@ -459,10 +602,46 @@ export default function SimulationPreview() {
     time: "Saved",
   }));
 
+  function replayKey(index: number): string | null {
+    const current = patientChat.messages[index];
+    return current?.role === "patient" ? current.client_message_id ?? null : null;
+  }
+  function cachedClip(index: number) {
+    const key = replayKey(index);
+    return key && replayCache?.sessionId === sessionId ? replayCache?.clips.get(key) : undefined;
+  }
+  async function replayPatient(index: number) {
+    const key = replayKey(index);
+    const clip = cachedClip(index);
+    if (!canReplay || document.hidden || !key || !clip) return;
+    const wasPlaying = replaying === key;
+    replayAbortRef.current?.abort();
+    replayAbortRef.current = null;
+    setReplaying(null);
+    setReplayError("");
+    if (wasPlaying) return;
+    voiceRef.current?.stop();
+    const controller = new AbortController();
+    replayAbortRef.current = controller;
+    setReplaying(key);
+    try {
+      await playVoiceAudio(clip.blob, controller.signal, new VoiceTiming(clip.turnId));
+    } catch (cause) {
+      if (!controller.signal.aborted && replayAbortRef.current === controller)
+        setReplayError(cause instanceof Error ? cause.message : "Audio playback failed.");
+    } finally {
+      if (replayAbortRef.current === controller) {
+        replayAbortRef.current = null;
+        setReplaying(null);
+      }
+    }
+  }
+
   // F04 returns the complete text from POST; typewriter reveals those confirmed
   // characters progressively. This is a presentation effect, not network streaming.
   async function sendPatientQuestion() {
-    if (!canChat || patientChat.sending || !patientChat.draft.trim()) return;
+    const phase = voiceRef.current?.snapshot.phase;
+    if (!canChat || (phase && phase !== "idle" && phase !== "error") || patientChat.sending || !patientChat.draft.trim()) return;
     awaitingReplyCountRef.current = patientChat.messages.filter((m) => m.role === "patient").length;
     setAnimatedReply(null);
     setShownReplyChars(0);
@@ -517,6 +696,7 @@ export default function SimulationPreview() {
   const lastPatientIndex = patientChat.messages.findLastIndex((message) => message.role === "patient");
 
   function openPatientChat() {
+    closeVoice();
     setChatOpen(true);
     if (sessionId) void patientChat.retryRefresh();
   }
@@ -524,6 +704,7 @@ export default function SimulationPreview() {
   return (
     <main className={`${styles.root} ydok-v2 ydok-v2--${theme}`} lang={language}>
       <link rel="stylesheet" href="/simulation/preview-ui.css" />
+      <link rel="stylesheet" href="/voice/voice-panel.css" />
       <link rel="stylesheet" href="/simulation/f05-workspace.css" />
       <link rel="stylesheet" href="/simulation/f04-inline-chat-v08.css" />
       <link rel="stylesheet" href="/simulation/ya-dok-scene-v2.css" />
@@ -589,22 +770,69 @@ export default function SimulationPreview() {
         {!baselineVitalsError && vitalReadings.every((v) => !v.recorded)&&<p className="ydok-v2-vital-note">{tr("No baseline values were documented for this case.", "لا توجد قياسات مسجلة في بيانات الحالة.")}</p>}
       </section>}
 
-      {!chatOpen&&(patientChat.sending||latestPatientReply||replyTyping)&&<div className="f04v08-scene-reply ydok-v2-chat-bubble" aria-live="off"><div className="f04v08-reply-heading"><MessageCircle size={15}/>{patientChat.sending?tr("YA-DOK is thinking...", "يادوك بيفكر..."):replyTyping?tr("Patient is replying...", "المريض بيرد..."):tr("Patient", "المريض")}{(patientChat.sending||replyTyping)&&<span className="ydok-v3-typing-dots" aria-hidden="true"><i/><i/><i/></span>}</div><p dir="auto">{patientChat.sending?tr("Preparing a response...", "بيجهز الرد..."):replyShown}{replyTyping&&<span className="ydok-v3-caret" aria-hidden="true"/>}</p></div>}
-      {!chatOpen&&patientChat.error&&<div className="f04v08-scene-error" role="alert">{patientChat.error}<button onClick={()=>void patientChat.retryRefresh()}>{tr("Retry", "إعادة المحاولة")}</button></div>}
+      {!chatOpen&&!voicePanelOpen&&(patientChat.sending||latestPatientReply||replyTyping)&&<div className="f04v08-scene-reply ydok-v2-chat-bubble" aria-live="off"><div className="f04v08-reply-heading"><MessageCircle size={15}/>{patientChat.sending?tr("YA-DOK is thinking...", "يادوك بيفكر..."):replyTyping?tr("Patient is replying...", "المريض بيرد..."):tr("Patient", "المريض")}{(patientChat.sending||replyTyping)&&<span className="ydok-v3-typing-dots" aria-hidden="true"><i/><i/><i/></span>}</div><p dir="auto">{patientChat.sending?tr("Preparing a response...", "بيجهز الرد..."):replyShown}{replyTyping&&<span className="ydok-v3-caret" aria-hidden="true"/>}</p></div>}
+      {!chatOpen&&!voicePanelOpen&&patientChat.error&&<div className="f04v08-scene-error" role="alert">{patientChat.error}<button onClick={()=>void patientChat.retryRefresh()}>{tr("Retry", "إعادة المحاولة")}</button></div>}
 
       <div className="ydok-v2-case-id ydok-v2-glass"><ClipboardList size={17}/>{caseCode||"—"}</div>
       <footer className="ydok-v2-dock ydok-v2-glass">
-        <button type="button" className="ydok-v2-dock-btn" onClick={()=>void runAction(paused?"resume":"pause")} disabled={!liveSession||busy||ended||mode==="test"} title={mode==="test"?tr("Cannot pause an assessment", "لا يمكن إيقاف وقت الاختبار"):undefined}>{paused?<Play size={19}/>:<Pause size={19}/>}<span>{paused?tr("Resume", "استئناف"):tr("Pause", "إيقاف مؤقت")}</span></button>
+        {voicePanelOpen && <section id="point06-voice-panel" className="point06-voice-panel" dir={language === "ar" ? "rtl" : "ltr"} aria-label={tr("Voice conversation", "محادثة صوتية")}>
+          <header className="point06-voice-head"><div><small>YA-DOK / VOICE</small><strong>{tr("Live conversation", "محادثة صوتية")}</strong></div><button type="button" className="point06-voice-close" onClick={closeVoice} aria-label={tr("Close voice and stop microphone", "إغلاق الصوت والميكروفون")}><X size={20}/></button></header>
+          <div className="point06-voice-status" role="status" data-phase={voiceState.phase}>
+            <span className="point06-voice-indicator" aria-hidden="true"/>
+            {{idle:voiceTabPaused?tr("Paused — tab changed", "متوقف مؤقتًا بسبب تغيير التبويب"):tr("Ready to start", "جاهز للبدء"), listening:tr("Listening…", "في انتظار كلامك…"), "student-speaking":tr("Listening to your question…", "بيسمع سؤالك…"), transcribing:tr("Transcribing…", "بيحوّل الكلام لنص…"), review:tr("Review your question", "راجع سؤالك"), fallback:tr("Live transcription disconnected", "اتقطع الاتصال أثناء التسجيل"), thinking:tr("YA-DOK is thinking…", "يادوك بيفكر…"), generating:tr("Preparing patient audio…", "بيجهز صوت المريض…"), "patient-speaking":tr("Patient speaking…", "المريض بيتكلم…"), error:tr("Voice stopped", "المحادثة الصوتية توقفت")}[voiceState.phase]}
+          </div>
+          {voiceState.phase === "patient-speaking" && <button type="button" className="point06-voice-primary point06-voice-interrupt" onClick={()=>voiceRef.current?.interrupt()}><Mic size={19}/>{tr("Interrupt & speak", "قاطع الرد واتكلم")}</button>}
+          {!voiceActive && <>
+            <label className="point06-voice-check"><input type="checkbox" checked={voiceConsent} onChange={e=>setVoiceConsent(e.target.checked)}/><span>{tr("I agree to send simulated speech and replies to ElevenLabs. No real patient data.", "أوافق على إرسال الصوت والردود المحاكية إلى ElevenLabs، بدون بيانات مرضى حقيقية.")}</span></label>
+            <label>{tr("Speech recognition", "التعرّف على الكلام")} <select value={recognition} onChange={e=>setRecognition(e.target.value)}>
+              <option value="batch">{tr("Medical transcription (default)", "التعرّف الطبي (الافتراضي)")}</option>
+              <option value="realtime">{tr("Realtime", "لحظي")}</option>
+              <option value="mixed">{tr("Realtime · mixed Arabic and English", "لحظي · عربي وإنجليزي")}</option>
+            </select></label>
+            <label className="point06-voice-check"><input type="checkbox" checked={manualReview} onChange={e=>setManualReview(e.target.checked)}/><span>{tr("Edit each question before sending", "راجع كل سؤال قبل الإرسال")}</span></label>
+            {process.env.NODE_ENV === "development" && <label className="point06-voice-check"><input id="point06-diagnostics-opt-in" type="checkbox" checked={diagnosticsEnabled} onChange={e=>{
+              diagnosticConsent.current = e.target.checked;
+              setDiagnosticsEnabled(e.target.checked);
+              if (!e.target.checked) setVoiceTrace([]);
+            }}/><span>{tr("Show transcript diagnostics for my authorized test speech in this tab", "اعرض تتبّع النص في التبويب ده لكلام الاختبار اللي بسمح بعرضه")}</span></label>}
+            <p className="point06-voice-note">{tr("Use headphones for best results. Only simulated case questions.", "يفضل استخدام سماعات. اسأل عن الحالة المحاكية فقط.")}</p>
+            {voiceTabPaused && <p className="point06-voice-note">{tr("Microphone off while away. Resume when ready; no question is automatically resent.", "الميكروفون اتقفل أثناء غيابك. استأنف لما تكون جاهز؛ مفيش سؤال هيتبعت تاني تلقائيًا.")}</p>}
+            {patientChat.draft.trim() && <div className="point06-voice-recovery">
+              <label htmlFor="point06-recovery-draft">{tr("Pending question", "سؤال معلق")}</label>
+              <textarea id="point06-recovery-draft" dir="auto" rows={2} maxLength={1000} value={patientChat.draft} disabled={patientChat.sending} onChange={e=>patientChat.setDraft(e.target.value)}/>
+              <p className="point06-voice-note">{tr("A failed request may already be saved. Check history if unsure. Retry the unchanged text to reuse its message ID.", "ممكن يكون الطلب اتحفظ رغم الخطأ. راجع السجل لو مش متأكد. أعد إرسال نفس النص لاستخدام نفس معرّف الرسالة.")}</p>
+              <div className="point06-voice-actions"><button type="button" disabled={patientChat.sending||!canChat} onClick={()=>{closeVoice();void sendPatientQuestion();}}>{tr("Send as text", "إرسال كنص")}</button><button type="button" disabled={patientChat.sending} onClick={()=>{voiceRef.current?.stop();patientChat.setDraft("");patientChat.dismissSendError();}}>{tr("Discard draft", "تجاهل السؤال")}</button></div>
+            </div>}
+            {patientChat.error && <p className="point06-voice-error" role="alert">{patientChat.error}</p>}
+            <button type="button" className="point06-voice-primary" disabled={!voiceConsent||!canStartVoice} onClick={startVoice}><Mic size={17}/>{voiceTabPaused||voiceState.phase==="error"?tr("Resume voice", "استئناف الصوت"):tr("Start conversation", "ابدأ المحادثة")}</button>
+          </>}
+          {voiceState.phase === "student-speaking" && voiceState.transcript && <p className="point06-voice-question" dir="auto">{voiceState.transcript}</p>}
+          {voiceState.phase === "fallback" && <>
+            <p className="point06-voice-note">{tr("Some audio was already sent. Use the saved recording for a separate transcription request?", "جزء من الصوت اتبعت. تحب تستخدم التسجيل المحفوظ في طلب تحويل جديد؟")}</p>
+            <div className="point06-voice-actions"><button type="button" onClick={()=>voiceRef.current?.useRecording()}>{tr("Transcribe recording", "حوّل التسجيل لنص")}</button><button type="button" onClick={()=>voiceRef.current?.discard()}>{tr("Discard", "تجاهل")}</button></div>
+          </>}
+          {voiceState.phase === "review" && <><label className="point06-voice-note" htmlFor="point06-transcript">{tr("Recognized question (editable)", "السؤال بعد التعرف عليه (قابل للتعديل)")}</label><textarea id="point06-transcript" dir="auto" autoCorrect="off" autoCapitalize="none" spellCheck={false} rows={3} maxLength={1000} value={voiceState.transcript} onChange={e=>voiceRef.current?.edit(e.target.value)}/><div className="point06-voice-actions"><button type="button" className="point06-voice-primary" disabled={!voiceState.transcript.trim()||!canVoice||patientChat.sending} onClick={()=>void voiceRef.current?.confirm()}>{tr("Confirm & send", "تأكيد وإرسال")}</button><button type="button" onClick={()=>voiceRef.current?.discard()}>{tr("Discard", "تجاهل")}</button></div></>}
+          {voiceState.phase === "thinking" && <p className="point06-voice-question" dir="auto">{voiceState.transcript}</p>}
+          {latestPatientReply && voiceState.phase !== "thinking" && <div className="point06-voice-reply"><small>{tr("Latest saved reply", "آخر رد محفوظ")}</small><p dir="auto">{latestPatientReply}</p></div>}
+          {voiceState.error && <p className="point06-voice-error" role="alert">{voiceState.error}</p>}
+          {process.env.NODE_ENV === "development" && diagnosticsEnabled && voiceTrace.length > 0 && <details id="point06-transcript-diagnostics">
+            <summary>{tr("Transcript diagnostics", "تتبّع النص")}</summary>
+            {voiceTrace.map(row=><dl key={row.id}><dt>Turn</dt><dd>{row.id}</dd>{Object.entries(row.fields).map(([field,value])=><div key={field}><dt>{field}</dt><dd dir="auto">{value}</dd></div>)}</dl>)}
+          </details>}
+          {voiceActive && <div className="point06-voice-actions"><button type="button" onClick={()=>voiceRef.current?.stop()}>{tr("Stop voice", "إيقاف الصوت")}</button></div>}
+          <small className="point06-voice-note">{tr("Local development · Half-duplex voice", "نسخة تطوير محلية · محادثة بالتناوب")}</small>
+        </section>}
+        <button type="button" className="ydok-v2-dock-btn" onClick={()=>{closeVoice();void runAction(paused?"resume":"pause");}} disabled={!liveSession||busy||ended||mode==="test"} title={mode==="test"?tr("Cannot pause an assessment", "لا يمكن إيقاف وقت الاختبار"):undefined}>{paused?<Play size={19}/>:<Pause size={19}/>}<span>{paused?tr("Resume", "استئناف"):tr("Pause", "إيقاف مؤقت")}</span></button>
         <button type="button" className="ydok-v2-dock-btn" onClick={openPatientChat}><MessageCircle size={20}/><span>{tr("Chat History", "سجل المحادثة")}</span></button>
         <form className="ydok-v2-chat-form" onSubmit={event=>{event.preventDefault();void sendPatientQuestion();}}>
-          <button type="button" className={`ydok-v2-mic ${recording?"is-recording":""}`} title={tr("Voice dictation", "الإملاء الصوتي")} aria-label={recording?tr("Stop voice input", "إيقاف التسجيل"):tr("Voice input", "الإملاء الصوتي")} disabled={!canChat||patientChat.sending} onClick={startVoice}><Mic size={23}/></button>
-          <input aria-label={tr("Your question to the patient", "سؤالك للمريض")} dir="auto" placeholder={tr("Type or speak to your patient...", "اكتب أو اتكلم مع المريض...")} value={patientChat.draft} onChange={event=>patientChat.setDraft(event.target.value)} maxLength={1000} disabled={!canChat||patientChat.sending} autoComplete="off"/>
-          <button type="submit" className="ydok-v2-send" aria-label={tr("Send message", "إرسال")} disabled={!canChat||patientChat.sending||!patientChat.draft.trim()}>{patientChat.sending?<span className="f04v08-spinner"/>:<Send size={19}/>}</button>
+          <button type="button" className={`ydok-v2-mic ${voiceActive?"is-recording":""}`} title={voiceState.phase==="patient-speaking"?tr("Interrupt & speak", "قاطع الرد واتكلم"):tr("Voice conversation", "محادثة صوتية")} aria-label={voiceState.phase==="patient-speaking"?tr("Interrupt & speak", "قاطع الرد واتكلم"):tr("Voice conversation", "محادثة صوتية")} aria-expanded={voicePanelOpen} aria-controls="point06-voice-panel" disabled={!voicePanelOpen&&(!canVoice||patientChat.sending||patientChat.loading)} onClick={toggleVoice}><Mic size={23}/></button>
+          <input aria-label={tr("Your question to the patient", "سؤالك للمريض")} dir="auto" placeholder={tr("Type or speak to your patient...", "اكتب أو اتكلم مع المريض...")} value={patientChat.draft} onChange={event=>patientChat.setDraft(event.target.value)} maxLength={1000} disabled={!canChat||patientChat.sending||voiceActive} autoComplete="off"/>
+          <button type="submit" className="ydok-v2-send" aria-label={tr("Send message", "إرسال")} disabled={!canChat||patientChat.sending||voiceActive||!patientChat.draft.trim()}>{patientChat.sending?<span className="f04v08-spinner"/>:<Send size={19}/>}</button>
         </form>
         <span className="ydok-v2-dock-sep"/>
-        <button type="button" className="ydok-v2-end" disabled={!liveSession||busy||paused||ended} onClick={()=>setConfirmEnd(true)}><span>☎</span>{tr("End Session", "إنهاء الجلسة")}</button>
+        <button type="button" className="ydok-v2-end" disabled={!liveSession||busy||paused||ended} onClick={()=>{closeVoice();setConfirmEnd(true);}}><span>☎</span>{tr("End Session", "إنهاء الجلسة")}</button>
       </footer>
-      {voiceError&&<div className="ydok-v2-voice-error" role="alert">{voiceError}<button onClick={()=>setVoiceError("")}>×</button></div>}
+
       {liveError&&<div className={styles.toast} role="alert">{liveError}</div>}
       {toolPanelOpen && (
         <div className={`${styles.overlay} ydokpreview_f05Overlay`} onClick={() => setToolPanelOpen(false)}>
@@ -658,8 +886,10 @@ export default function SimulationPreview() {
                 <div key={message.id} className={`${styles.message} ${message.role === "student" ? styles.studentMessage : ""}`}>
                   <small>{message.role === "student" ? "You · Student" : "Patient"} · {message.time}</small>
                   <p dir="auto" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{message.role === "patient" && message.id === lastPatientIndex && animatedReply ? replyShown : message.text}{message.role === "patient" && message.id === lastPatientIndex && replyTyping && <span className="ydok-v3-caret" aria-hidden="true"/>}</p>
+                  {message.role === "patient" && cachedClip(message.id) && <button type="button" className="point06-replay-button" disabled={!canReplay} onClick={()=>void replayPatient(message.id)} aria-label={replaying === replayKey(message.id) ? tr("Stop replay", "إيقاف إعادة الاستماع") : tr("Replay patient reply", "إعادة سماع الرد")}><Volume2 size={15}/>{replaying === replayKey(message.id) ? tr("Stop", "إيقاف") : tr("Replay", "اسمع تاني")}</button>}
                 </div>
               ))}
+              {replayError && <p role="alert" className="point06-voice-error">{replayError}</p>}
               <div ref={chatTailRef} />
             </div>
             {patientChat.error && (
