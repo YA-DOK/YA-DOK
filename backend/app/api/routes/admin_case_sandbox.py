@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -276,22 +277,35 @@ async def action(sid: UUID, payload: Action, request: Request, user: User):
             if box.calls >= MAX_CHAT_CALLS:
                 raise HTTPException(429, "Sandbox chat request limit reached")
             try:
+                stage = "prompt_build"
                 projection, messages = synthetic_patient_messages(box.blueprint, value)
                 model = OpenRouterTextModel(
                     ModelSettings(api_key=key), request.app.state.f04_http_client
                 )
                 box.calls += 1  # Count attempts, including upstream failures. No retry.
+                stage = "provider_request"
                 prediction, _ = await model.generate(
                     messages=messages,
                     allowed_fact_ids=projection.ids,
                     session_key=str(sid),
                 )
+                stage = "response_validation"
                 reply, _, status = validate_synthetic_reply(
                     box.blueprint, value, prediction.model_dump()
                 )
+                stage = "simulation_engine"
                 ask_patient(session, value, responder=lambda **_: reply)
                 result = {"reply": reply, "answerability": status}
-            except Exception:  # noqa: BLE001 - never return provider or private blueprint details
+            except Exception as exc:  # noqa: BLE001
+                cause = exc.__cause__
+                response = getattr(cause, "response", None)
+                logging.getLogger(__name__).warning(
+                    "SANDBOX_CHAT_FAILURE stage=%s error=%s cause=%s upstream_status=%s",
+                    stage,
+                    type(exc).__name__,
+                    type(cause).__name__,
+                    getattr(response, "status_code", None),
+                )
                 raise HTTPException(
                     502,
                     f"Sandbox chat failed; no automatic retry. Attempts used: {box.calls}/{MAX_CHAT_CALLS}",
