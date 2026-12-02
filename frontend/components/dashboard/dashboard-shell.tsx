@@ -32,6 +32,14 @@ const adminCaseNav: NavItem = {
   id: "admin-cases", icon: "shield", href: "/dashboard/admin/cases",
   ar: "إدارة الحالات", en: "Case Management",
 };
+const adminBuilderNav: NavItem = {
+  id: "admin-case-builder",
+  icon: "book",
+  href: "/dashboard/admin/case-builder",
+  ar: "بناء الحالات",
+  en: "Case Builder",
+};
+
 const adminApiBase = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 function subscribeDesktop(callback: () => void) {
@@ -44,11 +52,11 @@ function subscribeDesktop(callback: () => void) {
 function hasDesktopMotion() { return window.matchMedia("(min-width: 900px)").matches && window.matchMedia("(prefers-reduced-motion: no-preference)").matches; }
 function noSceneOnServer() { return false; }
 
-export function DashboardShell({ children, name, email, avatarUrl, unreadNotifications = 0 }: {children: ReactNode; name: string; email: string; avatarUrl?: string | null; unreadNotifications?: number}) {
-  return <DashboardUIProvider name={name} email={email}><DashboardFrame name={name} avatarUrl={avatarUrl} unreadNotifications={unreadNotifications}>{children}</DashboardFrame></DashboardUIProvider>;
+export function DashboardShell({ children, name, email, avatarUrl, unreadNotifications = 0, caseBuilderEnabled = false }: {children: ReactNode; name: string; email: string; avatarUrl?: string | null; unreadNotifications?: number; caseBuilderEnabled?: boolean}) {
+  return <DashboardUIProvider name={name} email={email}><DashboardFrame name={name} avatarUrl={avatarUrl} unreadNotifications={unreadNotifications} caseBuilderEnabled={caseBuilderEnabled}>{children}</DashboardFrame></DashboardUIProvider>;
 }
 
-function DashboardFrame({ children, name, avatarUrl, unreadNotifications }: { children: ReactNode; name: string; avatarUrl?: string | null; unreadNotifications: number }) {
+function DashboardFrame({ children, name, avatarUrl, unreadNotifications, caseBuilderEnabled }: { children: ReactNode; name: string; avatarUrl?: string | null; unreadNotifications: number; caseBuilderEnabled: boolean }) {
   const { locale, theme, setLocale, setTheme, openSession } = useDashboardUI();
   const pathname = usePathname();
   const [mobileNav, setMobileNav] = useState(false);
@@ -74,7 +82,12 @@ function DashboardFrame({ children, name, avatarUrl, unreadNotifications }: { ch
   }, []);
   // Keep Case Management beside Explore Cases only for server-authorized admins.
   const visibleNavItems = canManageCases
-    ? [...navItems.slice(0, 3), adminCaseNav, ...navItems.slice(3)]
+    ? [
+        ...navItems.slice(0, 3),
+        adminCaseNav,
+        ...(caseBuilderEnabled ? [adminBuilderNav] : []),
+        ...navItems.slice(3),
+      ]
     : navItems;
   const [floatingPanel, setFloatingPanel] = useState<"notifications" | "assistant" | null>(null);
   const floatingCloseRef = useRef<HTMLButtonElement>(null);

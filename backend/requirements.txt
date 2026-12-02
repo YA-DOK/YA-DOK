@@ -9,3 +9,5 @@ PyJWT
 httpx
 pytest
 ruff
+
+openpyxl==3.1.5
