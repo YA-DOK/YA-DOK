@@ -5,12 +5,12 @@ import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
+from test_f04_core import FakeModel, FakeRepo, call
 
-from app.core import security
 from app.ai.f04.contracts import StoredMessage
 from app.ai.f04.postgres_repository import _chat_messages
 from app.ai.f04.service import ChatService
-from test_f04_core import FakeRepo, FakeModel, call
+from app.core import security
 
 
 @pytest.mark.asyncio

@@ -1,8 +1,11 @@
 """Offline regression tests for streaming the already-validated patient reply."""
 import json
+
 import httpx
 import pytest
 from fastapi import HTTPException
+from starlette.requests import ClientDisconnect
+
 from app.services import voice_tts as tts
 
 
@@ -73,7 +76,7 @@ async def test_disconnect_closes_upstream_even_before_body():
             return {"type": "http.disconnect"}
         async def send(message):
             raise OSError("client disconnected")
-        with pytest.raises(Exception):
+        with pytest.raises((ClientDisconnect, OSError)):
             await response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send)
         assert audio.closed
 

@@ -56,7 +56,7 @@ async def test_additional_questions_use_case_evidence_and_finish_once(question, 
     ]
     service = ChatService(repo, model)
     req = SendMessageRequest(client_message_id=uuid4(), content=question)
-    args = dict(session_id=repo.session_id, user_id=repo.owner, request=req)
+    args = {"session_id": repo.session_id, "user_id": repo.owner, "request": req}
     first = await service.send(**args)
     assert first.reply == reply and first.fact_ids == citations
     assert first == await service.send(**args)
@@ -86,7 +86,7 @@ async def test_additional_questions_use_case_evidence_and_finish_once(question, 
 def test_additional_questions_abstain(question, category, sources):
     case = blueprint()
     case["patient"]["sex"] = "female"
-    case["history_items"] = [dict(id="observation", category=category, known=True, facts=sources)]
+    case["history_items"] = [{"id": "observation", "category": category, "known": True, "facts": sources}]
     assert straightforward_history(question, project_history(case)) is None
 
 

@@ -1,11 +1,11 @@
 
 import pytest
 from fastapi import HTTPException
+from test_f04_core import FakeModel, FakeRepo, history_prediction
+from test_f04_general import part, question, result
 
-from test_f04_core import FakeRepo, FakeModel, history_prediction
-from test_f04_general import question, part, result
-from app.ai.f04.service import ChatService
 from app.ai.f04.contracts import PatientChatResult
+from app.ai.f04.service import ChatService
 
 
 class SequenceModel(FakeModel):

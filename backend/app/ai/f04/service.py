@@ -253,9 +253,9 @@ _UNCERTAINTY = re.compile(
     r"not\s+sure|no\s+(?:reliable\s+)?information)", re.IGNORECASE)
 
 
-_GENERAL_ALLERGY = re.compile(r"(?:no known (?:drug |medication )?allerg(?:y|ies)|nkda)[.!]?", re.I)
+_GENERAL_ALLERGY = re.compile(r"(?:no known (?:drug |medication )?allerg(?:y|ies)|nkda)[.!]?", re.IGNORECASE)
 _DRUG_TARGET = re.compile(
-    r"(?:حساسي[ةه]\s+(?:معروف[ةه]\s+)?(?:من\s+|لـ?)|allerg(?:ic|y)\s+to\s+)([\wـ]+)", re.I)
+    r"(?:حساسي[ةه]\s+(?:معروف[ةه]\s+)?(?:من\s+|لـ?)|allerg(?:ic|y)\s+to\s+)([\wـ]+)", re.IGNORECASE)
 _GENERAL_TARGETS = {"أي", "اي", "أدوية", "ادوية", "ادويه", "أدويه", "دواء", "دوا", "علاج",
                     "الأدوية", "الادوية", "حاجة", "anything", "any", "drugs", "medications", "medicines"}
 
@@ -302,7 +302,7 @@ def validate_prediction(predicted, projection, *, question=None):
                 # General allergy history cannot establish a specific reaction or past exposure.
                 if _general_allergy_only(projection, part_ids) and (
                     _specific_allergy(part.span) or re.search(
-                        r"(?:خدت|أخدت|اخدت|جرّبت|جربت|سبق لها|ever taken|ever had|tolerated)", part.span, re.I)
+                        r"(?:خدت|أخدت|اخدت|جرّبت|جربت|سبق لها|ever taken|ever had|tolerated)", part.span, re.IGNORECASE)
                 ):
                     raise InvalidModelOutput("Unsupported drug-specific history")
                 # No mechanical text edits: reject contradictory answered parts.
@@ -320,7 +320,7 @@ def validate_prediction(predicted, projection, *, question=None):
             # Reject an explicit categorical denial even when parts correctly encode uncertainty.
             for clause in re.split(r"[.!?؟،,؛]", reply):
                 if (_specific_allergy(clause)
-                        and re.search(r"(?:معندهاش|ما\s*عندهاش|مفيش|مش عندها|isn['’]t|not allergic)", clause, re.I)):
+                        and re.search(r"(?:معندهاش|ما\s*عندهاش|مفيش|مش عندها|isn['’]t|not allergic)", clause, re.IGNORECASE)):
                     raise InvalidModelOutput("Unsupported drug-specific history")
         if status=='answered' and consistent_answered_text(reply)!=reply:
             raise InvalidModelOutput('Contradictory answerability')
@@ -345,7 +345,7 @@ def validate_prediction(predicted, projection, *, question=None):
 
 def _small_count(word: str) -> int | None:
     """Only simple cardinal counts with the supported Egyptian plural forms."""
-    if not re.fullmatch(r"[3-9]|10|three|four|five|six|seven|eight|nine|ten", word, re.I | re.ASCII):
+    if not re.fullmatch(r"[3-9]|10|three|four|five|six|seven|eight|nine|ten", word, re.IGNORECASE | re.ASCII):
         return None
     return int(next(iter(explicit_numbers(word))))
 
@@ -355,7 +355,7 @@ def _fever_onset(projection: HistoryProjection) -> tuple[list[str], str] | None:
     days = None
     for fact in projection.facts:
         source = fact["fact"]
-        match = re.fullmatch(r"Fever(?: and cough)? (?:started (\w+) days ago|for (\w+) days)\.", source, re.I)
+        match = re.fullmatch(r"Fever(?: and cough)? (?:started (\w+) days ago|for (\w+) days)\.", source, re.IGNORECASE)
         if match:
             if fact["category"] not in {"fever", "onset_duration", "chief_complaint"}:
                 return None
@@ -364,7 +364,7 @@ def _fever_onset(projection: HistoryProjection) -> tuple[list[str], str] | None:
                 return None
             days = count
             evidence.append(fact["id"])
-        elif fact["category"] == "fever" or re.search(r"\b(?:fever|febrile|afebrile|temperature|pyrexia)\b", source, re.I):
+        elif fact["category"] == "fever" or re.search(r"\b(?:fever|febrile|afebrile|temperature|pyrexia)\b", source, re.IGNORECASE):
             # Known non-onset statements can coexist with onset evidence. Other
             # qualifiers or contradictory timelines require contextual interpretation.
             if not re.fullmatch(r"The highest temperature measured at home was \d+(?:\.\d+)? degrees Celsius\."
@@ -406,7 +406,7 @@ def straightforward_history(question, projection):
         fact_ids, reply = onset
     elif window := re.fullmatch(r"عملت كام حفاضة مبلولة في اخر ([1-9][0-9]?) ساعة", key):
         records = [f for f in projection.facts if f["category"] == "urine_output"
-                   or re.search(r"\b(?:diapers?|nappies|urine|urination)\b", f["fact"], re.I)]
+                   or re.search(r"\b(?:diapers?|nappies|urine|urination)\b", f["fact"], re.IGNORECASE)]
         if len(records) != 1 or records[0]["category"] != "urine_output" or projection.patient_sex != "female":
             return None
         measured = re.fullmatch(r"Mother reports (\w+) wet diapers during the previous (\d+) hours\.", records[0]["fact"])

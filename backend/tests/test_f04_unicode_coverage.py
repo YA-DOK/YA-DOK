@@ -1,12 +1,12 @@
 
 import pytest
+from test_f04_core import FakeModel, FakeRepo
+from test_f04_general import part, question, result
 
 from app.ai.f04.service import (
-    literal_history_coverage,
     ChatService,
+    literal_history_coverage,
 )
-from test_f04_core import FakeRepo, FakeModel
-from test_f04_general import question, part, result
 
 CLEAN = "fever \u0623\u0648 shortness of breath"
 RAW = "\u202b" + CLEAN + "\u202c"

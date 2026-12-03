@@ -185,7 +185,7 @@ async def test_submitted_student_words_survive_reload_and_retry(case_session):
     model = FakeModel(history_prediction(question, "مش عارفة.", [], state="unknown"))
     service = ChatService(repo, model)
     request = SendMessageRequest(client_message_id=uuid4(), content=question)
-    args = dict(session_id=sid, user_id=owner, request=request)
+    args = {"session_id": sid, "user_id": owner, "request": request}
     assert await service.send(**args) == await service.send(**args)
     history = await repo.list_messages(session_id=sid, limit=10)
     assert [(r.content, r.client_message_id) for r in history if r.role == "student"] == [(question, request.client_message_id)]

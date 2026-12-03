@@ -1,13 +1,16 @@
 from dataclasses import replace
 
 import pytest
+from test_f04_core import FakeModel, FakeRepo, call
 
+from app.ai.f04.service import ChatService
 from app.ai.f04.student_address import (
-    address_from_name, address_policy, fixed_courtesy_address, fixed_guard_address,
+    address_from_name,
+    address_policy,
+    fixed_courtesy_address,
+    fixed_guard_address,
 )
 from app.services.voice_tts import prepare_tts_text
-from app.ai.f04.service import ChatService
-from test_f04_core import FakeRepo, FakeModel, call
 
 
 @pytest.mark.parametrize("name,expected", [

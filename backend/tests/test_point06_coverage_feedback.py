@@ -3,10 +3,10 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from test_f04_core import FakeModel, FakeRepo
 
 from app.ai.f04.contracts import PatientChatResult, QuestionPart, SendMessageRequest
 from app.ai.f04.service import ChatService, literal_history_coverage
-from test_f04_core import FakeRepo, FakeModel
 
 
 @pytest.mark.parametrize("question,spans,expected", [

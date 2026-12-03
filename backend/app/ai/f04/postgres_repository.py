@@ -22,8 +22,8 @@ from app.ai.f04.contracts import (
 )
 from app.ai.f04.errors import failure
 from app.ai.f04.student_address import address_from_name
-from app.models.profile import Profile
 from app.models.case import CaseVersion
+from app.models.profile import Profile
 from app.models.simulation_action_request import SimulationActionRequestModel
 from app.models.simulation_session import SimulationSessionModel
 from app.services.simulation_pg_service import PostgresSimulationService, _hydrate
