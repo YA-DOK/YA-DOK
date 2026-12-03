@@ -1,4 +1,4 @@
-"""Feature 02: transactional import of v3.2 case blueprints as draft versions.
+"""Feature 02: transactional import of case blueprints as draft versions.
 
 Never edits a stored version. Never publishes a case. All submitted medical facts
 remain private in JSONB; response contains only safe import metadata.
@@ -11,7 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.case import CaseVersion, ClinicalCase
-from app.schemas.case_blueprint import CaseBlueprintV32
+from app.schemas.case_blueprint_v4 import CaseBlueprintV40
+from app.services.blueprint_versions import Blueprint, require_v4_draft
 
 
 @dataclass(frozen=True)
@@ -22,7 +23,7 @@ class ImportResult:
     unchanged: bool
 
 
-def import_case_draft(db: Session, blueprint: CaseBlueprintV32) -> ImportResult:
+def import_case_draft(db: Session, blueprint: Blueprint) -> ImportResult:
     """Caller owns transaction. Lock the parent to serialize version increments.
 
     First-ever concurrent imports of one case_id can race; the unique case_code
@@ -30,6 +31,9 @@ def import_case_draft(db: Session, blueprint: CaseBlueprintV32) -> ImportResult:
     """
     if blueprint.meta.review_status != "draft":
         raise ValueError("Only draft blueprints can be imported via this endpoint")
+
+    if isinstance(blueprint, CaseBlueprintV40):
+        require_v4_draft(blueprint)
 
     payload = blueprint.model_dump(mode="json")
     case = db.scalar(

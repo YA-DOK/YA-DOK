@@ -11,6 +11,13 @@ class Settings(BaseSettings):
     app_env: str = "development"
     cors_origins: list[str] = ["http://localhost:3000"]
 
+    # Case Builder: opt-in, including shared database access.
+    ya_dok_case_builder_local: str = "0"
+    ya_dok_case_builder_shared: str = "0"
+    ya_dok_case_builder_live: str = "0"
+    ya_dok_case_builder_sandbox: str = "0"
+    ya_dok_case_builder_sandbox_live: str = "0"
+
     # Supabase
     supabase_url: str = ""
     supabase_key: str = ""

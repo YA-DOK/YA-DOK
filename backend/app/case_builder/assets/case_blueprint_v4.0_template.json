@@ -1,0 +1,78 @@
+{
+  "schema_version": "4.0",
+  "case_id": null,
+  "meta": {
+    "title": null,
+    "subtitle": null,
+    "short_brief": null,
+    "specialty": null,
+    "setting": null,
+    "content_language": "en",
+    "difficulty": null,
+    "estimated_duration_minutes": null,
+    "thumbnail": null,
+    "source_refs": [],
+    "field_evidence": {},
+    "anonymized": false,
+    "review_status": "draft",
+    "reviewed_by": null
+  },
+  "patient": {
+    "display_name": null,
+    "age": null,
+    "sex": null,
+    "weight_kg": null,
+    "height_cm": null,
+    "weight_fact_id": null,
+    "height_fact_id": null,
+    "field_evidence": {}
+  },
+  "persona": {
+    "respondent_role": null,
+    "speech_language": "ar-EG",
+    "speech_style": null,
+    "emotional_state": null,
+    "verbosity": "short",
+    "opening_line": null,
+    "evidence": []
+  },
+  "clinical_history": [],
+  "physical_examination": [],
+  "investigations": {
+    "laboratory": {
+      "status": "not_documented",
+      "items": [],
+      "evidence": []
+    },
+    "imaging": {
+      "status": "not_documented",
+      "items": [],
+      "evidence": []
+    },
+    "other": {
+      "status": "not_documented",
+      "items": [],
+      "evidence": []
+    }
+  },
+  "ground_truth": {
+    "final_diagnosis": null,
+    "recorded_differentials": [],
+    "actual_management": [],
+    "recommended_management_in_record": [],
+    "outcome_in_record": null,
+    "secondary_findings": [],
+    "severity": null
+  },
+  "educational_content": {
+    "diagnosis_leak_terms": [],
+    "differential_candidates": [],
+    "expected_management": [],
+    "learning_objectives": [],
+    "debrief": null,
+    "relevance_by_item_id": [],
+    "difficulty_factors": null,
+    "hint_content": [],
+    "medical_references": []
+  }
+}

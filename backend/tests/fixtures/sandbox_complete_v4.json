@@ -1,0 +1,730 @@
+{
+  "meta": {
+    "title": null,
+    "setting": "Emergency Department",
+    "subtitle": null,
+    "specialty": "Respiratory",
+    "thumbnail": null,
+    "anonymized": false,
+    "difficulty": "moderate",
+    "reviewed_by": null,
+    "short_brief": null,
+    "source_refs": [
+      {
+        "id": "source_1",
+        "row": 2,
+        "kind": "synthetic_fixture",
+        "name": "upload.xlsx",
+        "import_id": "594fdff541b43412f547e751e895e2a0b1aac4281347a42e978099291ef56094"
+      }
+    ],
+    "review_status": "draft",
+    "field_evidence": {
+      "setting": [
+        {
+          "page": null,
+          "column": "Case type",
+          "origin": "record",
+          "excerpt": "Emergency Department",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ],
+      "specialty": [
+        {
+          "page": null,
+          "column": "Pediatric Specialty",
+          "origin": "record",
+          "excerpt": "Respiratory",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ],
+      "difficulty": [
+        {
+          "page": null,
+          "column": "Case Complexity",
+          "origin": "record",
+          "excerpt": "Moderate",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    "content_language": "en",
+    "estimated_duration_minutes": null
+  },
+  "case_id": "IMPORT-a800c3d21d7cea490f10948d",
+  "patient": {
+    "age": {
+      "unit": "months",
+      "value": 8,
+      "evidence": [
+        {
+          "page": null,
+          "column": "Age Unit",
+          "origin": "record",
+          "excerpt": "Months",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        },
+        {
+          "page": null,
+          "column": "Age Value",
+          "origin": "record",
+          "excerpt": "8",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ],
+      "precision": "as_recorded"
+    },
+    "sex": "female",
+    "height_cm": 69,
+    "weight_kg": 8.2,
+    "display_name": null,
+    "field_evidence": {
+      "sex": [
+        {
+          "page": null,
+          "column": "Patient Gender",
+          "origin": "record",
+          "excerpt": "Female",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    "height_fact_id": "height",
+    "weight_fact_id": "weight"
+  },
+  "persona": {
+    "evidence": [],
+    "verbosity": "short",
+    "opening_line": null,
+    "speech_style": null,
+    "emotional_state": null,
+    "respondent_role": null,
+    "speech_language": "ar-EG"
+  },
+  "ground_truth": {
+    "severity": null,
+    "final_diagnosis": {
+      "id": "recorded_final_diagnosis",
+      "label": "Bronchiolitis",
+      "evidence": [
+        {
+          "page": null,
+          "column": "Final Clinical Diagnosis",
+          "origin": "record",
+          "excerpt": "Bronchiolitis",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ],
+      "certainty": "not_documented"
+    },
+    "actual_management": [
+      {
+        "id": "extracted_c011",
+        "text": "Nasal saline administered.",
+        "evidence": [
+          {
+            "page": null,
+            "column": "Actual Management Provided",
+            "origin": "record",
+            "excerpt": "Nasal saline administered.",
+            "fact_ids": [],
+            "authored_by": null,
+            "source_ref_id": "source_1",
+            "medical_reference_ids": []
+          }
+        ]
+      }
+    ],
+    "outcome_in_record": {
+      "id": "recorded_outcome",
+      "text": "Improved",
+      "evidence": [
+        {
+          "page": null,
+          "column": "Patient Outcome",
+          "origin": "record",
+          "excerpt": "Improved",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    "secondary_findings": [],
+    "recorded_differentials": [
+      {
+        "id": "extracted_c008",
+        "text": "Viral upper respiratory infection.",
+        "evidence": [
+          {
+            "page": null,
+            "column": "Differential Diagnoses",
+            "origin": "record",
+            "excerpt": "Viral upper respiratory infection.",
+            "fact_ids": [],
+            "authored_by": null,
+            "source_ref_id": "source_1",
+            "medical_reference_ids": []
+          }
+        ]
+      }
+    ],
+    "recommended_management_in_record": [
+      {
+        "id": "extracted_c012",
+        "text": "Feeding reassessment documented in the plan.",
+        "evidence": [
+          {
+            "page": null,
+            "column": "Recommended Management Plan",
+            "origin": "record",
+            "excerpt": "Feeding reassessment documented in the plan.",
+            "fact_ids": [],
+            "authored_by": null,
+            "source_ref_id": "source_1",
+            "medical_reference_ids": []
+          }
+        ]
+      }
+    ]
+  },
+  "investigations": {
+    "other": {
+      "items": [],
+      "status": "not_performed",
+      "evidence": [
+        {
+          "page": null,
+          "column": "Other Diagnostic Procedures",
+          "origin": "record",
+          "excerpt": "None",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    "imaging": {
+      "items": [
+        {
+          "id": "extracted_c010",
+          "label": "Chest X-ray",
+          "status": "performed",
+          "results": [
+            {
+              "id": "extracted_c010_result",
+              "flag": null,
+              "unit": null,
+              "label": "Chest X-ray",
+              "value": "No focal consolidation",
+              "status": "available",
+              "evidence": [
+                {
+                  "page": null,
+                  "column": "Radiological Investigations & Findings",
+                  "origin": "record",
+                  "excerpt": "Chest X-ray: No focal consolidation.",
+                  "fact_ids": [],
+                  "authored_by": null,
+                  "source_ref_id": "source_1",
+                  "medical_reference_ids": []
+                }
+              ],
+              "ref_range": null
+            }
+          ],
+          "evidence": [
+            {
+              "page": null,
+              "column": "Radiological Investigations & Findings",
+              "origin": "record",
+              "excerpt": "Chest X-ray: No focal consolidation.",
+              "fact_ids": [],
+              "authored_by": null,
+              "source_ref_id": "source_1",
+              "medical_reference_ids": []
+            }
+          ],
+          "modality": null,
+          "asset_ref": null,
+          "body_part": null,
+          "report_text": null,
+          "result_status": "available"
+        }
+      ],
+      "status": "performed",
+      "evidence": [
+        {
+          "page": null,
+          "column": "Radiological Investigations & Findings",
+          "origin": "record",
+          "excerpt": "Chest X-ray: No focal consolidation.",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    "laboratory": {
+      "items": [
+        {
+          "id": "extracted_c009",
+          "label": "CRP",
+          "status": "performed",
+          "results": [
+            {
+              "id": "extracted_c009_result",
+              "flag": null,
+              "unit": "mg/L",
+              "label": "CRP",
+              "value": "4",
+              "status": "available",
+              "evidence": [
+                {
+                  "page": null,
+                  "column": "Laboratory Investigations & Results",
+                  "origin": "record",
+                  "excerpt": "CRP: 4 mg/L.",
+                  "fact_ids": [],
+                  "authored_by": null,
+                  "source_ref_id": "source_1",
+                  "medical_reference_ids": []
+                }
+              ],
+              "ref_range": null
+            }
+          ],
+          "evidence": [
+            {
+              "page": null,
+              "column": "Laboratory Investigations & Results",
+              "origin": "record",
+              "excerpt": "CRP: 4 mg/L.",
+              "fact_ids": [],
+              "authored_by": null,
+              "source_ref_id": "source_1",
+              "medical_reference_ids": []
+            }
+          ],
+          "modality": null,
+          "asset_ref": null,
+          "body_part": null,
+          "report_text": null,
+          "result_status": "available"
+        }
+      ],
+      "status": "performed",
+      "evidence": [
+        {
+          "page": null,
+          "column": "Laboratory Investigations & Results",
+          "origin": "record",
+          "excerpt": "CRP: 4 mg/L.",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    }
+  },
+  "schema_version": "4.0",
+  "clinical_history": [
+    {
+      "id": "allergy_status",
+      "text": "No known drug allergies",
+      "status": "absent",
+      "timing": null,
+      "category": "allergy",
+      "evidence": [
+        {
+          "page": null,
+          "column": "Drug Allergies",
+          "origin": "record",
+          "excerpt": "No known allergies",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "vaccination_status",
+      "text": "Vaccination up to date",
+      "status": "present",
+      "timing": null,
+      "category": "vaccination",
+      "evidence": [
+        {
+          "page": null,
+          "column": "Vaccination Status",
+          "origin": "record",
+          "excerpt": "Up to date",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "extracted_c001",
+      "text": "Cough for 3 days.",
+      "status": "present",
+      "timing": null,
+      "category": "chief_complaint",
+      "evidence": [
+        {
+          "page": null,
+          "column": "Chief Complaint & Duration",
+          "origin": "record",
+          "excerpt": "Cough for 3 days.",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "extracted_c002",
+      "text": "No vomiting.",
+      "status": "absent",
+      "timing": null,
+      "category": "negative_symptom",
+      "evidence": [
+        {
+          "page": null,
+          "column": "Important Negative Symptoms",
+          "origin": "record",
+          "excerpt": "No vomiting.",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "extracted_c003",
+      "text": "Reduced feeding since yesterday.",
+      "status": "present",
+      "timing": null,
+      "category": "hpi",
+      "evidence": [
+        {
+          "page": null,
+          "column": "History of Present Illness & Associated Symptoms",
+          "origin": "record",
+          "excerpt": "Reduced feeding since yesterday.",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "extracted_c004",
+      "text": "No previous hospital admissions.",
+      "status": "absent",
+      "timing": null,
+      "category": "past_medical",
+      "evidence": [
+        {
+          "page": null,
+          "column": "Past Medical History",
+          "origin": "record",
+          "excerpt": "No previous hospital admissions.",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "extracted_c005",
+      "text": "No current medications.",
+      "status": "absent",
+      "timing": null,
+      "category": "medication",
+      "evidence": [
+        {
+          "page": null,
+          "column": "Current Medications",
+          "origin": "record",
+          "excerpt": "No current medications.",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "extracted_c006",
+      "text": "Breastfed.",
+      "status": "present",
+      "timing": null,
+      "category": "nutrition",
+      "evidence": [
+        {
+          "page": null,
+          "column": "Nutritional / Feeding History",
+          "origin": "record",
+          "excerpt": "Breastfed.",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    }
+  ],
+  "educational_content": {
+    "debrief": null,
+    "hint_content": [],
+    "difficulty_factors": null,
+    "medical_references": [],
+    "expected_management": [],
+    "learning_objectives": [],
+    "diagnosis_leak_terms": [],
+    "relevance_by_item_id": [],
+    "differential_candidates": []
+  },
+  "physical_examination": [
+    {
+      "id": "general_condition",
+      "type": "finding",
+      "unit": null,
+      "label": "General condition",
+      "value": null,
+      "status": "documented",
+      "system": "general",
+      "finding": "well-appearing",
+      "abnormal": null,
+      "evidence": [
+        {
+          "page": null,
+          "column": "General Condition",
+          "origin": "record",
+          "excerpt": "Well-appearing",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "temperature",
+      "type": "measurement",
+      "unit": "°C",
+      "label": "Temperature",
+      "value": 37.4,
+      "status": "documented",
+      "system": "vitals",
+      "finding": null,
+      "abnormal": null,
+      "evidence": [
+        {
+          "page": null,
+          "column": "Temperature (°C)",
+          "origin": "record",
+          "excerpt": "37.4",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "heart_rate",
+      "type": "measurement",
+      "unit": "bpm",
+      "label": "Heart rate",
+      "value": 128,
+      "status": "documented",
+      "system": "vitals",
+      "finding": null,
+      "abnormal": null,
+      "evidence": [
+        {
+          "page": null,
+          "column": "Heart Rate (bpm)",
+          "origin": "record",
+          "excerpt": "128",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "respiratory_rate",
+      "type": "measurement",
+      "unit": "breaths/min",
+      "label": "Respiratory rate",
+      "value": 42,
+      "status": "documented",
+      "system": "vitals",
+      "finding": null,
+      "abnormal": null,
+      "evidence": [
+        {
+          "page": null,
+          "column": "Respiratory Rate (breaths/min)",
+          "origin": "record",
+          "excerpt": "42",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "blood_pressure",
+      "type": "measurement",
+      "unit": "mmHg",
+      "label": "Blood pressure",
+      "value": "92/58",
+      "status": "documented",
+      "system": "vitals",
+      "finding": null,
+      "abnormal": null,
+      "evidence": [
+        {
+          "page": null,
+          "column": "Blood Pressure (mmHg)",
+          "origin": "record",
+          "excerpt": "92/58",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "spo2",
+      "type": "measurement",
+      "unit": "%",
+      "label": "SpO₂",
+      "value": 96,
+      "status": "documented",
+      "system": "vitals",
+      "finding": null,
+      "abnormal": null,
+      "evidence": [
+        {
+          "page": null,
+          "column": "SpO₂ (%)",
+          "origin": "record",
+          "excerpt": "96",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "weight",
+      "type": "measurement",
+      "unit": "kg",
+      "label": "Weight",
+      "value": 8.2,
+      "status": "documented",
+      "system": "vitals",
+      "finding": null,
+      "abnormal": null,
+      "evidence": [
+        {
+          "page": null,
+          "column": "Weight (kg)",
+          "origin": "record",
+          "excerpt": "8.2",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "height",
+      "type": "measurement",
+      "unit": "cm",
+      "label": "Height",
+      "value": 69,
+      "status": "documented",
+      "system": "vitals",
+      "finding": null,
+      "abnormal": null,
+      "evidence": [
+        {
+          "page": null,
+          "column": "Height (cm)",
+          "origin": "record",
+          "excerpt": "69",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    },
+    {
+      "id": "extracted_c007",
+      "type": "finding",
+      "unit": null,
+      "label": "respiratory examination",
+      "value": null,
+      "status": "documented",
+      "system": "respiratory",
+      "finding": "Bilateral wheeze.",
+      "abnormal": null,
+      "evidence": [
+        {
+          "page": null,
+          "column": "Respiratory Examination",
+          "origin": "record",
+          "excerpt": "Bilateral wheeze.",
+          "fact_ids": [],
+          "authored_by": null,
+          "source_ref_id": "source_1",
+          "medical_reference_ids": []
+        }
+      ]
+    }
+  ]
+}

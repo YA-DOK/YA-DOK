@@ -99,3 +99,18 @@ app.include_router(f05_session_api.router, prefix="/api/v1")
 from app.api.routes import voice
 
 app.include_router(voice.router, prefix="/api/v1")
+# Case Builder local admin API
+from app.api.routes import case_builder
+
+app.include_router(case_builder.router, prefix="/api/v1")
+
+# Case Builder live synthetic demo
+from app.api.routes import case_builder_demo
+
+app.include_router(case_builder_demo.router, prefix="/api/v1")
+
+
+# Local admin-only V4 sandbox; separate from student sessions.
+from app.api.routes import admin_case_sandbox
+
+app.include_router(admin_case_sandbox.router, prefix="/api/v1")

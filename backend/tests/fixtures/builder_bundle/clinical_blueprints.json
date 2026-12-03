@@ -1,0 +1,1079 @@
+{
+  "stage": "clinical_assembly",
+  "contains_clinical_data": true,
+  "clinical_approval": false,
+  "publication_allowed": false,
+  "candidate_file_sha256": "bd48ce872037b32c805dae802c41844d19ec35391dcae16aefc32d4403578b38",
+  "verification_file_sha256": "c324a6e1df93ee02c9c542c26befb8c6335f35c858e769aa1ed2b267a786dc63",
+  "draft_file_sha256": "047cc50abb2561617a979e9765393f5332c8e357fea7454ea8bf5af5b18ea7d5",
+  "cases": [
+    {
+      "case_id": "IMPORT-1ba944e673a817fbbb728edf",
+      "status": "quarantined_partial_blueprint",
+      "clinical_approval": false,
+      "publication_allowed": false,
+      "blueprint": {
+        "schema_version": "4.0",
+        "case_id": "IMPORT-1ba944e673a817fbbb728edf",
+        "meta": {
+          "title": null,
+          "subtitle": null,
+          "short_brief": null,
+          "specialty": "Neonatology",
+          "setting": "Outpatient",
+          "content_language": "en",
+          "difficulty": "easy",
+          "estimated_duration_minutes": null,
+          "thumbnail": null,
+          "source_refs": [
+            {
+              "id": "source_1",
+              "kind": "synthetic_fixture",
+              "import_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "name": "fictional.xlsx",
+              "row": 3
+            }
+          ],
+          "field_evidence": {
+            "setting": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Case type",
+                "page": null,
+                "excerpt": "Outpatient",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ],
+            "specialty": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Pediatric Specialty",
+                "page": null,
+                "excerpt": "Neonatology",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ],
+            "difficulty": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Case Complexity",
+                "page": null,
+                "excerpt": "Easy",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          },
+          "anonymized": false,
+          "review_status": "draft",
+          "reviewed_by": null
+        },
+        "patient": {
+          "display_name": null,
+          "age": {
+            "value": 9.0,
+            "unit": "days",
+            "precision": "as_recorded",
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Age Unit",
+                "page": null,
+                "excerpt": "Days",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              },
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Age Value",
+                "page": null,
+                "excerpt": "9",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          },
+          "sex": "female",
+          "weight_kg": 3.0,
+          "height_cm": 48.0,
+          "weight_fact_id": "weight",
+          "height_fact_id": "height",
+          "field_evidence": {
+            "sex": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Patient Gender",
+                "page": null,
+                "excerpt": "Female",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          }
+        },
+        "persona": {
+          "respondent_role": null,
+          "speech_language": "ar-EG",
+          "speech_style": null,
+          "emotional_state": null,
+          "verbosity": "short",
+          "opening_line": null,
+          "evidence": []
+        },
+        "clinical_history": [
+          {
+            "id": "allergy_status",
+            "category": "allergy",
+            "text": "No known drug allergies",
+            "status": "absent",
+            "timing": null,
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Drug Allergies",
+                "page": null,
+                "excerpt": "No known allergies",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          },
+          {
+            "id": "vaccination_status",
+            "category": "vaccination",
+            "text": "Vaccination up to date",
+            "status": "present",
+            "timing": null,
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Vaccination Status",
+                "page": null,
+                "excerpt": "Up to date",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          },
+          {
+            "id": "extracted_c001",
+            "category": "chief_complaint",
+            "text": "Cough.",
+            "status": "present",
+            "timing": null,
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Chief Complaint & Duration",
+                "page": null,
+                "excerpt": "Cough.",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          }
+        ],
+        "physical_examination": [
+          {
+            "id": "general_condition",
+            "system": "general",
+            "label": "General condition",
+            "type": "finding",
+            "value": null,
+            "unit": null,
+            "finding": "well-appearing",
+            "status": "documented",
+            "abnormal": null,
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "General Condition",
+                "page": null,
+                "excerpt": "Well-appearing",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          },
+          {
+            "id": "temperature",
+            "system": "vitals",
+            "label": "Temperature",
+            "type": "measurement",
+            "value": 37,
+            "unit": "°C",
+            "finding": null,
+            "status": "documented",
+            "abnormal": null,
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Temperature (°C)",
+                "page": null,
+                "excerpt": "37",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          },
+          {
+            "id": "heart_rate",
+            "system": "vitals",
+            "label": "Heart rate",
+            "type": "measurement",
+            "value": 120,
+            "unit": "bpm",
+            "finding": null,
+            "status": "documented",
+            "abnormal": null,
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Heart Rate (bpm)",
+                "page": null,
+                "excerpt": "120",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          },
+          {
+            "id": "respiratory_rate",
+            "system": "vitals",
+            "label": "Respiratory rate",
+            "type": "measurement",
+            "value": 30,
+            "unit": "breaths/min",
+            "finding": null,
+            "status": "documented",
+            "abnormal": null,
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Respiratory Rate (breaths/min)",
+                "page": null,
+                "excerpt": "30",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          },
+          {
+            "id": "blood_pressure",
+            "system": "vitals",
+            "label": "Blood pressure",
+            "type": "measurement",
+            "value": "90/60",
+            "unit": "mmHg",
+            "finding": null,
+            "status": "documented",
+            "abnormal": null,
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Blood Pressure (mmHg)",
+                "page": null,
+                "excerpt": "90/60",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          },
+          {
+            "id": "spo2",
+            "system": "vitals",
+            "label": "SpO₂",
+            "type": "measurement",
+            "value": 98.0,
+            "unit": "%",
+            "finding": null,
+            "status": "documented",
+            "abnormal": null,
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "SpO₂ (%)",
+                "page": null,
+                "excerpt": "98%",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          },
+          {
+            "id": "weight",
+            "system": "vitals",
+            "label": "Weight",
+            "type": "measurement",
+            "value": 3,
+            "unit": "kg",
+            "finding": null,
+            "status": "documented",
+            "abnormal": null,
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Weight (kg)",
+                "page": null,
+                "excerpt": "3",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          },
+          {
+            "id": "height",
+            "system": "vitals",
+            "label": "Height",
+            "type": "measurement",
+            "value": 48,
+            "unit": "cm",
+            "finding": null,
+            "status": "documented",
+            "abnormal": null,
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Height (cm)",
+                "page": null,
+                "excerpt": "48",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          }
+        ],
+        "investigations": {
+          "laboratory": {
+            "status": "performed",
+            "items": [
+              {
+                "id": "extracted_c004",
+                "label": "Hb",
+                "status": "performed",
+                "result_status": "available",
+                "modality": null,
+                "body_part": null,
+                "report_text": null,
+                "asset_ref": null,
+                "results": [
+                  {
+                    "id": "extracted_c004_result",
+                    "label": "Hb",
+                    "status": "available",
+                    "value": "11",
+                    "unit": null,
+                    "ref_range": null,
+                    "flag": null,
+                    "evidence": [
+                      {
+                        "origin": "record",
+                        "source_ref_id": "source_1",
+                        "column": "Laboratory Investigations & Results",
+                        "page": null,
+                        "excerpt": "Hb 11.",
+                        "authored_by": null,
+                        "fact_ids": [],
+                        "medical_reference_ids": []
+                      }
+                    ]
+                  }
+                ],
+                "evidence": [
+                  {
+                    "origin": "record",
+                    "source_ref_id": "source_1",
+                    "column": "Laboratory Investigations & Results",
+                    "page": null,
+                    "excerpt": "Hb 11.",
+                    "authored_by": null,
+                    "fact_ids": [],
+                    "medical_reference_ids": []
+                  }
+                ]
+              }
+            ],
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Laboratory Investigations & Results",
+                "page": null,
+                "excerpt": "Hb 11.",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          },
+          "imaging": {
+            "status": "not_performed",
+            "items": [],
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Radiological Investigations & Findings",
+                "page": null,
+                "excerpt": "None",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          },
+          "other": {
+            "status": "not_documented",
+            "items": [],
+            "evidence": []
+          }
+        },
+        "ground_truth": {
+          "final_diagnosis": {
+            "id": "recorded_final_diagnosis",
+            "label": "fictional diagnosis",
+            "certainty": "not_documented",
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Final Clinical Diagnosis",
+                "page": null,
+                "excerpt": "fictional diagnosis",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          },
+          "recorded_differentials": [],
+          "actual_management": [],
+          "recommended_management_in_record": [],
+          "outcome_in_record": {
+            "id": "recorded_outcome",
+            "text": "Stable",
+            "evidence": [
+              {
+                "origin": "record",
+                "source_ref_id": "source_1",
+                "column": "Patient Outcome",
+                "page": null,
+                "excerpt": "Stable",
+                "authored_by": null,
+                "fact_ids": [],
+                "medical_reference_ids": []
+              }
+            ]
+          },
+          "secondary_findings": [],
+          "severity": null
+        },
+        "educational_content": {
+          "diagnosis_leak_terms": [],
+          "differential_candidates": [],
+          "expected_management": [],
+          "learning_objectives": [],
+          "debrief": null,
+          "relevance_by_item_id": [],
+          "difficulty_factors": null,
+          "hint_content": [],
+          "medical_references": []
+        }
+      },
+      "publication_preflight": [
+        "meta.title missing",
+        "meta.short_brief missing",
+        "synthetic example: not eligible for real clinical publication",
+        "privacy review not attested",
+        "clinical approval metadata missing; authoritative approval must be checked separately",
+        "persona incomplete",
+        "confirmed final diagnosis missing",
+        "educational management missing"
+      ],
+      "field_ledger": [
+        {
+          "question": 1,
+          "header": "Age Unit",
+          "status": "mapped",
+          "reason": "complete_original_age_pair"
+        },
+        {
+          "question": 2,
+          "header": "Age Value",
+          "status": "mapped",
+          "reason": "complete_original_age_pair"
+        },
+        {
+          "question": 3,
+          "header": "Patient Gender",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 4,
+          "header": "Case type",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 5,
+          "header": "Pediatric Specialty",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 6,
+          "header": "Chief Complaint & Duration",
+          "status": "assembled",
+          "reason": "assembly_candidate_disposition",
+          "mapped_candidates": 1,
+          "total_candidates": 1
+        },
+        {
+          "question": 7,
+          "header": "Important Negative Symptoms",
+          "status": "review",
+          "reason": "assembly_candidate_disposition",
+          "mapped_candidates": 0,
+          "total_candidates": 1
+        },
+        {
+          "question": 8,
+          "header": "History of Present Illness & Associated Symptoms",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 9,
+          "header": "Past Medical History",
+          "status": "review",
+          "reason": "assembly_candidate_disposition",
+          "mapped_candidates": 0,
+          "total_candidates": 1
+        },
+        {
+          "question": 10,
+          "header": "Current Medications",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 11,
+          "header": "Drug Allergies",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 12,
+          "header": "Allergy Details",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 13,
+          "header": "Nutritional / Feeding History",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 14,
+          "header": "Birth & Neonatal History",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 15,
+          "header": "Vaccination Status",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 16,
+          "header": "Family History",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 17,
+          "header": "General Condition",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 18,
+          "header": "Temperature (°C)",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 19,
+          "header": "Heart Rate (bpm)",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 20,
+          "header": "Respiratory Rate (breaths/min)",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 21,
+          "header": "Blood Pressure (mmHg)",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 22,
+          "header": "SpO₂ (%)",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 23,
+          "header": "Weight (kg)",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 24,
+          "header": "Height (cm)",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 25,
+          "header": "Relevant Examination Systems",
+          "status": "review",
+          "reason": "review_sidecar_no_direct_schema_field"
+        },
+        {
+          "question": 26,
+          "header": "Respiratory Examination",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 27,
+          "header": "Cardiovascular Examination",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 28,
+          "header": "Abdominal Examination",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 29,
+          "header": "Neurological Examination",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 30,
+          "header": "ENT Examination",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 31,
+          "header": "Skin Examination",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 32,
+          "header": "General Examination",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 33,
+          "header": "Musculoskeletal Examination",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 34,
+          "header": "Other Examination Findings",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 35,
+          "header": "Differential Diagnoses",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 36,
+          "header": "Laboratory Investigations & Results",
+          "status": "assembled",
+          "reason": "assembly_candidate_disposition",
+          "mapped_candidates": 1,
+          "total_candidates": 1
+        },
+        {
+          "question": 37,
+          "header": "Radiological Investigations & Findings",
+          "status": "mapped",
+          "reason": "explicit_not_performed"
+        },
+        {
+          "question": 38,
+          "header": "Other Diagnostic Procedures",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 39,
+          "header": "Final Clinical Diagnosis",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 40,
+          "header": "Actual Management Provided",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 41,
+          "header": "Recommended Management Plan",
+          "status": "missing",
+          "reason": "no_recorded_value"
+        },
+        {
+          "question": 42,
+          "header": "Was the patient admitted to the hospital?",
+          "status": "review",
+          "reason": "review_sidecar_no_direct_schema_field"
+        },
+        {
+          "question": 43,
+          "header": "Patient Outcome",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 44,
+          "header": "Case Complexity",
+          "status": "mapped",
+          "reason": "deterministic_from_record"
+        },
+        {
+          "question": 45,
+          "header": "Additional Notes",
+          "status": "review",
+          "reason": "review_sidecar_no_direct_schema_field"
+        }
+      ],
+      "mapped_candidates": [
+        {
+          "candidate_id": "c001",
+          "fact_id": "extracted_c001",
+          "question": 6
+        },
+        {
+          "candidate_id": "c004",
+          "fact_id": "extracted_c004",
+          "question": 36
+        }
+      ],
+      "unassembled_candidates": [
+        {
+          "candidate_id": "c002",
+          "reason": "excluded_by_verification",
+          "candidate": {
+            "quote": "Fever",
+            "status": "present",
+            "label": null,
+            "value": null,
+            "unit": null,
+            "fragment_id": "f002",
+            "question": 7,
+            "route": "history",
+            "start": 0,
+            "end": 5,
+            "locators": [
+              {
+                "source_ref": {
+                  "filename": "fictional.xlsx",
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "worksheet": "Form",
+                  "excel_row": 3
+                },
+                "column": "Important Negative Symptoms",
+                "coordinate": "A8"
+              }
+            ]
+          }
+        },
+        {
+          "candidate_id": "c003",
+          "reason": "excluded_by_verification",
+          "candidate": {
+            "quote": "Unclear.",
+            "status": "review",
+            "label": null,
+            "value": null,
+            "unit": null,
+            "fragment_id": "f003",
+            "question": 9,
+            "route": "history",
+            "start": 0,
+            "end": 8,
+            "locators": [
+              {
+                "source_ref": {
+                  "filename": "fictional.xlsx",
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "worksheet": "Form",
+                  "excel_row": 3
+                },
+                "column": "Past Medical History",
+                "coordinate": "A10"
+              }
+            ]
+          }
+        }
+      ],
+      "review_fields": [
+        {
+          "question": 25,
+          "reason": "review_sidecar_no_direct_schema_field",
+          "field": {
+            "header": "Relevant Examination Systems",
+            "status": "recorded",
+            "resolved": {
+              "status": "recorded_text",
+              "value": "Skin"
+            },
+            "observations": [
+              {
+                "status": "recorded_text",
+                "value": "Skin",
+                "rule": "trim_outer_whitespace_only",
+                "source": {
+                  "header": "Relevant Examination Systems",
+                  "coordinate": "A26",
+                  "value": "Skin",
+                  "number_format": "General",
+                  "data_type": "s"
+                },
+                "source_ref": {
+                  "filename": "fictional.xlsx",
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "worksheet": "Form",
+                  "excel_row": 3
+                },
+                "source_role": "primary"
+              }
+            ],
+            "distinct_evidence_groups": [
+              [
+                {
+                  "status": "recorded_text",
+                  "value": "Skin",
+                  "rule": "trim_outer_whitespace_only",
+                  "source": {
+                    "header": "Relevant Examination Systems",
+                    "coordinate": "A26",
+                    "value": "Skin",
+                    "number_format": "General",
+                    "data_type": "s"
+                  },
+                  "source_ref": {
+                    "filename": "fictional.xlsx",
+                    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "worksheet": "Form",
+                    "excel_row": 3
+                  },
+                  "source_role": "primary"
+                }
+              ]
+            ]
+          }
+        },
+        {
+          "question": 42,
+          "reason": "review_sidecar_no_direct_schema_field",
+          "field": {
+            "header": "Was the patient admitted to the hospital?",
+            "status": "recorded",
+            "resolved": {
+              "status": "normalized",
+              "value": "no"
+            },
+            "observations": [
+              {
+                "status": "normalized",
+                "value": "no",
+                "rule": "explicit_category",
+                "source": {
+                  "header": "Was the patient admitted to the hospital?",
+                  "coordinate": "A43",
+                  "value": "No",
+                  "number_format": "General",
+                  "data_type": "s"
+                },
+                "source_ref": {
+                  "filename": "fictional.xlsx",
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "worksheet": "Form",
+                  "excel_row": 3
+                },
+                "source_role": "primary"
+              }
+            ],
+            "distinct_evidence_groups": [
+              [
+                {
+                  "status": "normalized",
+                  "value": "no",
+                  "rule": "explicit_category",
+                  "source": {
+                    "header": "Was the patient admitted to the hospital?",
+                    "coordinate": "A43",
+                    "value": "No",
+                    "number_format": "General",
+                    "data_type": "s"
+                  },
+                  "source_ref": {
+                    "filename": "fictional.xlsx",
+                    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "worksheet": "Form",
+                    "excel_row": 3
+                  },
+                  "source_role": "primary"
+                }
+              ]
+            ]
+          }
+        },
+        {
+          "question": 45,
+          "reason": "review_sidecar_no_direct_schema_field",
+          "field": {
+            "header": "Additional Notes",
+            "status": "recorded",
+            "resolved": {
+              "status": "recorded_text",
+              "value": "fictional private note"
+            },
+            "observations": [
+              {
+                "status": "recorded_text",
+                "value": "fictional private note",
+                "rule": "trim_outer_whitespace_only",
+                "source": {
+                  "header": "Additional Notes",
+                  "coordinate": "A46",
+                  "value": "fictional private note",
+                  "number_format": "General",
+                  "data_type": "s"
+                },
+                "source_ref": {
+                  "filename": "fictional.xlsx",
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "worksheet": "Form",
+                  "excel_row": 3
+                },
+                "source_role": "primary"
+              }
+            ],
+            "distinct_evidence_groups": [
+              [
+                {
+                  "status": "recorded_text",
+                  "value": "fictional private note",
+                  "rule": "trim_outer_whitespace_only",
+                  "source": {
+                    "header": "Additional Notes",
+                    "coordinate": "A46",
+                    "value": "fictional private note",
+                    "number_format": "General",
+                    "data_type": "s"
+                  },
+                  "source_ref": {
+                    "filename": "fictional.xlsx",
+                    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "worksheet": "Form",
+                    "excel_row": 3
+                  },
+                  "source_role": "primary"
+                }
+              ]
+            ]
+          }
+        }
+      ],
+      "unmapped_cells": [
+        {
+          "source_ref": {
+            "filename": "fictional.xlsx",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "worksheet": "Form",
+            "excel_row": 3
+          },
+          "cells": []
+        }
+      ],
+      "source_locator_manifest": [
+        {
+          "filename": "fictional.xlsx",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "worksheet": "Form",
+          "excel_row": 3
+        }
+      ],
+      "reconciliation_flags": [],
+      "verification_excluded_fragments": {
+        "f002": [
+          "negative_question_present_conflict"
+        ],
+        "f003": [
+          "source_requires_review"
+        ]
+      }
+    }
+  ]
+}

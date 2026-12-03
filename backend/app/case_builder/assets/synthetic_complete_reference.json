@@ -1,0 +1,187 @@
+{
+  "fixture_sha256": "594fdff541b43412f547e751e895e2a0b1aac4281347a42e978099291ef56094",
+  "fictional": true,
+  "clinical_approval": false,
+  "source_columns": {
+    "1": "Age Unit",
+    "2": "Age Value",
+    "3": "Patient Gender",
+    "4": "Case type",
+    "5": "Pediatric Specialty",
+    "6": "Chief Complaint & Duration",
+    "7": "Important Negative Symptoms",
+    "8": "History of Present Illness & Associated Symptoms",
+    "9": "Past Medical History",
+    "10": "Current Medications",
+    "11": "Drug Allergies",
+    "13": "Nutritional / Feeding History",
+    "15": "Vaccination Status",
+    "17": "General Condition",
+    "18": "Temperature (°C)",
+    "19": "Heart Rate (bpm)",
+    "20": "Respiratory Rate (breaths/min)",
+    "21": "Blood Pressure (mmHg)",
+    "22": "SpO₂ (%)",
+    "23": "Weight (kg)",
+    "24": "Height (cm)",
+    "26": "Respiratory Examination",
+    "35": "Differential Diagnoses",
+    "36": "Laboratory Investigations & Results",
+    "37": "Radiological Investigations & Findings",
+    "38": "Other Diagnostic Procedures",
+    "39": "Final Clinical Diagnosis",
+    "40": "Actual Management Provided",
+    "41": "Recommended Management Plan",
+    "42": "Was the patient admitted to the hospital?",
+    "43": "Patient Outcome",
+    "44": "Case Complexity"
+  },
+  "source_values": {
+    "1": "Months",
+    "2": 8,
+    "3": "Female",
+    "4": "Emergency Department",
+    "5": "Respiratory",
+    "6": "Cough for 3 days.",
+    "7": "No vomiting.",
+    "8": "Reduced feeding since yesterday.",
+    "9": "No previous hospital admissions.",
+    "10": "No current medications.",
+    "11": "No known allergies",
+    "13": "Breastfed.",
+    "15": "Up to date",
+    "17": "Well-appearing",
+    "18": 37.4,
+    "19": 128,
+    "20": 42,
+    "21": "92/58",
+    "22": 96,
+    "23": 8.2,
+    "24": 69,
+    "26": "Bilateral wheeze.",
+    "35": "Viral upper respiratory infection.",
+    "36": "CRP: 4 mg/L.",
+    "37": "Chest X-ray: No focal consolidation.",
+    "38": "None",
+    "39": "Bronchiolitis",
+    "40": "Nasal saline administered.",
+    "41": "Feeding reassessment documented in the plan.",
+    "42": "No",
+    "43": "Improved",
+    "44": "Moderate"
+  },
+  "expected_segments": {
+    "6": {
+      "quote": "Cough for 3 days.",
+      "status": "present",
+      "label": null,
+      "value": null,
+      "unit": null
+    },
+    "7": {
+      "quote": "No vomiting.",
+      "status": "absent",
+      "label": null,
+      "value": null,
+      "unit": null
+    },
+    "8": {
+      "quote": "Reduced feeding since yesterday.",
+      "status": "present",
+      "label": null,
+      "value": null,
+      "unit": null
+    },
+    "9": {
+      "quote": "No previous hospital admissions.",
+      "status": "absent",
+      "label": null,
+      "value": null,
+      "unit": null
+    },
+    "10": {
+      "quote": "No current medications.",
+      "status": "absent",
+      "label": null,
+      "value": null,
+      "unit": null
+    },
+    "13": {
+      "quote": "Breastfed.",
+      "status": "present",
+      "label": null,
+      "value": null,
+      "unit": null
+    },
+    "26": {
+      "quote": "Bilateral wheeze.",
+      "status": "documented",
+      "label": null,
+      "value": null,
+      "unit": null
+    },
+    "35": {
+      "quote": "Viral upper respiratory infection.",
+      "status": "recorded",
+      "label": null,
+      "value": null,
+      "unit": null
+    },
+    "36": {
+      "quote": "CRP: 4 mg/L.",
+      "status": "available",
+      "label": "CRP",
+      "value": "4",
+      "unit": "mg/L"
+    },
+    "37": {
+      "quote": "Chest X-ray: No focal consolidation.",
+      "status": "available",
+      "label": "Chest X-ray",
+      "value": "No focal consolidation.",
+      "unit": null
+    },
+    "40": {
+      "quote": "Nasal saline administered.",
+      "status": "recorded",
+      "label": null,
+      "value": null,
+      "unit": null
+    },
+    "41": {
+      "quote": "Feeding reassessment documented in the plan.",
+      "status": "recorded",
+      "label": null,
+      "value": null,
+      "unit": null
+    }
+  },
+  "expected_deterministic": {
+    "patient.age.value": 8,
+    "patient.age.unit": "months",
+    "patient.sex": "female",
+    "patient.weight_kg": 8.2,
+    "patient.height_cm": 69,
+    "meta.setting": "Emergency Department",
+    "meta.specialty": "Respiratory",
+    "meta.difficulty": "moderate",
+    "ground_truth.final_diagnosis.label": "Bronchiolitis",
+    "ground_truth.outcome_in_record.text": "Improved",
+    "investigations.other.status": "not_performed"
+  },
+  "deliberately_blank_columns": [
+    "Allergy Details",
+    "Birth & Neonatal History",
+    "Family History",
+    "Relevant Examination Systems",
+    "Cardiovascular Examination",
+    "Abdominal Examination",
+    "Neurological Examination",
+    "ENT Examination",
+    "Skin Examination",
+    "General Examination",
+    "Musculoskeletal Examination",
+    "Other Examination Findings",
+    "Additional Notes"
+  ]
+}
