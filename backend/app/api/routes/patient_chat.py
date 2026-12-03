@@ -12,7 +12,7 @@ from app.ai.f04.provider import ModelSettings, OpenRouterTextModel
 from app.ai.f04.service import ChatService
 from app.api.routes.simulation import _pg_service
 from app.core.config import settings
-from app.core.security import get_current_user
+from app.core.security import get_current_user, turn_id
 
 router = APIRouter(prefix="/simulation/sessions", tags=["F04 Patient Chat"])
 
@@ -45,7 +45,6 @@ async def send_patient_message(
     model = OpenRouterTextModel(
         ModelSettings(
             api_key=settings.openrouter_api_key,
-            model=settings.llm_model or "openai/gpt-6-luna",
         ),
         client,
     )
@@ -53,6 +52,7 @@ async def send_patient_message(
         session_id=session_id,
         user_id=_user_id(user),
         request=payload,
+        turn_id=turn_id(request),
     )
 
 

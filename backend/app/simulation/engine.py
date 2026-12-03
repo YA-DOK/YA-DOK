@@ -72,6 +72,7 @@ class SimulationMessage:
     role: str
     content: str
     action: str = "chat"
+    client_message_id: str | None = None
 
 
 @dataclass

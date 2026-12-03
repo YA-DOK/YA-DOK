@@ -67,7 +67,7 @@ class FakeRepo:
     async def recent_messages(self, session_id, *, limit):
         return self.messages[-limit:]
 
-    async def reserve_message(self, *, session_id, client_message_id, content):
+    async def reserve_message(self, *, session_id, client_message_id, content, snapshot):
         key = (session_id, client_message_id)
         previous = self.reserved.get(key)
         if previous is None:

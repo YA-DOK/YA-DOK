@@ -51,6 +51,7 @@ class SimulationService:
                         "role": message.role,
                         "content": message.content,
                         "action": message.action,
+                        **({"client_message_id": message.client_message_id} if message.client_message_id else {}),
                     }
                     for message in session.messages
                 ],
@@ -171,6 +172,7 @@ class SimulationService:
                     role=message["role"],
                     content=message["content"],
                     action=message.get("action", "chat"),
+                    client_message_id=message.get("client_message_id"),
                 )
                 for message in state.get("messages", [])
             ],

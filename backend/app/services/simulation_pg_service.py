@@ -56,6 +56,7 @@ def _hydrate(row, events) -> SimulationSession:
                 role=item["role"],
                 content=item["content"],
                 action=item.get("action", "chat"),
+                client_message_id=item.get("client_message_id"),
             )
             for item in state.get("messages", [])
         ],

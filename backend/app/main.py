@@ -11,13 +11,20 @@ from app.core.config import settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # A shared, pooled HTTP client: no TCP/TLS handshake per chat turn.
+    # Speech, validation and playback routinely span the default five-second idle expiry.
     async with httpx.AsyncClient(
-        limits=httpx.Limits(max_connections=40, max_keepalive_connections=20),
+        limits=httpx.Limits(max_connections=40, max_keepalive_connections=20, keepalive_expiry=60.0),
         timeout=httpx.Timeout(15.0, connect=2.0),
-    ) as client:
+    ) as client, httpx.AsyncClient(
+        timeout=15.0,
+        limits=httpx.Limits(max_connections=40, max_keepalive_connections=20),
+    ) as auth_client:
         app.state.f04_http_client = client
-        yield
+        app.state.yadok_auth_http_client = auth_client
+        try:
+            yield
+        finally:
+            app.state.yadok_auth_http_client = None
 
 
 app = FastAPI(
@@ -88,6 +95,10 @@ from app.feature05 import session_api as f05_session_api
 
 app.include_router(f05_session_api.router, prefix="/api/v1")
 
+# Point06 development voice transcription
+from app.api.routes import voice
+
+app.include_router(voice.router, prefix="/api/v1")
 # Case Builder local admin API
 from app.api.routes import case_builder
 

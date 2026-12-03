@@ -62,7 +62,7 @@ async def test_http_provider_failure_does_not_leak_raw_response():
 @pytest.mark.asyncio
 async def test_invalid_model_json_is_rejected():
     async with httpx.AsyncClient(transport=httpx.MockTransport(
-        lambda request: httpx.Response(200, json={"choices": [{"message": {"content": "not-json"}}]})
+        lambda request: httpx.Response(200, json={"model": "openai/gpt-6-luna", "choices": [{"message": {"content": "not-json"}}]})
     )) as client:
         provider = OpenRouterTextModel(ModelSettings(api_key="fake-test-key"), client)
         with pytest.raises(InvalidModelOutput):
