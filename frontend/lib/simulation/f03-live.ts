@@ -152,6 +152,24 @@ export const f03Live = {
   clinicalReview(sessionId: string) {
     return request<F05ClinicalReview>(`/sessions/${sessionId}/clinical-review`);
   },
+  tutorHint(sessionId: string, idleSeconds?: number, dismissedHintIds?: string[]) {
+    return request<TutorHintDecision>(`/sessions/${sessionId}/tutor-hint`, "POST", {
+      idle_seconds: idleSeconds ?? null,
+      dismissed_hint_ids: dismissedHintIds ?? [],
+    });
+  },
+  dismissTutorHint(sessionId: string, hintId: string) {
+    return request<{ session_id: string; dismissed_hint_id: string }>(
+      `/sessions/${sessionId}/tutor-hint/dismiss`,
+      "POST",
+      { hint_id: hintId }
+    );
+  },
+  evaluation(sessionId: string, refresh = false) {
+    return request<SimulationEvaluationReport>(
+      `/sessions/${sessionId}/evaluation${refresh ? "?refresh=true" : ""}`
+    );
+  },
 
 
 
@@ -189,3 +207,108 @@ export const f03Live = {
     );
   },
 };
+
+export type TutorHintDecision = {
+  should_notify: boolean;
+  hint_id: string | null;
+  hint_type: "incorrect_action" | "missing_action" | "next_step" | "clinical_priority" | null;
+  hint_message: string | null;
+  hint_message_ar: string | null;
+  related_action: string | null;
+  priority: "critical" | "high" | "medium" | "low" | null;
+  reason: string | null;
+  workflow_stage: string | null;
+  emergency_detected: boolean;
+};
+
+export type EvidenceReference = {
+  chunk_id: string;
+  source_id: string;
+  source_type: "textbook" | "guideline";
+  source_title: string;
+  author: string | null;
+  edition: string | null;
+  chapter: string | null;
+  chapter_confidence: string;
+  section: string | null;
+  page_start: number | null;
+  page_end: number | null;
+  page_label: string;
+  supporting_passage: string;
+};
+
+export type EvaluatedAction = {
+  action_id: string;
+  simulation_id: string;
+  case_id: string;
+  sequence_index: number;
+  action_name: string;
+  action_category:
+    | "history_taking"
+    | "physical_examination"
+    | "laboratory_tests"
+    | "imaging"
+    | "treatments_and_management"
+    | "reassessment"
+    | "final_diagnosis";
+  timestamp: string;
+  elapsed_seconds: number | null;
+  priority_level: "critical" | "high" | "medium" | "low";
+  expected_status: string;
+  actual_status: string;
+  clinical_context: string;
+  related_findings: string | null;
+  evaluation_status: "approved" | "not_approved" | "partially_approved" | "unnecessary" | "not_applicable";
+  timing_appropriate: boolean;
+  timing_note: string | null;
+  explanation: string;
+  clinical_importance: string;
+  references: EvidenceReference[];
+};
+
+export type MissedExpectedAction = {
+  item_id: string;
+  action_name: string;
+  action_category: string;
+  priority_level: "critical" | "high" | "medium" | "low";
+  clinical_rationale: string;
+  references: EvidenceReference[];
+};
+
+export type CategoryBreakdown = {
+  category: string;
+  label: string;
+  performed_count: number;
+  approved_count: number;
+  partially_approved_count: number;
+  not_approved_count: number;
+  unnecessary_count: number;
+  missed_essential_count: number;
+  score_percent: number;
+};
+
+export type SimulationEvaluationReport = {
+  evaluation_id: string;
+  simulation_id: string;
+  case_id: string;
+  evaluated_at: string;
+  overall_score_percent: number;
+  clinical_competency_band: string;
+  summary_feedback: string;
+  strengths: string[];
+  areas_for_improvement: string[];
+  diagnosis_evaluation: {
+    submitted_diagnosis: string | null;
+    expected_diagnosis: string | null;
+    evaluation_status: "approved" | "not_approved" | "partially_approved" | "unnecessary" | "not_applicable";
+    priority_level: "critical" | "high" | "medium" | "low";
+    explanation: string;
+    differentials_to_consider: string[];
+    references: EvidenceReference[];
+  };
+  category_breakdown: CategoryBreakdown[];
+  evaluated_actions: EvaluatedAction[];
+  missed_critical_and_high_actions: MissedExpectedAction[];
+  rag_sources_used: string[];
+};
+

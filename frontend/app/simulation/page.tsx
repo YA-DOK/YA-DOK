@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import AIEvaluatorReport from "@/components/simulation/AIEvaluatorReport";
+import AITutorBanner from "@/components/simulation/AITutorBanner";
 import { createClient } from "@/lib/supabase/client";
 
 type Phase =
@@ -699,6 +701,18 @@ export default function SimulationPage() {
           </section>
         ) : (
           <>
+            <div className="relative min-h-[52px]">
+              <AITutorBanner
+                sessionId={session.session_id}
+                eventCount={resultLog.length + 2}
+                chatTurnCount={messages.length}
+                paused={Boolean(session.is_paused)}
+                ended={isCompleted}
+                mode="training"
+                language="en"
+              />
+            </div>
+
             {/* Phase progress */}
             <section className="rounded-2xl border border-[#DFE8DC] bg-white p-5 shadow-sm sm:p-6">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -1031,12 +1045,15 @@ export default function SimulationPage() {
 
                 {isCompleted && (
                   <div className="rounded-xl border border-[#CFE1CB] bg-[#ECF3EB] p-4 text-sm font-semibold leading-7 text-[#356B47]">
-                    The session has ended successfully. The results shown here
-                    are the responses returned by the backend.
+                    The session has ended successfully. Review your evidence-based clinical evaluation below.
                   </div>
                 )}
               </div>
             </div>
+
+            {isCompleted && session && (
+              <AIEvaluatorReport sessionId={session.session_id} language="en" />
+            )}
           </>
         )}
       </div>

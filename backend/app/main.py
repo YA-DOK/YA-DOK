@@ -111,6 +111,7 @@ app.include_router(case_builder_demo.router, prefix="/api/v1")
 
 
 # Local admin-only V4 sandbox; separate from student sessions.
-from app.api.routes import admin_case_sandbox
+from app.api.routes import admin_case_sandbox, tutor_evaluator
 
 app.include_router(admin_case_sandbox.router, prefix="/api/v1")
+app.include_router(tutor_evaluator.router, prefix="/api/v1")

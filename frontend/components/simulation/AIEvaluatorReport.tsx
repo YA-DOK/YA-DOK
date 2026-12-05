@@ -1,0 +1,569 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  FileText,
+  MinusCircle,
+  XCircle,
+} from "lucide-react";
+import {
+  f03Live,
+  type EvaluatedAction,
+  type EvidenceReference,
+  type SimulationEvaluationReport,
+} from "@/lib/simulation/f03-live";
+
+type Props = {
+  sessionId: string;
+  language?: "en" | "ar";
+};
+
+const STATUS_META: Record<
+  EvaluatedAction["evaluation_status"],
+  { label: string; labelAr: string; bg: string; border: string; text: string }
+> = {
+  approved: {
+    label: "Approved",
+    labelAr: "مقبول إكلينيكيًا",
+    bg: "rgba(42, 133, 98, 0.28)",
+    border: "rgba(118, 226, 185, 0.55)",
+    text: "#9ef5d2",
+  },
+  partially_approved: {
+    label: "Partially Approved",
+    labelAr: "مقبول جزئيًا / توقيت",
+    bg: "rgba(168, 122, 34, 0.28)",
+    border: "rgba(245, 200, 115, 0.55)",
+    text: "#ffe3a3",
+  },
+  not_approved: {
+    label: "Not Approved",
+    labelAr: "غير مقبول",
+    bg: "rgba(162, 52, 48, 0.30)",
+    border: "rgba(255, 138, 128, 0.55)",
+    text: "#ffc9c4",
+  },
+  unnecessary: {
+    label: "Unnecessary",
+    labelAr: "غير ضروري",
+    bg: "rgba(120, 108, 92, 0.30)",
+    border: "rgba(210, 195, 175, 0.45)",
+    text: "#e5d8c5",
+  },
+  not_applicable: {
+    label: "Not Applicable",
+    labelAr: "غير منطبق",
+    bg: "rgba(90, 110, 104, 0.24)",
+    border: "rgba(160, 185, 176, 0.38)",
+    text: "#cde0d4",
+  },
+};
+
+const PRIORITY_META: Record<
+  EvaluatedAction["priority_level"],
+  { label: string; bg: string; color: string }
+> = {
+  critical: { label: "CRITICAL", bg: "rgba(190, 48, 44, 0.45)", color: "#ffd4cf" },
+  high: { label: "HIGH", bg: "rgba(184, 115, 32, 0.40)", color: "#ffe4b5" },
+  medium: { label: "MEDIUM", bg: "rgba(44, 118, 104, 0.40)", color: "#bdf2df" },
+  low: { label: "LOW", bg: "rgba(80, 98, 92, 0.38)", color: "#d5e4dc" },
+};
+
+function StatusIcon({ status }: { status: EvaluatedAction["evaluation_status"] }) {
+  if (status === "approved") return <CheckCircle2 size={15} color="#76e2b9" />;
+  if (status === "partially_approved") return <AlertTriangle size={15} color="#ffd27d" />;
+  if (status === "not_approved") return <XCircle size={15} color="#ff8e86" />;
+  return <MinusCircle size={15} color="#d6cab8" />;
+}
+
+function ReferenceCard({ reference }: { reference: EvidenceReference }) {
+  const isGuideline = reference.source_type === "guideline";
+  return (
+    <div
+      style={{
+        marginTop: 8,
+        padding: "9px 11px",
+        borderRadius: 10,
+        background: "rgba(10, 28, 24, 0.62)",
+        border: "1px solid rgba(140, 191, 169, 0.26)",
+        fontSize: 11.5,
+      }}
+    >
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", marginBottom: 4 }}>
+        <span
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 4,
+            padding: "2px 7px",
+            borderRadius: 999,
+            fontSize: 10,
+            fontWeight: 700,
+            background: isGuideline ? "rgba(56, 128, 168, 0.35)" : "rgba(64, 138, 106, 0.35)",
+            color: isGuideline ? "#bee6ff" : "#b8f5dc",
+          }}
+        >
+          {isGuideline ? <FileText size={11} /> : <BookOpen size={11} />}
+          {isGuideline ? "Clinical Guideline" : "Pediatric Textbook"}
+        </span>
+        <strong style={{ color: "#f2f7f2" }}>{reference.source_title}</strong>
+        {reference.edition && <span style={{ color: "#b7cec2" }}>({reference.edition})</span>}
+      </div>
+      <div style={{ color: "#cde0d4", fontSize: 11, marginBottom: 5 }}>
+        <span>
+          <strong>Chapter / Section:</strong>{" "}
+          {reference.chapter
+            ? `${reference.chapter}${reference.section ? ` — ${reference.section}` : ""}`
+            : reference.section || "Section unavailable"}
+        </span>
+        {" · "}
+        <span>
+          <strong>Page:</strong> {reference.page_label || "page unavailable"}
+        </span>
+      </div>
+      <blockquote
+        style={{
+          margin: 0,
+          paddingLeft: 9,
+          borderLeft: "2px solid rgba(145, 234, 209, 0.45)",
+          color: "#dcebe2",
+          fontSize: 11,
+          lineHeight: 1.5,
+          whiteSpace: "pre-line",
+        }}
+      >
+        {reference.supporting_passage}
+      </blockquote>
+    </div>
+  );
+}
+
+/**
+ * Post-simulation Body Interact-inspired AI Evaluator report.
+ * Displays overall score, final diagnosis evaluation, category breakdown,
+ * chronological action-by-action audit (priority, status, timing, explanation,
+ * verified textbook/guideline citations), and missed essential actions.
+ */
+export default function AIEvaluatorReport({ sessionId, language = "en" }: Props) {
+  const [report, setReport] = useState<SimulationEvaluationReport | null>(null);
+  const [error, setError] = useState("");
+  const [activeFilter, setActiveFilter] = useState<string>("all");
+
+  useEffect(() => {
+    let cancelled = false;
+    setReport(null);
+    setError("");
+    void f03Live
+      .evaluation(sessionId)
+      .then((res) => {
+        if (!cancelled) setReport(res);
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) {
+          setError(reason instanceof Error ? reason.message : "AI Evaluation unavailable.");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
+  const tr = (en: string, ar: string) => (language === "ar" ? ar : en);
+
+  if (error) {
+    return (
+      <section
+        aria-label="AI Clinical Evaluation"
+        style={{
+          marginTop: 14,
+          background: "rgba(18,49,42,0.88)",
+          border: "1px solid #8cbfa94f",
+          borderRadius: 14,
+          padding: 14,
+          color: "#ffd0ca",
+          fontSize: 12,
+        }}
+      >
+        <strong>{tr("AI Clinical Evaluation", "التقييم الإكلينيكي الذكي")}</strong>
+        <p role="alert" style={{ margin: "6px 0 0" }}>{error}</p>
+      </section>
+    );
+  }
+
+  if (!report) {
+    return (
+      <section
+        aria-label="AI Clinical Evaluation"
+        style={{
+          marginTop: 14,
+          background: "rgba(18,49,42,0.88)",
+          border: "1px solid #8cbfa94f",
+          borderRadius: 14,
+          padding: 16,
+          color: "#f2f7f2",
+          fontSize: 12,
+        }}
+      >
+        <p role="status" style={{ margin: 0 }}>
+          {tr(
+            "Generating evidence-based clinical evaluation & textbook/guideline citations…",
+            "جارٍ إعداد التقييم الإكلينيكي المفصّل والمراجع الطبية…"
+          )}
+        </p>
+      </section>
+    );
+  }
+
+  const diagMeta = STATUS_META[report.diagnosis_evaluation.evaluation_status];
+  const filteredActions =
+    activeFilter === "all"
+      ? report.evaluated_actions
+      : report.evaluated_actions.filter((a) => a.action_category === activeFilter);
+
+  return (
+    <section
+      aria-label="AI Clinical Evaluation Report"
+      style={{
+        marginTop: 16,
+        textAlign: "left",
+        background: "rgba(15, 40, 34, 0.92)",
+        border: "1px solid rgba(140, 191, 169, 0.36)",
+        borderRadius: 16,
+        padding: 18,
+        color: "#f2f7f2",
+        fontSize: 12.5,
+      }}
+    >
+      {/* Header & Overall Score */}
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 12,
+          paddingBottom: 14,
+          borderBottom: "1px solid rgba(140, 191, 169, 0.25)",
+        }}
+      >
+        <div>
+          <small style={{ color: "#91ead1", letterSpacing: 1.4, fontWeight: 700, fontSize: 10.5 }}>
+            {tr("EVIDENCE-BASED PERFORMANCE DEBRIEF", "تقرير الأداء الإكلينيكي المبني على الأدلة")}
+          </small>
+          <h3 style={{ margin: "4px 0 3px", fontSize: 18 }}>
+            {report.clinical_competency_band}
+          </h3>
+          <p style={{ margin: 0, fontSize: 12, color: "#cde0d4", maxWidth: 560 }}>
+            {report.summary_feedback}
+          </p>
+        </div>
+        <div
+          style={{
+            padding: "10px 18px",
+            borderRadius: 14,
+            background: "rgba(32, 92, 74, 0.45)",
+            border: "1px solid rgba(145, 234, 209, 0.45)",
+            textAlign: "center",
+            minWidth: 112,
+          }}
+        >
+          <div style={{ fontSize: 24, fontWeight: 800, color: "#9ef5d2" }}>
+            {report.overall_score_percent.toFixed(0)}%
+          </div>
+          <small style={{ fontSize: 10.5, color: "#cde0d4" }}>
+            {tr("Clinical Score", "الدرجة الإكلينيكية")}
+          </small>
+        </div>
+      </div>
+
+      {/* Category Breakdown */}
+      {report.category_breakdown.length > 0 && (
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))",
+            gap: 9,
+            marginTop: 14,
+          }}
+        >
+          {report.category_breakdown.map((cat) => (
+            <button
+              key={cat.category}
+              type="button"
+              onClick={() =>
+                setActiveFilter((prev) => (prev === cat.category ? "all" : cat.category))
+              }
+              style={{
+                textAlign: "left",
+                padding: "9px 11px",
+                borderRadius: 11,
+                background:
+                  activeFilter === cat.category
+                    ? "rgba(64, 148, 120, 0.38)"
+                    : "rgba(255, 255, 255, 0.05)",
+                border:
+                  activeFilter === cat.category
+                    ? "1px solid rgba(145, 234, 209, 0.65)"
+                    : "1px solid rgba(255, 255, 255, 0.12)",
+                color: "inherit",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: 11.5 }}>
+                <span>{cat.label}</span>
+                <span style={{ color: "#91ead1" }}>{cat.score_percent.toFixed(0)}%</span>
+              </div>
+              <div style={{ fontSize: 10.5, color: "#bfd4c8", marginTop: 4 }}>
+                ✓ {cat.approved_count} · ~ {cat.partially_approved_count} · ✕{" "}
+                {cat.not_approved_count + cat.unnecessary_count}
+                {cat.missed_essential_count > 0 ? ` · Missed: ${cat.missed_essential_count}` : ""}
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Final Diagnosis Highlight Box */}
+      <div
+        style={{
+          marginTop: 14,
+          padding: 13,
+          borderRadius: 12,
+          background: diagMeta.bg,
+          border: `1px solid ${diagMeta.border}`,
+        }}
+      >
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8 }}>
+          <strong>
+            {tr("Final Diagnosis Evaluation", "تقييم التشخيص النهائي")}:{" "}
+            <span style={{ color: diagMeta.text }}>{diagMeta.label}</span>
+          </strong>
+          <span
+            style={{
+              padding: "2px 8px",
+              borderRadius: 999,
+              fontSize: 10,
+              fontWeight: 700,
+              background: PRIORITY_META.critical.bg,
+              color: PRIORITY_META.critical.color,
+            }}
+          >
+            PRIORITY: CRITICAL
+          </span>
+        </div>
+        <div style={{ marginTop: 6, fontSize: 12 }}>
+          <span>
+            <strong>{tr("Submitted:", "تشخيصك:")}</strong>{" "}
+            {report.diagnosis_evaluation.submitted_diagnosis || "Not submitted"}
+          </span>
+          {report.diagnosis_evaluation.expected_diagnosis && (
+            <>
+              {" · "}
+              <span>
+                <strong>{tr("Expected:", "التشخيص المرجعي:")}</strong>{" "}
+                {report.diagnosis_evaluation.expected_diagnosis}
+              </span>
+            </>
+          )}
+        </div>
+        <p style={{ margin: "6px 0 0", fontSize: 12, color: "#eef6f0" }}>
+          {report.diagnosis_evaluation.explanation}
+        </p>
+      </div>
+
+      {/* Strengths & Improvements */}
+      {(report.strengths.length > 0 || report.areas_for_improvement.length > 0) && (
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+            gap: 10,
+            marginTop: 14,
+          }}
+        >
+          {report.strengths.length > 0 && (
+            <div style={{ padding: 11, borderRadius: 11, background: "rgba(255,255,255,0.04)", border: "1px solid rgba(118,226,185,0.25)" }}>
+              <strong style={{ color: "#9ef5d2", fontSize: 12 }}>{tr("Clinical Strengths", "نقاط القوة")}</strong>
+              <ul style={{ margin: "6px 0 0", paddingLeft: 18, color: "#dcebe2", fontSize: 11.5 }}>
+                {report.strengths.map((s, i) => <li key={i} style={{ marginBottom: 3 }}>{s}</li>)}
+              </ul>
+            </div>
+          )}
+          {report.areas_for_improvement.length > 0 && (
+            <div style={{ padding: 11, borderRadius: 11, background: "rgba(255,255,255,0.04)", border: "1px solid rgba(245,200,115,0.28)" }}>
+              <strong style={{ color: "#ffe3a3", fontSize: 12 }}>{tr("Areas for Improvement", "نقاط التحسين")}</strong>
+              <ul style={{ margin: "6px 0 0", paddingLeft: 18, color: "#dcebe2", fontSize: 11.5 }}>
+                {report.areas_for_improvement.map((s, i) => <li key={i} style={{ marginBottom: 3 }}>{s}</li>)}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Chronological Action-by-Action Log with Priority & Citations */}
+      <div style={{ marginTop: 18 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 9 }}>
+          <strong style={{ fontSize: 14 }}>
+            {tr("Action-by-Action Clinical Log & Evidence", "سجل الإجراءات بالتفصيل والمراجع")} ({filteredActions.length})
+          </strong>
+          {activeFilter !== "all" && (
+            <button
+              type="button"
+              onClick={() => setActiveFilter("all")}
+              style={{
+                border: "1px solid rgba(145,234,209,0.45)",
+                background: "transparent",
+                borderRadius: 8,
+                padding: "3px 9px",
+                fontSize: 11,
+                color: "#91ead1",
+              }}
+            >
+              {tr("Show All Actions", "عرض كل الإجراءات")}
+            </button>
+          )}
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {filteredActions.map((act) => {
+            const st = STATUS_META[act.evaluation_status];
+            const pr = PRIORITY_META[act.priority_level];
+            return (
+              <article
+                key={act.action_id}
+                style={{
+                  padding: 12,
+                  borderRadius: 12,
+                  background: "rgba(255, 255, 255, 0.04)",
+                  border: `1px solid ${st.border}`,
+                }}
+              >
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                  <StatusIcon status={act.evaluation_status} />
+                  <strong style={{ flex: 1, minWidth: 180, fontSize: 13 }}>
+                    #{act.sequence_index}. {act.action_name}
+                  </strong>
+                  <span
+                    style={{
+                      padding: "2px 8px",
+                      borderRadius: 999,
+                      fontSize: 10,
+                      fontWeight: 700,
+                      background: pr.bg,
+                      color: pr.color,
+                    }}
+                  >
+                    {pr.label} PRIORITY
+                  </span>
+                  <span
+                    style={{
+                      padding: "2px 9px",
+                      borderRadius: 999,
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      background: st.bg,
+                      color: st.text,
+                    }}
+                  >
+                    {language === "ar" ? st.labelAr : st.label}
+                  </span>
+                  {typeof act.elapsed_seconds === "number" && (
+                    <small style={{ display: "inline-flex", alignItems: "center", gap: 3, color: "#b7cec2", fontSize: 10.5 }}>
+                      <Clock size={11} /> +{Math.round(act.elapsed_seconds)}s
+                    </small>
+                  )}
+                </div>
+
+                <div style={{ marginTop: 5, fontSize: 11, color: "#b7cec2" }}>
+                  <span>{act.clinical_context}</span>
+                  {" · "}
+                  <span><strong>Expected:</strong> {act.expected_status}</span>
+                </div>
+
+                {!act.timing_appropriate && act.timing_note && (
+                  <p style={{ margin: "6px 0 0", color: "#ffd996", fontSize: 11.5 }}>
+                    ⚠ <strong>Timing / Sequence:</strong> {act.timing_note}
+                  </p>
+                )}
+
+                <p style={{ margin: "6px 0 3px", fontSize: 12, color: "#eef6f0", lineHeight: 1.5 }}>
+                  {act.explanation}
+                </p>
+                <p style={{ margin: 0, fontSize: 11, color: "#c2d8cc" }}>
+                  <strong>Clinical Importance:</strong> {act.clinical_importance}
+                </p>
+
+                {act.related_findings && (
+                  <p style={{ margin: "4px 0 0", fontSize: 11, color: "#9ee5ca" }}>
+                    <strong>Recorded Result / Response:</strong> {act.related_findings}
+                  </p>
+                )}
+
+                {act.references.map((ref) => (
+                  <ReferenceCard key={`${act.action_id}-${ref.chunk_id}`} reference={ref} />
+                ))}
+              </article>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Missed Essential / High-Priority Actions */}
+      {report.missed_critical_and_high_actions.length > 0 && (
+        <div style={{ marginTop: 18 }}>
+          <strong style={{ fontSize: 14, color: "#ffd29d" }}>
+            {tr("Missed Essential Clinical Actions", "إجراءات أساسية لم يتم تنفيذها")} ({report.missed_critical_and_high_actions.length})
+          </strong>
+          <div style={{ display: "flex", flexDirection: "column", gap: 9, marginTop: 8 }}>
+            {report.missed_critical_and_high_actions.map((m) => {
+              const pr = PRIORITY_META[m.priority_level];
+              return (
+                <div
+                  key={m.item_id}
+                  style={{
+                    padding: 11,
+                    borderRadius: 11,
+                    background: "rgba(155, 62, 48, 0.18)",
+                    border: "1px solid rgba(255, 160, 132, 0.38)",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
+                    <strong>{m.action_name}</strong>
+                    <span
+                      style={{
+                        padding: "2px 8px",
+                        borderRadius: 999,
+                        fontSize: 10,
+                        fontWeight: 700,
+                        background: pr.bg,
+                        color: pr.color,
+                      }}
+                    >
+                      {pr.label} PRIORITY
+                    </span>
+                  </div>
+                  <p style={{ margin: "5px 0 0", fontSize: 11.5, color: "#f0dfd9" }}>
+                    {m.clinical_rationale}
+                  </p>
+                  {m.references.slice(0, 1).map((ref) => (
+                    <ReferenceCard key={`${m.item_id}-${ref.chunk_id}`} reference={ref} />
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {report.rag_sources_used.length > 0 && (
+        <p style={{ margin: "14px 0 0", fontSize: 10.5, color: "#9eb8ab" }}>
+          <strong>{tr("Evidence Knowledge Base:", "مصادر الأدلة الطبية:")}</strong>{" "}
+          {report.rag_sources_used.join(" · ")}
+        </p>
+      )}
+    </section>
+  );
+}

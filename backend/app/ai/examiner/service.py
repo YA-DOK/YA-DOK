@@ -1,0 +1,1188 @@
+"""Evidence-based post-simulation AI Evaluator (Body Interact-style clinical debrief).
+
+Key guarantees:
+1. Evaluates EVERY action logged in the simulation session, explicitly including
+   history questions, examinations, laboratory tests, imaging, treatments/management
+   plan, reassessments, and the final diagnosis as a first-class action.
+2. Uses case-specific blueprint + ground_truth (loaded securely from Supabase /
+   PostgreSQL ``case_versions`` on the backend after completion) combined with
+   pediatric textbook ("Clinical Cases in Paediatrics") and clinical guideline
+   ("WHO IMCI Chart Booklet") evidence retrieved via RAG.
+3. Assigns clinical priority (`critical`, `high`, `medium`, `low`) from the
+   case-specific clinical importance, vitality/abnormality, and emergency danger
+   signs — NEVER solely from action category.
+4. Evaluates timing & clinical sequence (e.g. ordering non-urgent investigations
+   before taking any history/exam -> `partially_approved` or `not_approved` with
+   explicit timing note), while respecting emergency stabilization priority.
+5. Zero hallucinated citations: every `EvidenceReference` comes directly from
+   `RetrievedEvidence` metadata (`source_title`, `source_type`, `chapter`,
+   `page_label` or `"page unavailable"`, and verbatim `passage`).
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
+
+from app.ai.rag.models import RetrievedEvidence
+from app.ai.rag.retriever import KnowledgeRetriever, get_retriever
+from app.ai.tutor.service import detect_emergency_context
+from app.simulation.engine import SimulationEvent, SimulationSession
+
+from .contracts import (
+    ActionCategory,
+    CategoryBreakdown,
+    DiagnosisEvaluation,
+    EvaluatedAction,
+    EvaluationStatus,
+    EvidenceReference,
+    MissedExpectedAction,
+    PriorityLevel,
+    SimulationEvaluationReport,
+)
+
+CATEGORY_LABELS: dict[ActionCategory, str] = {
+    "history_taking": "History Taking (Dialogues)",
+    "physical_examination": "Physical Examination",
+    "laboratory_tests": "Laboratory Tests",
+    "imaging": "Diagnostic Imaging",
+    "treatments_and_management": "Interventions & Management Plan",
+    "reassessment": "Reassessment & Follow-up",
+    "final_diagnosis": "Final Diagnosis",
+}
+
+
+def _norm(value: object) -> str:
+    return " ".join(str(value or "").strip().casefold().replace("_", " ").split())
+
+
+def _tokens(value: str) -> set[str]:
+    return {t for t in re.findall(r"[a-z0-9]{3,}", value.lower()) if t not in {
+        "the", "and", "with", "for", "child", "patient", "acute", "chronic",
+        "pediatric", "paediatric", "syndrome", "disease", "disorder", "give",
+    }}
+
+
+def _utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+
+def _to_refs(hits: list[RetrievedEvidence]) -> list[EvidenceReference]:
+    refs: list[EvidenceReference] = []
+    for hit in hits:
+        cit = hit.citation
+        refs.append(
+            EvidenceReference(
+                chunk_id=cit.chunk_id,
+                source_id=cit.source_id,
+                source_type=cit.source_type,
+                source_title=cit.source_title,
+                author=cit.author,
+                edition=cit.edition,
+                chapter=cit.chapter,
+                chapter_confidence=cit.chapter_confidence,
+                section=cit.section,
+                page_start=cit.page_start,
+                page_end=cit.page_end,
+                page_label=cit.page_label,
+                supporting_passage=cit.passage,
+            )
+        )
+    return refs
+
+
+def _extract_ground_truth(case_data: dict[str, Any], full_blueprint: dict[str, Any] | None) -> dict[str, Any]:
+    src = full_blueprint if isinstance(full_blueprint, dict) and full_blueprint else case_data
+    gt = src.get("ground_truth") if isinstance(src.get("ground_truth"), dict) else {}
+    edu = src.get("educational_content") if isinstance(src.get("educational_content"), dict) else {}
+
+    # Normalize across v3.2 and v4 blueprints
+    diag_label: str | None = None
+    fd = gt.get("final_diagnosis")
+    if isinstance(fd, dict):
+        diag_label = fd.get("label")
+    elif isinstance(fd, str):
+        diag_label = fd
+
+    differentials: list[str] = []
+    for d in gt.get("distractors") or []:
+        if isinstance(d, dict) and d.get("label"):
+            differentials.append(str(d["label"]))
+    for d in gt.get("recorded_differentials") or []:
+        if isinstance(d, dict) and d.get("text"):
+            differentials.append(str(d["text"]))
+    for d in edu.get("differential_candidates") or []:
+        if isinstance(d, dict) and d.get("label"):
+            differentials.append(str(d["label"]))
+
+    expected_mgmt: list[str] = []
+    for m in gt.get("expected_management") or []:
+        expected_mgmt.append(m.get("text") if isinstance(m, dict) else str(m))
+    for m in gt.get("management_in_record") or []:
+        expected_mgmt.append(m.get("text") if isinstance(m, dict) else str(m))
+    for m in edu.get("expected_management") or []:
+        if isinstance(m, dict) and m.get("text"):
+            expected_mgmt.append(str(m["text"]))
+    for m in gt.get("recommended_management_in_record") or []:
+        if isinstance(m, dict) and m.get("text"):
+            expected_mgmt.append(str(m["text"]))
+
+    debrief_summary: str | None = None
+    deb = gt.get("debrief") or edu.get("debrief")
+    if isinstance(deb, dict):
+        debrief_summary = deb.get("summary") or deb.get("text")
+
+    return {
+        "final_diagnosis": diag_label,
+        "differentials": list(dict.fromkeys(x for x in differentials if x)),
+        "expected_management": list(dict.fromkeys(x for x in expected_mgmt if x)),
+        "severity": (gt.get("severity") or {}).get("text") if isinstance(gt.get("severity"), dict) else gt.get("severity"),
+        "debrief_summary": debrief_summary,
+    }
+
+
+def _index_case_items(case_data: dict[str, Any], full_blueprint: dict[str, Any] | None) -> dict[str, Any]:
+    src = full_blueprint if isinstance(full_blueprint, dict) and full_blueprint else case_data
+    relevance_override: dict[str, str] = {}
+    edu = src.get("educational_content")
+    if isinstance(edu, dict):
+        for r in edu.get("relevance_by_item_id") or []:
+            if isinstance(r, dict) and r.get("item_id") and r.get("relevance"):
+                relevance_override[_norm(r["item_id"])] = str(r["relevance"])
+
+    history_by_id: dict[str, dict[str, Any]] = {}
+    for h in (src.get("history_items") or case_data.get("history_items") or []):
+        if isinstance(h, dict) and h.get("id"):
+            item = dict(h)
+            if not item.get("relevance") and _norm(h["id"]) in relevance_override:
+                item["relevance"] = relevance_override[_norm(h["id"])]
+            history_by_id[str(h["id"])] = item
+    # Blueprint v4 history facts
+    hist_v4 = src.get("history")
+    if isinstance(hist_v4, dict):
+        for fact in hist_v4.get("facts") or []:
+            if isinstance(fact, dict) and fact.get("id"):
+                fid = str(fact["id"])
+                history_by_id.setdefault(fid, {
+                    "id": fid,
+                    "category": fact.get("category", "history"),
+                    "facts": [fact.get("text")] if fact.get("text") else [],
+                    "relevance": relevance_override.get(_norm(fid), "helpful"),
+                })
+
+    exams: dict[str, dict[str, Any]] = {}
+    raw_exams = src.get("exam_items") or case_data.get("exam_items") or []
+    if not raw_exams and isinstance(src.get("examination"), dict):
+        raw_exams = src["examination"].get("facts") or []
+    for ex in raw_exams:
+        if not isinstance(ex, dict):
+            continue
+        item = dict(ex)
+        if not item.get("relevance") and _norm(ex.get("id")) in relevance_override:
+            item["relevance"] = relevance_override[_norm(ex.get("id"))]
+        for alias in (ex.get("id"), ex.get("label")):
+            if alias:
+                exams[_norm(alias)] = item
+
+    labs: dict[str, dict[str, Any]] = {}
+    raw_labs = (
+        src.get("investigations")
+        if isinstance(src.get("investigations"), list)
+        else case_data.get("case_investigation_items") or []
+    )
+    if not raw_labs and isinstance(src.get("investigations"), dict):
+        lab_grp = src["investigations"].get("laboratory")
+        if isinstance(lab_grp, dict):
+            raw_labs = lab_grp.get("items") or []
+    for inv in raw_labs:
+        if not isinstance(inv, dict):
+            continue
+        item = dict(inv)
+        if not item.get("relevance") and _norm(inv.get("id")) in relevance_override:
+            item["relevance"] = relevance_override[_norm(inv.get("id"))]
+        for alias in (inv.get("id"), inv.get("label")):
+            if alias:
+                labs[_norm(alias)] = item
+
+    imaging: dict[str, dict[str, Any]] = {}
+    raw_img = src.get("imaging") or case_data.get("imaging") or []
+    if not raw_img and isinstance(src.get("investigations"), dict):
+        img_grp = src["investigations"].get("imaging")
+        if isinstance(img_grp, dict):
+            raw_img = img_grp.get("items") or []
+    for img in raw_img:
+        if not isinstance(img, dict):
+            continue
+        item = dict(img)
+        if not item.get("relevance") and _norm(img.get("id")) in relevance_override:
+            item["relevance"] = relevance_override[_norm(img.get("id"))]
+        for alias in (img.get("id"), img.get("label")):
+            if alias:
+                imaging[_norm(alias)] = item
+
+    return {
+        "history_by_id": history_by_id,
+        "exams": exams,
+        "labs": labs,
+        "imaging": imaging,
+    }
+
+
+def _priority_for_item(
+    item: dict[str, Any] | None,
+    *,
+    category: ActionCategory,
+    emergency: bool,
+) -> PriorityLevel:
+    if category == "final_diagnosis":
+        return "critical"
+    if item is None:
+        return "low"
+    rel = str(item.get("relevance") or "").lower()
+    is_vital = str(item.get("type") or "").lower() == "vital" or str(item.get("system") or "").lower() in ("vitals", "vital_signs")
+    abnormal = bool(item.get("abnormal")) or any(
+        isinstance(r, dict) and r.get("flag") in ("high", "low", "positive", "abnormal")
+        for r in (item.get("results") or [])
+    )
+
+    if rel == "essential":
+        if emergency and (is_vital or abnormal or category in ("physical_examination", "treatments_and_management")):
+            return "critical"
+        if is_vital and abnormal:
+            return "critical"
+        return "critical" if category == "treatments_and_management" else "high"
+    if rel == "helpful":
+        return "high" if (emergency and abnormal) else "medium"
+    if rel == "optional":
+        return "low"
+    if rel == "not_indicated":
+        return "low"
+    # Unrated items: infer conservatively from clinical findings
+    if is_vital or abnormal:
+        return "high"
+    return "medium"
+
+
+def _match_diagnosis(submitted: str | None, expected: str | None, differentials: list[str]) -> tuple[EvaluationStatus, str]:
+    if not submitted or not submitted.strip():
+        return (
+            "not_approved",
+            "No final diagnosis was submitted before the simulation ended.",
+        )
+    sub_norm = _norm(submitted)
+    if not expected:
+        return (
+            "partially_approved",
+            f"Recorded diagnosis '{submitted.strip()}'. Case blueprint has no structured reference diagnosis label, so clinical reasoning was reviewed against case findings and pediatric guidelines.",
+        )
+    exp_norm = _norm(expected)
+    if exp_norm in sub_norm or sub_norm in exp_norm:
+        return (
+            "approved",
+            f"Correctly identified the primary diagnosis ({expected}), matching the patient's presentation, examination signs, and diagnostic workup.",
+        )
+    sub_tokens = _tokens(submitted)
+    exp_tokens = _tokens(expected)
+    if exp_tokens and len(sub_tokens & exp_tokens) / len(exp_tokens) >= 0.6:
+        return (
+            "approved",
+            f"Submitted diagnosis ('{submitted.strip()}') accurately captures the expected clinical diagnosis ({expected}).",
+        )
+    for diff in differentials:
+        diff_tokens = _tokens(diff)
+        if _norm(diff) in sub_norm or (diff_tokens and len(sub_tokens & diff_tokens) / len(diff_tokens) >= 0.6):
+            return (
+                "partially_approved",
+                f"Submitted '{submitted.strip()}', which is a plausible differential diagnosis ({diff}), whereas the primary case diagnosis is {expected}.",
+            )
+    if exp_tokens and (sub_tokens & exp_tokens):
+        return (
+            "partially_approved",
+            f"Submitted '{submitted.strip()}', which overlaps partially with the clinical picture but misses the specific diagnosis ({expected}).",
+        )
+    return (
+        "not_approved",
+        f"Submitted '{submitted.strip()}', which does not match the case diagnosis ({expected}) supported by the history, physical signs, and investigations.",
+    )
+
+
+def _format_findings(result: Any) -> str | None:
+    if result is None:
+        return None
+    if isinstance(result, str):
+        return result[:240]
+    if isinstance(result, dict):
+        if result.get("report"):
+            return str(result["report"])[:240]
+        parts = []
+        if result.get("value") is not None:
+            parts.append(f"{result['value']} {result.get('unit') or ''}".strip())
+        if result.get("finding"):
+            parts.append(str(result["finding"]))
+        return " — ".join(parts)[:240] if parts else None
+    if isinstance(result, list):
+        rows = [
+            f"{r.get('label')}: {r.get('value')} {r.get('unit') or ''}".strip()
+            for r in result[:4]
+            if isinstance(r, dict) and r.get("label")
+        ]
+        return "; ".join(rows)[:240] if rows else None
+    return None
+
+
+class AIEvaluatorService:
+    """Comprehensive post-simulation clinical evaluator grounded in case config + RAG."""
+
+    def __init__(
+        self,
+        retriever: KnowledgeRetriever | None = None,
+        llm: Any | None = None,
+    ) -> None:
+        self.retriever = retriever
+        self.llm = llm
+
+    def _rag(self) -> KnowledgeRetriever:
+        return self.retriever if self.retriever is not None else get_retriever()
+
+    def _retrieve_for_action(self, query: str, case_topic: str) -> list[EvidenceReference]:
+        rag = self._rag()
+        hits = rag.retrieve(f"{case_topic} {query}", limit=2, min_coverage=0.30, min_score=2.8)
+        if not hits:
+            hits = rag.retrieve(query, limit=1, min_coverage=0.30, min_score=2.5)
+        if not hits and case_topic:
+            hits = rag.retrieve(case_topic, limit=1, min_coverage=0.25, min_score=2.2)
+        return _to_refs(hits)
+
+    async def evaluate_session(
+        self,
+        session: SimulationSession,
+        *,
+        full_blueprint: dict[str, Any] | None = None,
+    ) -> SimulationEvaluationReport:
+        if not session.is_completed:
+            raise ValueError("AI Evaluation is available only after simulation completion.")
+
+        case_data = session.case_data or {}
+        case_id = str(
+            getattr(session, "case_code", None)
+            or (full_blueprint or {}).get("case_id")
+            or case_data.get("case_id")
+            or "UNKNOWN-CASE"
+        )
+        gt = _extract_ground_truth(case_data, full_blueprint)
+        indexed = _index_case_items(case_data, full_blueprint)
+        emergency, _ = detect_emergency_context(case_data, gt)
+
+        meta = (full_blueprint or case_data).get("meta") or {}
+        case_topic = " ".join(
+            filter(None, [gt.get("final_diagnosis"), meta.get("short_brief"), meta.get("specialty")])
+        ).strip() or "pediatric clinical evaluation"
+
+        created_ev = next((e for e in session.events if e.event_type == "session_created"), None)
+        start_ts = _utc(created_ev.timestamp) if created_ev else None
+
+        evaluated_actions: list[EvaluatedAction] = []
+        history_count_so_far = 0
+        exam_count_so_far = 0
+        covered_history_ids: set[str] = set()
+        attempted_exams: set[str] = set()
+        attempted_labs: set[str] = set()
+        attempted_imaging: set[str] = set()
+
+        # Pair each patient_question with its immediately following patient_response (if any)
+        events: list[SimulationEvent] = list(session.events)
+        response_for_index: dict[int, SimulationEvent] = {}
+        for idx, ev in enumerate(events):
+            if ev.event_type == "patient_question":
+                for nxt in events[idx + 1 : idx + 4]:
+                    if nxt.event_type == "patient_response":
+                        response_for_index[idx] = nxt
+                        break
+                    if nxt.event_type == "patient_question":
+                        break
+
+        diagnosis_event_seen = False
+
+        for idx, ev in enumerate(events):
+            elapsed = (
+                round(max(0.0, (_utc(ev.timestamp) - start_ts).total_seconds()), 2)
+                if start_ts is not None
+                else None
+            )
+            details = ev.details or {}
+
+            if ev.event_type == "patient_question":
+                q_text = str(details.get("question") or "").strip()
+                resp_ev = response_for_index.get(idx)
+                resp_details = (resp_ev.details if resp_ev else {}) or {}
+                intent = str(resp_details.get("intent") or "history_question")
+                fact_ids = [str(f) for f in (resp_details.get("fact_ids") or []) if f]
+                answerability = str(resp_details.get("answerability") or "answered")
+
+                matched_items = [indexed["history_by_id"][fid] for fid in fact_ids if fid in indexed["history_by_id"]]
+                covered_history_ids.update(fid for fid in fact_ids if fid in indexed["history_by_id"])
+
+                # Determine priority & status for this dialogue turn
+                best_item = matched_items[0] if matched_items else None
+                if any(it.get("relevance") == "essential" for it in matched_items):
+                    best_item = next(it for it in matched_items if it.get("relevance") == "essential")
+
+                if intent in ("examination_request", "investigation_request", "diagnosis_attempt", "management_attempt"):
+                    status: EvaluationStatus = "not_approved"
+                    priority: PriorityLevel = "medium"
+                    expected_st = "Use dedicated clinical workspace tools"
+                    explanation = (
+                        f"Attempted a clinical order or diagnosis ('{intent.replace('_', ' ')}') via caregiver dialogue instead of using the structured clinical examination/investigation tools."
+                    )
+                    importance = "Separating caregiver communication from clinical orders ensures accurate findings and structured bedside care."
+                elif intent == "other":
+                    status = "approved"
+                    priority = "low"
+                    expected_st = "Rapport & communication"
+                    explanation = "Appropriate professional communication/rapport with the child's caregiver."
+                    importance = "Building rapport with the caregiver supports accurate pediatric history taking."
+                    history_count_so_far += 1
+                else:
+                    history_count_so_far += 1
+                    priority = _priority_for_item(best_item, category="history_taking", emergency=emergency)
+                    if best_item and best_item.get("relevance") == "not_indicated":
+                        status = "unnecessary"
+                        expected_st = "Not indicated for presenting complaint"
+                        explanation = "This question explored details unrelated to the child's acute presentation and differential diagnosis."
+                    elif matched_items or not indexed["history_by_id"]:
+                        status = "approved"
+                        expected_st = (
+                            "Essential history inquiry"
+                            if best_item and best_item.get("relevance") == "essential"
+                            else "Relevant history inquiry"
+                        )
+                        tp = best_item.get("teaching_point") if best_item else None
+                        explanation = (
+                            f"Relevant pediatric history question addressing {', '.join(dict.fromkeys(str(it.get('category', 'clinical history')) for it in matched_items))}."
+                            if matched_items
+                            else "Focused history question exploring the presenting illness."
+                        )
+                        if tp:
+                            explanation = f"{explanation} {tp}"
+                    elif answerability == "unknown":
+                        status = "partially_approved"
+                        expected_st = "Optional / undocumented history detail"
+                        priority = "low"
+                        explanation = "Asked a general screening question not documented as a key discriminator for this case."
+                    else:
+                        status = "approved"
+                        expected_st = "History inquiry"
+                        explanation = "Relevant clinical history question."
+                    importance = "Focused caregiver history guides differential diagnosis and prevents indiscriminate testing."
+
+                refs = self._retrieve_for_action(f"history taking {q_text}", case_topic)
+                evaluated_actions.append(
+                    EvaluatedAction(
+                        action_id=ev.event_id,
+                        simulation_id=session.session_id,
+                        case_id=case_id,
+                        sequence_index=len(evaluated_actions) + 1,
+                        action_name=f"Asked caregiver: {q_text[:110]}",
+                        action_category="history_taking",
+                        timestamp=_utc(ev.timestamp).isoformat(),
+                        elapsed_seconds=elapsed,
+                        priority_level=priority,
+                        expected_status=expected_st,
+                        actual_status=answerability,
+                        clinical_context=f"Phase: {ev.phase.value} | History turn #{history_count_so_far}",
+                        related_findings=str(resp_details.get("response") or "")[:200] or None,
+                        evaluation_status=status,
+                        timing_appropriate=True,
+                        explanation=explanation,
+                        clinical_importance=importance,
+                        references=refs,
+                    )
+                )
+
+            elif ev.event_type == "examination_requested":
+                name = str(details.get("name") or "Physical examination")
+                norm_name = _norm(name)
+                repeated = bool(details.get("repeated")) or details.get("status") == "already_requested"
+                item = indexed["exams"].get(norm_name)
+
+                if repeated:
+                    category: ActionCategory = "reassessment"
+                    status = "unnecessary"
+                    priority = "low"
+                    timing_ok = True
+                    timing_note = None
+                    expected_st = "Already performed (saved in chart)"
+                    explanation = f"Repeated '{name}' even though its baseline finding was already recorded in this encounter."
+                    importance = "Avoid redundant bedside steps unless reassessing after an acute intervention."
+                else:
+                    category = "physical_examination"
+                    attempted_exams.add(norm_name)
+                    exam_count_so_far += 1
+                    priority = _priority_for_item(item, category="physical_examination", emergency=emergency)
+                    timing_ok = True
+                    timing_note = None
+                    if not emergency and history_count_so_far == 0:
+                        timing_ok = False
+                        timing_note = "Performed physical examination before taking an initial history from the caregiver."
+
+                    rel = (item or {}).get("relevance")
+                    if rel == "not_indicated" or (item is None and details.get("status") == "unavailable"):
+                        status = "unnecessary"
+                        expected_st = "Not indicated"
+                        explanation = f"'{name}' is not indicated for this child's presenting problem and did not contribute diagnostic value."
+                    elif not timing_ok:
+                        status = "partially_approved"
+                        expected_st = f"{(rel or 'relevant').title()} — after initial history"
+                        explanation = (
+                            f"'{name}' is clinically relevant, but it was performed before obtaining any history from the caregiver in a non-emergency presentation."
+                        )
+                    else:
+                        status = "approved"
+                        expected_st = f"{(rel or 'relevant').title()} examination"
+                        tp = (item or {}).get("teaching_point")
+                        explanation = f"Appropriate pediatric examination ('{name}') aligned with the patient's presentation."
+                        if tp:
+                            explanation = f"{explanation} {tp}"
+                    importance = (
+                        "Essential bedside sign required to classify severity and guide investigation/treatment."
+                        if priority in ("critical", "high")
+                        else "Supports systematic clinical examination."
+                    )
+
+                refs = self._retrieve_for_action(f"physical examination {name}", case_topic)
+                evaluated_actions.append(
+                    EvaluatedAction(
+                        action_id=ev.event_id,
+                        simulation_id=session.session_id,
+                        case_id=case_id,
+                        sequence_index=len(evaluated_actions) + 1,
+                        action_name=name,
+                        action_category=category,
+                        timestamp=_utc(ev.timestamp).isoformat(),
+                        elapsed_seconds=elapsed,
+                        priority_level=priority,
+                        expected_status=expected_st,
+                        actual_status=str(details.get("status") or "completed"),
+                        clinical_context=f"Phase: {ev.phase.value} | Prior history turns: {history_count_so_far}",
+                        related_findings=_format_findings(details.get("result")),
+                        evaluation_status=status,
+                        timing_appropriate=timing_ok,
+                        timing_note=timing_note,
+                        explanation=explanation,
+                        clinical_importance=importance,
+                        references=refs,
+                    )
+                )
+
+            elif ev.event_type == "investigation_requested":
+                name = str(details.get("name") or "Investigation")
+                norm_name = _norm(name)
+                repeated = bool(details.get("repeated")) or details.get("status") == "already_requested"
+                is_imaging = details.get("kind") == "imaging" or norm_name in indexed["imaging"]
+                item = indexed["imaging"].get(norm_name) if is_imaging else indexed["labs"].get(norm_name)
+                category = "imaging" if is_imaging else "laboratory_tests"
+
+                if not repeated:
+                    (attempted_imaging if is_imaging else attempted_labs).add(norm_name)
+
+                priority = _priority_for_item(item, category=category, emergency=emergency)
+                timing_ok = True
+                timing_note = None
+                if not emergency and (history_count_so_far == 0 or exam_count_so_far == 0):
+                    timing_ok = False
+                    missing_prereq = (
+                        "history taking and physical examination"
+                        if history_count_so_far == 0 and exam_count_so_far == 0
+                        else ("history taking" if history_count_so_far == 0 else "physical examination")
+                    )
+                    timing_note = f"Ordered '{name}' prematurely before completing {missing_prereq}."
+
+                rel = (item or {}).get("relevance")
+                if repeated:
+                    status = "unnecessary"
+                    priority = "low"
+                    expected_st = "Duplicate order"
+                    explanation = f"'{name}' was ordered more than once without clinical justification."
+                elif rel == "not_indicated":
+                    status = "not_approved" if not timing_ok else "unnecessary"
+                    expected_st = "Not indicated for this case"
+                    explanation = (
+                        f"'{name}' is not indicated for this child's condition and exposes the patient to unnecessary testing."
+                    )
+                elif item is None and details.get("status") == "unavailable":
+                    status = "not_approved" if not timing_ok else "unnecessary"
+                    expected_st = "Not indicated / unavailable in case workup"
+                    explanation = (
+                        f"'{name}' is not part of the targeted diagnostic workup for this pediatric presentation."
+                    )
+                elif not timing_ok:
+                    status = "partially_approved" if rel in ("essential", "helpful") else "not_approved"
+                    expected_st = f"{(rel or 'targeted').title()} — after clinical assessment"
+                    explanation = (
+                        f"While '{name}' can provide diagnostic information, ordering it before completing initial clinical assessment violates diagnostic stewardship."
+                    )
+                else:
+                    status = "approved"
+                    expected_st = f"{(rel or 'helpful').title()} diagnostic order"
+                    tp = (item or {}).get("teaching_point")
+                    explanation = f"Appropriate order ('{name}') justified by the history and physical examination findings."
+                    if tp:
+                        explanation = f"{explanation} {tp}"
+
+                importance = (
+                    "Key diagnostic investigation for confirming severity, etiology, or complications."
+                    if priority in ("critical", "high")
+                    else "Adjunctive investigation; should always follow clinical assessment."
+                )
+                refs = self._retrieve_for_action(f"investigations {name}", case_topic)
+                evaluated_actions.append(
+                    EvaluatedAction(
+                        action_id=ev.event_id,
+                        simulation_id=session.session_id,
+                        case_id=case_id,
+                        sequence_index=len(evaluated_actions) + 1,
+                        action_name=name,
+                        action_category=category,
+                        timestamp=_utc(ev.timestamp).isoformat(),
+                        elapsed_seconds=elapsed,
+                        priority_level=priority,
+                        expected_status=expected_st,
+                        actual_status=str(details.get("status") or "completed"),
+                        clinical_context=f"Phase: {ev.phase.value} | Prior history: {history_count_so_far}, exams: {exam_count_so_far}",
+                        related_findings=_format_findings(details.get("result")),
+                        evaluation_status=status,
+                        timing_appropriate=timing_ok,
+                        timing_note=timing_note,
+                        explanation=explanation,
+                        clinical_importance=importance,
+                        references=refs,
+                    )
+                )
+
+            elif ev.event_type == "diagnosis_submitted":
+                diagnosis_event_seen = True
+                sub_diag = str(details.get("diagnosis") or session.diagnosis or "").strip()
+                sub_plan = str(details.get("treatment_plan") or session.treatment_plan or "").strip()
+
+                # Record treatment / management plan if provided
+                if sub_plan or gt["expected_management"]:
+                    mgmt_action = self._evaluate_management_action(
+                        session=session,
+                        case_id=case_id,
+                        sequence_index=len(evaluated_actions) + 1,
+                        timestamp=_utc(ev.timestamp).isoformat(),
+                        elapsed_seconds=elapsed,
+                        submitted_plan=sub_plan,
+                        expected_management=gt["expected_management"],
+                        emergency=emergency,
+                        case_topic=case_topic,
+                    )
+                    evaluated_actions.append(mgmt_action)
+
+                # Record Final Diagnosis as a mandatory evaluated action
+                diag_action = self._build_final_diagnosis_action(
+                    action_id=f"{ev.event_id}:diagnosis",
+                    session=session,
+                    case_id=case_id,
+                    sequence_index=len(evaluated_actions) + 1,
+                    timestamp=_utc(ev.timestamp).isoformat(),
+                    elapsed_seconds=elapsed,
+                    submitted_diagnosis=sub_diag,
+                    expected_diagnosis=gt["final_diagnosis"],
+                    differentials=gt["differentials"],
+                    history_count=history_count_so_far,
+                    exam_count=exam_count_so_far,
+                    case_topic=case_topic,
+                )
+                evaluated_actions.append(diag_action)
+
+        # Even if the session timed out without a `diagnosis_submitted` event, record Final Diagnosis!
+        if not diagnosis_event_seen:
+            end_ts = _utc(events[-1].timestamp).isoformat() if events else datetime.now(UTC).isoformat()
+            elapsed_end = (
+                round(max(0.0, (_utc(events[-1].timestamp) - start_ts).total_seconds()), 2)
+                if (events and start_ts is not None)
+                else None
+            )
+            if (session.treatment_plan or "").strip() or gt["expected_management"]:
+                evaluated_actions.append(
+                    self._evaluate_management_action(
+                        session=session,
+                        case_id=case_id,
+                        sequence_index=len(evaluated_actions) + 1,
+                        timestamp=end_ts,
+                        elapsed_seconds=elapsed_end,
+                        submitted_plan=(session.treatment_plan or "").strip(),
+                        expected_management=gt["expected_management"],
+                        emergency=emergency,
+                        case_topic=case_topic,
+                    )
+                )
+            evaluated_actions.append(
+                self._build_final_diagnosis_action(
+                    action_id=f"{session.session_id}:final_diagnosis",
+                    session=session,
+                    case_id=case_id,
+                    sequence_index=len(evaluated_actions) + 1,
+                    timestamp=end_ts,
+                    elapsed_seconds=elapsed_end,
+                    submitted_diagnosis=session.diagnosis,
+                    expected_diagnosis=gt["final_diagnosis"],
+                    differentials=gt["differentials"],
+                    history_count=history_count_so_far,
+                    exam_count=exam_count_so_far,
+                    case_topic=case_topic,
+                )
+            )
+
+        missed = self._collect_missed_actions(
+            indexed=indexed,
+            covered_history_ids=covered_history_ids,
+            attempted_exams=attempted_exams,
+            attempted_labs=attempted_labs,
+            attempted_imaging=attempted_imaging,
+            emergency=emergency,
+            case_topic=case_topic,
+        )
+
+        diag_status, diag_expl = _match_diagnosis(
+            session.diagnosis, gt["final_diagnosis"], gt["differentials"]
+        )
+        diag_refs = self._retrieve_for_action(
+            f"diagnosis criteria differential {gt['final_diagnosis'] or case_topic}", case_topic
+        )
+        diagnosis_eval = DiagnosisEvaluation(
+            submitted_diagnosis=session.diagnosis,
+            expected_diagnosis=gt["final_diagnosis"],
+            evaluation_status=diag_status,
+            priority_level="critical",
+            explanation=diag_expl,
+            differentials_to_consider=gt["differentials"][:5],
+            references=diag_refs,
+        )
+
+        breakdown, overall_score = self._compute_scores(evaluated_actions, missed)
+        band = (
+            "Exemplary Clinical Performance"
+            if overall_score >= 85
+            else "Proficient Clinical Performance"
+            if overall_score >= 70
+            else "Developing — Needs Targeted Practice"
+            if overall_score >= 50
+            else "Unsatisfactory — Critical Gaps Identified"
+        )
+        strengths, improvements = self._build_takeaways(evaluated_actions, missed, diagnosis_eval)
+        summary = gt.get("debrief_summary") or (
+            f"Overall clinical score: {overall_score:.1f}% ({band}). "
+            f"Completed {len(evaluated_actions)} recorded actions with {len(missed)} missed essential case actions."
+        )
+        if self.llm is not None:
+            llm_summary = await self._summarize_with_llm(
+                case_topic=case_topic,
+                overall_score=overall_score,
+                diagnosis_eval=diagnosis_eval,
+                strengths=strengths,
+                improvements=improvements,
+            )
+            if llm_summary:
+                summary = llm_summary
+
+        sources_used = sorted(
+            {
+                f"{ref.source_title} ({ref.source_type})"
+                for act in evaluated_actions
+                for ref in act.references
+            }
+            | {
+                f"{ref.source_title} ({ref.source_type})"
+                for m in missed
+                for ref in m.references
+            }
+        )
+
+        return SimulationEvaluationReport(
+            evaluation_id=str(uuid4()),
+            simulation_id=session.session_id,
+            case_id=case_id,
+            evaluated_at=datetime.now(UTC).isoformat(),
+            overall_score_percent=overall_score,
+            clinical_competency_band=band,
+            summary_feedback=summary,
+            strengths=strengths,
+            areas_for_improvement=improvements,
+            diagnosis_evaluation=diagnosis_eval,
+            category_breakdown=breakdown,
+            evaluated_actions=evaluated_actions,
+            missed_critical_and_high_actions=missed,
+            rag_sources_used=sources_used,
+        )
+
+    def _evaluate_management_action(
+        self,
+        *,
+        session: SimulationSession,
+        case_id: str,
+        sequence_index: int,
+        timestamp: str,
+        elapsed_seconds: float | None,
+        submitted_plan: str,
+        expected_management: list[str],
+        emergency: bool,
+        case_topic: str,
+    ) -> EvaluatedAction:
+        priority: PriorityLevel = "critical" if emergency else "high"
+        refs = self._retrieve_for_action(
+            f"treatment management {' '.join(expected_management[:2])} {submitted_plan[:80]}", case_topic
+        )
+        if not submitted_plan:
+            return EvaluatedAction(
+                action_id=f"{session.session_id}:management_plan",
+                simulation_id=session.session_id,
+                case_id=case_id,
+                sequence_index=sequence_index,
+                action_name="Initial Treatment & Management Plan",
+                action_category="treatments_and_management",
+                timestamp=timestamp,
+                elapsed_seconds=elapsed_seconds,
+                priority_level=priority,
+                expected_status="; ".join(expected_management[:3]) if expected_management else "Appropriate pediatric management plan",
+                actual_status="not_submitted",
+                clinical_context="Case disposition and management",
+                related_findings=None,
+                evaluation_status="not_approved",
+                timing_appropriate=False,
+                timing_note="Ended encounter without recording an initial management plan.",
+                explanation="No treatment or management plan was recorded despite completing the encounter.",
+                clinical_importance="Safe pediatric care requires translating the working diagnosis into concrete stabilization, treatment, and follow-up steps.",
+                references=refs,
+            )
+
+        if not expected_management:
+            return EvaluatedAction(
+                action_id=f"{session.session_id}:management_plan",
+                simulation_id=session.session_id,
+                case_id=case_id,
+                sequence_index=sequence_index,
+                action_name=f"Management Plan: {submitted_plan[:110]}",
+                action_category="treatments_and_management",
+                timestamp=timestamp,
+                elapsed_seconds=elapsed_seconds,
+                priority_level=priority,
+                expected_status="Evidence-aligned pediatric management",
+                actual_status="submitted",
+                clinical_context="Case disposition and management",
+                related_findings=submitted_plan[:240],
+                evaluation_status="approved",
+                timing_appropriate=True,
+                explanation="Submitted a structured initial management plan; compare against the supporting pediatric guideline/textbook recommendations below.",
+                clinical_importance="Appropriate initial treatment and follow-up counseling prevent clinical deterioration.",
+                references=refs,
+            )
+
+        plan_tokens = _tokens(submitted_plan)
+        matched_steps = [
+            step for step in expected_management
+            if _tokens(step) and len(plan_tokens & _tokens(step)) / max(1, min(3, len(_tokens(step)))) >= 0.34
+        ]
+        ratio = len(matched_steps) / len(expected_management)
+        if ratio >= 0.6:
+            status: EvaluationStatus = "approved"
+            expl = f"Management plan covers the key expected interventions ({'; '.join(matched_steps[:3])})."
+        elif ratio > 0:
+            status = "partially_approved"
+            missing = [s for s in expected_management if s not in matched_steps][:3]
+            expl = (
+                f"Management plan includes appropriate elements ({'; '.join(matched_steps[:2])}) "
+                f"but omits expected steps: {'; '.join(missing)}."
+            )
+        else:
+            status = "not_approved"
+            expl = (
+                f"Submitted plan ('{submitted_plan[:120]}') does not address the expected case management ({'; '.join(expected_management[:3])})."
+            )
+
+        return EvaluatedAction(
+            action_id=f"{session.session_id}:management_plan",
+            simulation_id=session.session_id,
+            case_id=case_id,
+            sequence_index=sequence_index,
+            action_name=f"Management Plan: {submitted_plan[:110]}",
+            action_category="treatments_and_management",
+            timestamp=timestamp,
+            elapsed_seconds=elapsed_seconds,
+            priority_level=priority,
+            expected_status="; ".join(expected_management[:3]),
+            actual_status="submitted",
+            clinical_context="Case disposition and management",
+            related_findings=submitted_plan[:240],
+            evaluation_status=status,
+            timing_appropriate=True,
+            explanation=expl,
+            clinical_importance="Timely, evidence-based pediatric management reduces morbidity and prevents avoidable complications.",
+            references=refs,
+        )
+
+    def _build_final_diagnosis_action(
+        self,
+        *,
+        action_id: str,
+        session: SimulationSession,
+        case_id: str,
+        sequence_index: int,
+        timestamp: str,
+        elapsed_seconds: float | None,
+        submitted_diagnosis: str | None,
+        expected_diagnosis: str | None,
+        differentials: list[str],
+        history_count: int,
+        exam_count: int,
+        case_topic: str,
+    ) -> EvaluatedAction:
+        status, expl = _match_diagnosis(submitted_diagnosis, expected_diagnosis, differentials)
+        timing_ok = history_count > 0 and exam_count > 0
+        timing_note = None
+        if submitted_diagnosis and not timing_ok:
+            timing_note = "Formulated final diagnosis without completing both history taking and physical examination."
+            if status == "approved":
+                status = "partially_approved"
+                expl = f"{expl} However, reaching a diagnosis without both history and physical examination risks anchoring bias."
+
+        refs = self._retrieve_for_action(
+            f"diagnosis {expected_diagnosis or submitted_diagnosis or case_topic}", case_topic
+        )
+        label = (
+            f"Final Diagnosis: {submitted_diagnosis.strip()}"
+            if submitted_diagnosis and submitted_diagnosis.strip()
+            else "Final Diagnosis (Not Submitted)"
+        )
+        return EvaluatedAction(
+            action_id=action_id,
+            simulation_id=session.session_id,
+            case_id=case_id,
+            sequence_index=sequence_index,
+            action_name=label,
+            action_category="final_diagnosis",
+            timestamp=timestamp,
+            elapsed_seconds=elapsed_seconds,
+            priority_level="critical",
+            expected_status=expected_diagnosis or "Case-supported final diagnosis",
+            actual_status="submitted" if (submitted_diagnosis and submitted_diagnosis.strip()) else "missing",
+            clinical_context=f"Supporting workup: {history_count} history questions, {exam_count} examinations",
+            related_findings=f"Expected: {expected_diagnosis}" if expected_diagnosis else None,
+            evaluation_status=status,
+            timing_appropriate=timing_ok,
+            timing_note=timing_note,
+            explanation=expl,
+            clinical_importance="Accurate diagnostic synthesis integrates pediatric history, physical signs, and targeted investigations to direct definitive therapy.",
+            references=refs,
+        )
+
+    def _collect_missed_actions(
+        self,
+        *,
+        indexed: dict[str, Any],
+        covered_history_ids: set[str],
+        attempted_exams: set[str],
+        attempted_labs: set[str],
+        attempted_imaging: set[str],
+        emergency: bool,
+        case_topic: str,
+    ) -> list[MissedExpectedAction]:
+        missed: list[MissedExpectedAction] = []
+        seen_ids: set[str] = set()
+
+        for hid, item in indexed["history_by_id"].items():
+            if item.get("relevance") != "essential" or hid in covered_history_ids or item.get("volunteer_on_open_question"):
+                continue
+            seen_ids.add(hid)
+            cat_label = str(item.get("category") or "history").replace("_", " ")
+            rationale = item.get("teaching_point") or f"Essential history detail in '{cat_label}' was not explored."
+            missed.append(
+                MissedExpectedAction(
+                    item_id=hid,
+                    action_name=f"Ask about {cat_label} ({hid})",
+                    action_category="history_taking",
+                    priority_level="high",
+                    clinical_rationale=rationale,
+                    references=self._retrieve_for_action(f"history {cat_label}", case_topic),
+                )
+            )
+
+        def check_dict(
+            bucket: dict[str, dict[str, Any]],
+            attempted: set[str],
+            cat: ActionCategory,
+        ) -> None:
+            for item in bucket.values():
+                iid = str(item.get("id") or "")
+                if not iid or iid in seen_ids or item.get("relevance") != "essential":
+                    continue
+                if _norm(iid) in attempted or _norm(item.get("label")) in attempted:
+                    continue
+                seen_ids.add(iid)
+                label = str(item.get("label") or iid)
+                prio = _priority_for_item(item, category=cat, emergency=emergency)
+                rationale = (
+                    item.get("teaching_point")
+                    or f"Essential {cat.replace('_', ' ')} ('{label}') was required for complete assessment of this case."
+                )
+                missed.append(
+                    MissedExpectedAction(
+                        item_id=iid,
+                        action_name=label,
+                        action_category=cat,
+                        priority_level=prio,
+                        clinical_rationale=rationale,
+                        references=self._retrieve_for_action(label, case_topic),
+                    )
+                )
+
+        check_dict(indexed["exams"], attempted_exams, "physical_examination")
+        check_dict(indexed["labs"], attempted_labs, "laboratory_tests")
+        check_dict(indexed["imaging"], attempted_imaging, "imaging")
+        return missed
+
+    def _compute_scores(
+        self,
+        actions: list[EvaluatedAction],
+        missed: list[MissedExpectedAction],
+    ) -> tuple[list[CategoryBreakdown], float]:
+        weights: dict[PriorityLevel, float] = {
+            "critical": 4.0,
+            "high": 3.0,
+            "medium": 2.0,
+            "low": 1.0,
+        }
+        status_credit: dict[EvaluationStatus, float] = {
+            "approved": 1.0,
+            "partially_approved": 0.55,
+            "not_approved": 0.0,
+            "unnecessary": 0.15,
+            "not_applicable": 1.0,
+        }
+
+        earned = 0.0
+        possible = 0.0
+        breakdown: list[CategoryBreakdown] = []
+
+        for cat, label in CATEGORY_LABELS.items():
+            cat_actions = [a for a in actions if a.action_category == cat]
+            cat_missed = [m for m in missed if m.action_category == cat]
+            if not cat_actions and not cat_missed:
+                continue
+            cat_earned = 0.0
+            cat_possible = 0.0
+            for a in cat_actions:
+                if a.evaluation_status == "not_applicable":
+                    continue
+                w = weights[a.priority_level]
+                cat_earned += w * status_credit[a.evaluation_status]
+                cat_possible += w
+            for m in cat_missed:
+                cat_possible += weights[m.priority_level]
+
+            earned += cat_earned
+            possible += cat_possible
+            pct = round((cat_earned / cat_possible) * 100.0, 1) if cat_possible > 0 else 100.0
+            breakdown.append(
+                CategoryBreakdown(
+                    category=cat,
+                    label=label,
+                    performed_count=len(cat_actions),
+                    approved_count=sum(1 for a in cat_actions if a.evaluation_status == "approved"),
+                    partially_approved_count=sum(
+                        1 for a in cat_actions if a.evaluation_status == "partially_approved"
+                    ),
+                    not_approved_count=sum(1 for a in cat_actions if a.evaluation_status == "not_approved"),
+                    unnecessary_count=sum(1 for a in cat_actions if a.evaluation_status == "unnecessary"),
+                    missed_essential_count=len(cat_missed),
+                    score_percent=pct,
+                )
+            )
+
+        overall = round((earned / possible) * 100.0, 1) if possible > 0 else 0.0
+        return breakdown, overall
+
+    def _build_takeaways(
+        self,
+        actions: list[EvaluatedAction],
+        missed: list[MissedExpectedAction],
+        diag: DiagnosisEvaluation,
+    ) -> tuple[list[str], list[str]]:
+        strengths: list[str] = []
+        improvements: list[str] = []
+
+        approved_high = [
+            a for a in actions if a.evaluation_status == "approved" and a.priority_level in ("critical", "high")
+        ]
+        if diag.evaluation_status == "approved":
+            strengths.append(f"Accurately established the final diagnosis ({diag.expected_diagnosis or diag.submitted_diagnosis}).")
+        if any(a.action_category == "history_taking" and a.evaluation_status == "approved" for a in actions):
+            strengths.append("Conducted relevant caregiver history taking aligned with the presenting complaint.")
+        if any(a.action_category == "physical_examination" and a.evaluation_status == "approved" for a in approved_high):
+            strengths.append("Completed high-priority physical examination items cleanly and in appropriate sequence.")
+        if any(a.action_category in ("laboratory_tests", "imaging") and a.evaluation_status == "approved" for a in actions):
+            strengths.append("Selected targeted diagnostic investigations justified by clinical findings.")
+
+        timing_issues = [a for a in actions if not a.timing_appropriate]
+        if timing_issues:
+            improvements.append(
+                f"Improve clinical sequencing: {len(timing_issues)} action(s) were performed before completing prerequisite history/examination."
+            )
+        unnecessary = [a for a in actions if a.evaluation_status in ("unnecessary", "not_approved") and a.action_category != "final_diagnosis"]
+        if unnecessary:
+            improvements.append(
+                f"Avoid unnecessary or unindicated orders ({', '.join(a.action_name for a in unnecessary[:3])})."
+            )
+        if missed:
+            improvements.append(
+                f"Complete missed essential case actions: {', '.join(m.action_name for m in missed[:4])}."
+            )
+        if diag.evaluation_status != "approved":
+            improvements.append(
+                f"Review diagnostic criteria for {diag.expected_diagnosis or 'the primary pediatric condition'} and key differentials."
+            )
+
+        return strengths[:4], improvements[:4]
+
+    async def _summarize_with_llm(
+        self,
+        *,
+        case_topic: str,
+        overall_score: float,
+        diagnosis_eval: DiagnosisEvaluation,
+        strengths: list[str],
+        improvements: list[str],
+    ) -> str | None:
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "Write a concise 2-3 sentence pediatric clinical debrief summary for a medical student "
+                    "based strictly on the supplied evaluation facts. Do NOT invent book titles, chapters, or page numbers."
+                ),
+            },
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "case_topic": case_topic,
+                        "overall_score_percent": overall_score,
+                        "diagnosis_status": diagnosis_eval.evaluation_status,
+                        "expected_diagnosis": diagnosis_eval.expected_diagnosis,
+                        "submitted_diagnosis": diagnosis_eval.submitted_diagnosis,
+                        "strengths": strengths,
+                        "areas_for_improvement": improvements,
+                    },
+                    ensure_ascii=False,
+                ),
+            },
+        ]
+        try:
+            text = await self.llm.generate(messages, temperature=0.15, max_tokens=160)
+            cleaned = " ".join(text.split()).strip()
+            return cleaned[:420] if cleaned else None
+        except Exception:
+            return None

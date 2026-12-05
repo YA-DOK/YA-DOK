@@ -1,5 +1,7 @@
 "use client";
 
+import AIEvaluatorReport from "@/components/simulation/AIEvaluatorReport";
+import AITutorBanner from "@/components/simulation/AITutorBanner";
 import F05ClinicalReview from "@/components/simulation/F05ClinicalReview";
 import F05ClinicalWorkspace from "@/components/simulation/F05ClinicalWorkspace";
 import type { F03Session } from "@/lib/simulation/f03-live";
@@ -738,6 +740,16 @@ export default function SimulationPreview() {
         </div>
       </header>
 
+      <AITutorBanner
+        sessionId={sessionId}
+        eventCount={liveSession?.events.length ?? 0}
+        chatTurnCount={patientChat.messages.length}
+        paused={paused}
+        ended={ended}
+        mode={mode}
+        language={language}
+      />
+
       <nav className={`ydok-v2-rail ydok-v2-glass ${toolsOpen?"is-expanded":""}`} aria-label={tr("Simulation tools", "أدوات المحاكاة")}>
         <button type="button" className="ydok-v2-rail-control" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(v=>!v)} title={tr("Expand tools", "توسيع الأدوات")}><Menu size={22}/>{toolsOpen&&<span>{tr("Clinical Tools", "الأدوات الإكلينيكية")}</span>}</button>
         <div className="ydok-v2-rail-sep"/>
@@ -956,11 +968,16 @@ export default function SimulationPreview() {
 
       {ended && (
         <div className={styles.modalOverlay}>
-          <div className={`${styles.glass} ${styles.modal}`} role="status" style={{ maxHeight: "90vh", overflowY: "auto" }}>
+          <div
+            className={`${styles.glass} ${styles.modal}`}
+            role="status"
+            style={{ width: "min(860px, 96vw)", maxHeight: "90vh", overflowY: "auto" }}
+          >
             <CheckCircle2 size={36} className={styles.successIcon} />
             <h2>{tr("Session completed", "انتهت الجلسة")}</h2>
             <p>{tr("This simulation session was completed and saved.", "تم إنهاء الجلسة وحفظها بنجاح.")}</p>
             {liveSession && <F05ClinicalReview sessionId={liveSession.session_id} />}
+            {liveSession && <AIEvaluatorReport sessionId={liveSession.session_id} language={language} />}
             <div className={styles.modalActions}>
               <a className={styles.dockButton} href="/dashboard">Dashboard</a>
               <button className={styles.endButton} onClick={resetPreview}>{tr("Try Again", "محاولة جديدة")}</button>
