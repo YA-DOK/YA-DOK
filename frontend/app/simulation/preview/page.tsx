@@ -756,7 +756,18 @@ export default function SimulationPreview() {
         {!patientInfo&&!patientInfoError&&<p className="ydok-v2-message">{tr("Loading patient details...", "جار تحميل بيانات المريض...")}</p>}
         {patientInfo&&<>
           <div className="ydok-v2-patient-name"><span className="ydok-v2-person-icon"><UserRound size={24}/></span><div><strong dir="auto">{patientInfo.display_name||tr("Name not provided", "لم يتم تسجيل الاسم")}</strong><small>{caseCode}</small></div></div>
-          <div className="ydok-v2-patient-row"><CalendarDays size={17}/><span>{tr("Age", "العمر")}</span><b>{patientInfo.age_months===null?"—":patientInfo.age_months>=24?tr(`${Math.floor(patientInfo.age_months/12)} years`,`${Math.floor(patientInfo.age_months/12)} سنوات`):tr(`${patientInfo.age_months} months`,`${patientInfo.age_months} شهر`)}</b></div>
+          <div className="ydok-v2-patient-row"><CalendarDays size={17}/><span>{tr("Age", "العمر")}</span><b>{patientInfo.age
+    ? tr(
+        `${patientInfo.age.precision === "approximate" ? "Approximately " : ""}${patientInfo.age.value} ${patientInfo.age.value === 1 ? patientInfo.age.unit.slice(0, -1) : patientInfo.age.unit}`,
+        `${patientInfo.age.precision === "approximate" ? "حوالي " : ""}${patientInfo.age.value} ${({
+          hours: "ساعة",
+          days: "يوم",
+          weeks: "أسبوع",
+          months: "شهر",
+          years: "سنة",
+        })[patientInfo.age.unit]}`
+      )
+    : patientInfo.age_months===null?"—":patientInfo.age_months>=24?tr(`${Math.floor(patientInfo.age_months/12)} years`,`${Math.floor(patientInfo.age_months/12)} سنوات`):tr(`${patientInfo.age_months} months`,`${patientInfo.age_months} شهر`)}</b></div>
           <div className="ydok-v2-patient-row"><UserRound size={17}/><span>{tr("Sex", "النوع")}</span><b>{patientInfo.sex||"—"}</b></div>
           <div className="ydok-v2-patient-row"><UserRound size={17}/><span>{tr("Respondent", "المُجيب")}</span><b>{patientInfo.respondent_role||"—"}</b></div>
           <div className="ydok-v2-complaint"><ClipboardList size={18}/><b>{tr("Presenting Brief", "ملخص الحالة")}</b><p dir="auto">{patientInfo.short_brief||tr("Not provided", "غير متاح")}</p></div>

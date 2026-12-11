@@ -27,6 +27,7 @@ class HistoryProjection:
     demographic_facts: tuple[dict[str, str], ...] = ()
     patient_sex: str = ""
     age_months: int | None = None
+    age: dict[str, Any] | None = None
 
     @property
     def all_facts(self) -> tuple[dict[str, str], ...]:
@@ -49,6 +50,7 @@ class HistoryProjection:
             "demographic_facts": self.demographic_facts,
             "patient_sex": self.patient_sex,
             "age_months": self.age_months,
+            **({"age": self.age} if self.age is not None else {}),
         }, ensure_ascii=False, separators=(",", ":"))
 
 

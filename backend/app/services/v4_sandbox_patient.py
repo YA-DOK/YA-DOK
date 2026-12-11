@@ -5,12 +5,7 @@ Use developer-created synthetic fixtures only; source labels are not privacy pro
 """
 from __future__ import annotations
 
-from app.ai.f04.blueprint import (
-    MAX_FACT_CHARS,
-    MAX_FACTS,
-    MAX_TOTAL_FACT_CHARS,
-    HistoryProjection,
-)
+from app.ai.f04.blueprint import HistoryProjection
 from app.ai.f04.contracts import PatientChatResult
 from app.ai.f04.provider import InvalidModelOutput
 from app.ai.f04.service import (
@@ -18,6 +13,7 @@ from app.ai.f04.service import (
     contains_hidden_answer,
     validate_prediction,
 )
+from app.ai.f04.versioned_projection import project_history_for_version
 from app.schemas.case_blueprint_v4 import CaseBlueprintV40
 from app.services.blueprint_versions import require_v4_draft
 
@@ -29,55 +25,10 @@ def project_synthetic_history(payload: dict) -> HistoryProjection:
     if not bp.meta.source_refs or any(s.kind != "synthetic_fixture" for s in bp.meta.source_refs):
         raise ValueError("Only synthetic fixture sources are supported")
 
-    facts = []
-    for f in bp.clinical_history:
-        if f.status not in ("present", "absent"):
-            continue
-        text = f"Explicitly {f.status}: {f.text}"
-        if f.timing is not None:
-            text += f"; recorded timing: {f.timing}"
-        if len(f.id) > 80 or len(text) > MAX_FACT_CHARS or len(f.category) > 50:
-            raise ValueError("History fact exceeds safe prompt limits")
-        facts.append({"id": f.id, "category": f.category, "fact": text})
-    if not facts:
-        raise ValueError("No known history facts")
-    if len(facts) > MAX_FACTS or sum(len(f["fact"]) for f in facts) > MAX_TOTAL_FACT_CHARS:
-        raise ValueError("History exceeds safe prompt limits")
-
-    demographics = []
-    age = bp.patient.age
-    age_text = "unknown"
-    if age is not None:
-        # str(float) avoids rounding a fractional age to an integer month.
-        age_text = f"{age.value} {age.unit} ({age.precision})"
-        demographics.append({"id": "demographic_age__0", "category": "demographic",
-                             "fact": f"Patient age as supplied: {age_text}."})
-    sex = bp.patient.sex or ""
-    if sex in ("male", "female"):
-        demographics.append({"id": "demographic_sex__0", "category": "demographic",
-                             "fact": f"Patient's recorded sex is {sex}."})
-
-    # No free-text persona, opening line, real names, clinical outcomes or evidence excerpts.
-    role = bp.persona.respondent_role
-    if role not in ("caregiver", "mother", "father", "patient", "guardian"):
-        raise ValueError("Explicit supported synthetic respondent role required")
-    language = bp.persona.speech_language
-    if language not in ("ar-EG", "en", "en-US", "en-GB"):
-        raise ValueError("Unsupported sandbox language")
-    diagnosis = bp.ground_truth.final_diagnosis
-    terms = [diagnosis.label if diagnosis else None, *bp.educational_content.diagnosis_leak_terms]
-    hidden = tuple(t for t in terms if t and len(t.strip()) >= 4)
-    projection = HistoryProjection(
-        facts=tuple(facts), patient_description=f"Age: {age_text}; sex: {sex or 'unknown'}",
-        caregiver=role, language=language, emotional_state="", hidden_leak_terms=hidden,
-        verbosity=bp.persona.verbosity, demographic_facts=tuple(demographics),
-        patient_sex=sex, age_months=None,
+    return project_history_for_version(
+        bp, screen_hidden=contains_hidden_answer
     )
-    if len(set(projection.ids)) != len(projection.ids):
-        raise ValueError("Duplicate patient prompt fact IDs")
-    if contains_hidden_answer(projection.as_prompt_data(), hidden):
-        raise ValueError("Potential diagnosis leakage in synthetic prompt")
-    return projection
+
 
 
 def synthetic_patient_messages(payload: dict, question: str) -> tuple[HistoryProjection, list[dict[str, str]]]:

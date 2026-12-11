@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.schemas.case_blueprint import CaseBlueprintV32
+from app.schemas.case_blueprint_v4 import CaseBlueprintV40
 from app.services.case_lifecycle import CaseArchived, CaseNotFound, PublicationBlocked
 from app.services.case_review import approve_new_snapshot, clinician_is_allowed
 
@@ -21,7 +22,10 @@ router = APIRouter(prefix="/admin/cases", tags=["Case Management (Admin)"], depe
 
 
 class ClinicalApprovalRequest(BaseModel):
-    blueprint: CaseBlueprintV32
+    blueprint: Annotated[
+        CaseBlueprintV32 | CaseBlueprintV40,
+        Field(discriminator="schema_version"),
+    ]
     evidence_reference: str = Field(min_length=8, max_length=500, description="Internal reference to clinician-signed review documentation; do not include patient identifiers")
     medical_accuracy_confirmed: Literal[True]
     privacy_review_confirmed: Literal[True]

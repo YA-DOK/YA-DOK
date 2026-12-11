@@ -196,12 +196,46 @@ class PostgresChatRepository:
                 return None
             # Load the pinned session facts once. Only leak screening uses the hidden label/terms.
             blueprint = deepcopy(row.case_data)
-            if isinstance(row.diagnosis, dict):
+            approved = row.published_at is not None
+
+            if blueprint.get("schema_version") == "4.0":
+                approved = False
+
+                from app.models.case_review import CaseReviewApproval
+                from app.services.v4_live_guard import verify_v4_chat_blueprint
+
+                pinned = db.execute(
+                    select(
+                        CaseVersion.blueprint,
+                        CaseReviewApproval.blueprint_sha256,
+                    )
+                    .outerjoin(
+                        CaseReviewApproval,
+                        CaseReviewApproval.case_version_id == CaseVersion.id,
+                    )
+                    .where(
+                        CaseVersion.id == row.case_version_id,
+                        CaseVersion.published_at.is_not(None),
+                    )
+                ).one_or_none()
+
+                if pinned is not None:
+                    try:
+                        blueprint = verify_v4_chat_blueprint(
+                            pinned.blueprint,
+                            pinned.blueprint_sha256,
+                            blueprint,
+                        )
+                        approved = True
+                    except (ValueError, TypeError):
+                        approved = False
+
+            elif isinstance(row.diagnosis, dict):
                 blueprint["ground_truth"] = {"final_diagnosis": row.diagnosis}
             return SessionSnapshot(
                 session_id=session_id, owner_user_id=row.user_id, phase=row.current_phase,
                 is_completed=row.is_completed, is_paused=row.is_paused, blueprint=blueprint,
-                case_version_id=str(row.case_version_id or ""), is_approved_version=row.published_at is not None,
+                case_version_id=str(row.case_version_id or ""), is_approved_version=approved,
                 student_address=address_from_name(row.full_name),
             )
 
