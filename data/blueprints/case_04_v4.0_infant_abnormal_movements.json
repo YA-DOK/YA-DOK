@@ -1,0 +1,837 @@
+{
+  "schema_version": "4.0",
+  "case_id": "NEURO_ABNORMAL_MOVEMENTS_V40",
+  "meta": {
+    "title": "Abnormal limb and eye movements in a young infant",
+    "subtitle": "Inpatient neurology",
+    "short_brief": "A 38-day-old boy has repeated episodes of involuntary limb movements with upward eye rolling lasting over half a minute.",
+    "specialty": "Neurology",
+    "setting": "Inpatient ward",
+    "content_language": "en",
+    "difficulty": "difficult",
+    "estimated_duration_minutes": 18,
+    "thumbnail": null,
+    "source_refs": [
+      {
+        "id": "src_excel",
+        "kind": "excel",
+        "import_id": "YA-DOK_Raw_Data_V2_Final",
+        "name": "YA-DOK Raw Data V2",
+        "row": 6
+      }
+    ],
+    "field_evidence": {
+      "specialty": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Pediatric Specialty"
+        }
+      ],
+      "setting": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Case type"
+        }
+      ],
+      "difficulty": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Case Complexity"
+        }
+      ]
+    },
+    "anonymized": true,
+    "review_status": "approved",
+    "reviewed_by": "test-author"
+  },
+  "patient": {
+    "display_name": "Omar",
+    "age": {
+      "value": 38,
+      "unit": "days",
+      "precision": "as_recorded",
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Age Value"
+        }
+      ]
+    },
+    "sex": "male",
+    "weight_kg": 4.0,
+    "height_cm": 51.0,
+    "weight_fact_id": "weight",
+    "height_fact_id": "height",
+    "field_evidence": {
+      "sex": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Patient Gender"
+        }
+      ]
+    }
+  },
+  "persona": {
+    "respondent_role": "mother",
+    "speech_language": "ar-EG",
+    "speech_style": "simple everyday Egyptian Arabic",
+    "emotional_state": "worried",
+    "verbosity": "short",
+    "opening_line": "يا دكتور إيدين ابني ورجليه بيتحركوا غصب عنه وعينيه بتطلع لفوق، والحركة بتفضل أكتر من نص دقيقة.",
+    "evidence": []
+  },
+  "clinical_history": [
+    {
+      "id": "chief_complaint",
+      "category": "chief_complaint",
+      "text": "Involuntary movements of the hands and legs with upward rolling of the eyes, lasting more than half a minute.",
+      "status": "present",
+      "timing": null,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Chief Complaint & Duration"
+        }
+      ]
+    },
+    {
+      "id": "episode_description",
+      "category": "activity_behavior",
+      "text": "During the episodes the hands and feet jerk and the eyes roll upward.",
+      "status": "present",
+      "timing": null,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "History of Present Illness & Associated Symptoms"
+        }
+      ]
+    },
+    {
+      "id": "episode_cardiorespiratory",
+      "category": "breathing",
+      "text": "During the episodes the heart rate drops and the oxygen level falls.",
+      "status": "present",
+      "timing": null,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "History of Present Illness & Associated Symptoms"
+        }
+      ]
+    },
+    {
+      "id": "episodes_at_home",
+      "category": "past_history",
+      "text": "Similar episodes were witnessed by the mother at home.",
+      "status": "present",
+      "timing": null,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Past Medical History"
+        }
+      ]
+    },
+    {
+      "id": "home_medications",
+      "category": "home_medications",
+      "text": "No regular medicines.",
+      "status": "absent",
+      "timing": null,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Current Medications"
+        }
+      ]
+    },
+    {
+      "id": "allergy",
+      "category": "allergy",
+      "text": "No drug allergies.",
+      "status": "absent",
+      "timing": null,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Drug Allergies"
+        }
+      ]
+    },
+    {
+      "id": "feeding_type",
+      "category": "feeding",
+      "text": "Formula fed.",
+      "status": "present",
+      "timing": null,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Nutritional / Feeding History"
+        }
+      ]
+    },
+    {
+      "id": "immunization",
+      "category": "immunization",
+      "text": "Vaccinations are up to date.",
+      "status": "present",
+      "timing": null,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Vaccination Status"
+        }
+      ]
+    },
+    {
+      "id": "family_history",
+      "category": "family_history",
+      "text": "The mother had high blood pressure during pregnancy.",
+      "status": "present",
+      "timing": null,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Family History"
+        }
+      ]
+    },
+    {
+      "id": "fever",
+      "category": "fever",
+      "text": null,
+      "status": "not_documented",
+      "timing": null,
+      "evidence": []
+    }
+  ],
+  "physical_examination": [
+    {
+      "id": "general_condition",
+      "system": "general",
+      "label": "General Condition",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Ill-appearing; limb jerking with eye deviation and a fall in oxygen saturation during episodes.",
+      "status": "documented",
+      "abnormal": true,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "General Examination"
+        }
+      ]
+    },
+    {
+      "id": "temperature",
+      "system": "vitals",
+      "label": "Temperature",
+      "type": "vital",
+      "value": 37.7,
+      "unit": "°C",
+      "finding": null,
+      "status": "documented",
+      "abnormal": false,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Temperature (°C)"
+        }
+      ]
+    },
+    {
+      "id": "heart_rate",
+      "system": "vitals",
+      "label": "Heart Rate",
+      "type": "vital",
+      "value": 130,
+      "unit": "bpm",
+      "finding": null,
+      "status": "documented",
+      "abnormal": false,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Heart Rate (bpm)"
+        }
+      ]
+    },
+    {
+      "id": "respiratory_rate",
+      "system": "vitals",
+      "label": "Respiratory Rate",
+      "type": "vital",
+      "value": 50,
+      "unit": "breaths/min",
+      "finding": null,
+      "status": "documented",
+      "abnormal": false,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Respiratory Rate (breaths/min)"
+        }
+      ]
+    },
+    {
+      "id": "blood_pressure",
+      "system": "vitals",
+      "label": "Blood Pressure",
+      "type": "vital",
+      "value": "100/60",
+      "unit": "mmHg",
+      "finding": null,
+      "status": "documented",
+      "abnormal": false,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Blood Pressure (mmHg)"
+        }
+      ]
+    },
+    {
+      "id": "spo2",
+      "system": "vitals",
+      "label": "SpO2",
+      "type": "vital",
+      "value": 98,
+      "unit": "%",
+      "finding": null,
+      "status": "documented",
+      "abnormal": false,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "SpO₂ (%)"
+        }
+      ]
+    },
+    {
+      "id": "weight",
+      "system": "general",
+      "label": "Weight",
+      "type": "measurement",
+      "value": 4.0,
+      "unit": "kg",
+      "finding": null,
+      "status": "documented",
+      "abnormal": false,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Weight (kg)"
+        }
+      ]
+    },
+    {
+      "id": "height",
+      "system": "general",
+      "label": "Height",
+      "type": "measurement",
+      "value": 51.0,
+      "unit": "cm",
+      "finding": null,
+      "status": "documented",
+      "abnormal": false,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Height (cm)"
+        }
+      ]
+    },
+    {
+      "id": "respiratory_exam",
+      "system": "chest",
+      "label": "Chest",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Normal.",
+      "status": "documented",
+      "abnormal": false,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Respiratory Examination"
+        }
+      ]
+    },
+    {
+      "id": "cardiovascular_exam",
+      "system": "cardiovascular",
+      "label": "Heart",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Normal.",
+      "status": "documented",
+      "abnormal": false,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Cardiovascular Examination"
+        }
+      ]
+    },
+    {
+      "id": "abdominal_exam",
+      "system": "abdomen",
+      "label": "Abdomen",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Normal.",
+      "status": "documented",
+      "abnormal": false,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Abdominal Examination"
+        }
+      ]
+    },
+    {
+      "id": "skin_exam",
+      "system": "skin",
+      "label": "Skin",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Normal.",
+      "status": "documented",
+      "abnormal": false,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Skin Examination"
+        }
+      ]
+    },
+    {
+      "id": "neurological_exam",
+      "system": "neurological",
+      "label": "Neurological",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Prolonged brain-wave recording was done and its result was normal.",
+      "status": "documented",
+      "abnormal": false,
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Neurological Examination"
+        }
+      ]
+    }
+  ],
+  "investigations": {
+    "laboratory": {
+      "status": "not_documented",
+      "items": [],
+      "evidence": []
+    },
+    "imaging": {
+      "status": "not_documented",
+      "items": [],
+      "evidence": []
+    },
+    "other": {
+      "status": "performed",
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Neurological Examination"
+        }
+      ],
+      "items": [
+        {
+          "id": "eeg_prolonged",
+          "label": "Prolonged EEG",
+          "status": "performed",
+          "result_status": "available",
+          "modality": "eeg",
+          "report_text": "Prolonged EEG recording: normal result.",
+          "evidence": [
+            {
+              "origin": "record",
+              "source_ref_id": "src_excel",
+              "column": "Neurological Examination"
+            }
+          ],
+          "results": []
+        }
+      ]
+    }
+  },
+  "ground_truth": {
+    "final_diagnosis": {
+      "id": "infantile_seizures",
+      "label": "Infantile seizures (confirmed clinically, cause under investigation)",
+      "certainty": "confirmed",
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Final Clinical Diagnosis"
+        }
+      ]
+    },
+    "recorded_differentials": [
+      {
+        "id": "recorded_dx_1",
+        "text": "Seizures under investigation.",
+        "evidence": [
+          {
+            "origin": "record",
+            "source_ref_id": "src_excel",
+            "column": "Differential Diagnoses"
+          }
+        ]
+      }
+    ],
+    "actual_management": [
+      {
+        "id": "actual_mgmt_1",
+        "text": "Levetiracetam was given during the seizure episodes.",
+        "evidence": [
+          {
+            "origin": "record",
+            "source_ref_id": "src_excel",
+            "column": "History of Present Illness & Associated Symptoms"
+          }
+        ]
+      }
+    ],
+    "recommended_management_in_record": [],
+    "outcome_in_record": {
+      "id": "outcome_1",
+      "text": "Improved.",
+      "evidence": [
+        {
+          "origin": "record",
+          "source_ref_id": "src_excel",
+          "column": "Patient Outcome"
+        }
+      ]
+    },
+    "secondary_findings": [],
+    "severity": null
+  },
+  "educational_content": {
+    "diagnosis_leak_terms": [
+      "infantile seizures",
+      "epilepsy",
+      "epileptic",
+      "seizure disorder"
+    ],
+    "differential_candidates": [
+      {
+        "id": "benign_myoclonus",
+        "label": "Benign neonatal sleep myoclonus / jitteriness",
+        "rationale": "Episodes with eye deviation, desaturation and heart-rate drop are not benign movements.",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "id": "cns_infection",
+        "label": "CNS infection",
+        "rationale": "Temperature is only 37.7 °C; infection still needs to be excluded by tests.",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "id": "metabolic_cause",
+        "label": "Metabolic cause (low glucose or calcium)",
+        "rationale": "Must be excluded by blood tests; no results are documented.",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "id": "reflux_events",
+        "label": "Gastro-oesophageal reflux events",
+        "rationale": "Reflux does not cause rhythmic jerking with upward eye deviation and desaturation.",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      }
+    ],
+    "expected_management": [
+      {
+        "id": "em_abc",
+        "text": "Secure airway, give oxygen and monitor oxygen saturation and heart rate during episodes.",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "id": "em_glucose",
+        "text": "Check blood glucose at once.",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "id": "em_aed",
+        "text": "Give an anti-seizure medicine (for example levetiracetam) for ongoing episodes.",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "id": "em_workup",
+        "text": "Investigate the cause: electrolytes, calcium, infection screen and brain imaging as indicated.",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      }
+    ],
+    "learning_objectives": [
+      {
+        "id": "lo_1",
+        "text": "Recognise seizures in a young infant from eye deviation, limb jerking and desaturation.",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "id": "lo_2",
+        "text": "Stabilise first, then look for a reversible cause.",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      }
+    ],
+    "debrief": {
+      "id": "debrief",
+      "text": "A young infant with repeated limb jerking, upward eye deviation and desaturation needs stabilisation, glucose check, anti-seizure treatment and a search for the cause even if the EEG is normal between episodes.",
+      "evidence": [
+        {
+          "origin": "clinician_authored",
+          "authored_by": "YA-DOK test-case author (needs clinician review)"
+        }
+      ]
+    },
+    "relevance_by_item_id": [
+      {
+        "item_id": "chief_complaint",
+        "relevance": "essential",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "item_id": "episode_description",
+        "relevance": "essential",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "item_id": "episode_cardiorespiratory",
+        "relevance": "essential",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "item_id": "episodes_at_home",
+        "relevance": "helpful",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "item_id": "family_history",
+        "relevance": "helpful",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "item_id": "immunization",
+        "relevance": "optional",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "item_id": "feeding_type",
+        "relevance": "optional",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "item_id": "general_condition",
+        "relevance": "essential",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "item_id": "temperature",
+        "relevance": "essential",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "item_id": "spo2",
+        "relevance": "essential",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "item_id": "heart_rate",
+        "relevance": "essential",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "item_id": "neurological_exam",
+        "relevance": "essential",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      },
+      {
+        "item_id": "eeg_prolonged",
+        "relevance": "helpful",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      }
+    ],
+    "difficulty_factors": {
+      "presentation_typicality": "typical",
+      "distractor_similarity": "medium",
+      "evidence": [
+        {
+          "origin": "clinician_authored",
+          "authored_by": "YA-DOK test-case author (needs clinician review)"
+        }
+      ]
+    },
+    "hint_content": [
+      {
+        "id": "hint_1",
+        "text": "Stabilise breathing and oxygen first, then think about what could be reversible.",
+        "evidence": [
+          {
+            "origin": "clinician_authored",
+            "authored_by": "YA-DOK test-case author (needs clinician review)"
+          }
+        ]
+      }
+    ],
+    "medical_references": []
+  }
+}

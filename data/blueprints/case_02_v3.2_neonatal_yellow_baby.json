@@ -1,0 +1,490 @@
+{
+  "schema_version": "3.2",
+  "case_id": "NEO_YELLOW_POOR_FEEDING_V32",
+  "meta": {
+    "title": "Yellow skin and poor sucking in a 10-day-old boy",
+    "subtitle": "Neonatal unit admission",
+    "short_brief": "A 10-day-old breastfed boy has been yellow for 3 days, is less active and sucks poorly.",
+    "specialty": "Neonatology",
+    "setting": "Neonatal unit",
+    "content_language": "en",
+    "difficulty": "easy",
+    "estimated_duration_minutes": 12,
+    "metrics": null,
+    "thumbnail": null,
+    "anonymized": true,
+    "review_status": "approved",
+    "reviewed_by": "test-author",
+    "source_pages": [
+      "excel_row_4"
+    ],
+    "source_notes": [
+      "Source weight (4.0 kg) and height (36 cm) are implausible for a 10-day-old and were NOT transferred. Birth date removed."
+    ],
+    "review_flags": []
+  },
+  "patient": {
+    "display_name": "Youssef",
+    "age_months": 0,
+    "sex": "male",
+    "weight_kg": null
+  },
+  "persona": {
+    "respondent_role": "mother",
+    "speech_language": "ar-EG",
+    "emotional_state": "worried",
+    "speech_style": "simple everyday Egyptian Arabic",
+    "verbosity": "short",
+    "opening_line": "يا دكتور ابني عنده عشر أيام، بقاله تلات أيام لونه أصفر وحركته قليلة ومش قادر يمص اللبن كويس.",
+    "unknown_replies": []
+  },
+  "history_items": [
+    {
+      "id": "chief_complaint",
+      "category": "chief_complaint",
+      "known": true,
+      "facts": [
+        "Yellow skin for 3 days.",
+        "Reduced activity.",
+        "Unable to suck well."
+      ],
+      "volunteer_on_open_question": true,
+      "relevance": "essential",
+      "teaching_point": "Start with the main complaint.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "onset_duration",
+      "category": "onset_duration",
+      "known": true,
+      "facts": [
+        "The yellow colour started in the first days of life and has kept increasing with time."
+      ],
+      "volunteer_on_open_question": false,
+      "relevance": "essential",
+      "teaching_point": "Early onset or rapid rise suggests a pathological cause.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "feeding",
+      "category": "feeding",
+      "known": true,
+      "facts": [
+        "The baby is exclusively breastfed.",
+        "He sucks poorly and feeds less than before."
+      ],
+      "volunteer_on_open_question": false,
+      "relevance": "essential",
+      "teaching_point": "Feeding adequacy matters in neonatal jaundice.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "activity_behavior",
+      "category": "activity_behavior",
+      "known": true,
+      "facts": [
+        "The baby moves less than usual and looks weak."
+      ],
+      "volunteer_on_open_question": false,
+      "relevance": "essential",
+      "teaching_point": "Lethargy is a red flag in a neonate.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "home_medications",
+      "category": "home_medications",
+      "known": true,
+      "facts": [
+        "He is taking vitamin D drops.",
+        "Eye drops and alcohol for the umbilical cord are used."
+      ],
+      "volunteer_on_open_question": false,
+      "relevance": "helpful",
+      "teaching_point": null,
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "past_history",
+      "category": "past_history",
+      "known": true,
+      "facts": [
+        "No previous illness."
+      ],
+      "volunteer_on_open_question": false,
+      "relevance": "helpful",
+      "teaching_point": null,
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "family_history",
+      "category": "family_history",
+      "known": false,
+      "facts": [],
+      "volunteer_on_open_question": false,
+      "relevance": "helpful",
+      "teaching_point": "Ask about a family history of jaundice or blood disease.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "source_record"
+    },
+    {
+      "id": "fever",
+      "category": "fever",
+      "known": false,
+      "facts": [],
+      "volunteer_on_open_question": false,
+      "relevance": "helpful",
+      "teaching_point": "Ask about fever to screen for sepsis.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "source_record"
+    }
+  ],
+  "exam_items": [
+    {
+      "id": "general_condition",
+      "system": "general",
+      "label": "General Condition",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "The baby looks ill and weak.",
+      "abnormal": true,
+      "relevance": "essential",
+      "teaching_point": "Ill appearance in a neonate needs prompt work-up.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "temperature",
+      "system": "vitals",
+      "label": "Temperature",
+      "type": "vital",
+      "value": 37.0,
+      "unit": "°C",
+      "finding": null,
+      "abnormal": false,
+      "relevance": "essential",
+      "teaching_point": null,
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "heart_rate",
+      "system": "vitals",
+      "label": "Heart Rate",
+      "type": "vital",
+      "value": 150,
+      "unit": "bpm",
+      "finding": null,
+      "abnormal": false,
+      "relevance": "essential",
+      "teaching_point": null,
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "respiratory_rate",
+      "system": "vitals",
+      "label": "Respiratory Rate",
+      "type": "vital",
+      "value": 50,
+      "unit": "breaths/min",
+      "finding": null,
+      "abnormal": false,
+      "relevance": "essential",
+      "teaching_point": null,
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "blood_pressure",
+      "system": "vitals",
+      "label": "Blood Pressure",
+      "type": "vital",
+      "value": "80/50",
+      "unit": "mmHg",
+      "finding": null,
+      "abnormal": false,
+      "relevance": "helpful",
+      "teaching_point": null,
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "spo2",
+      "system": "vitals",
+      "label": "SpO2",
+      "type": "vital",
+      "value": 98,
+      "unit": "%",
+      "finding": null,
+      "abnormal": false,
+      "relevance": "essential",
+      "teaching_point": null,
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "skin_jaundice",
+      "system": "skin",
+      "label": "Skin",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Yellow discolouration of the skin.",
+      "abnormal": true,
+      "relevance": "essential",
+      "teaching_point": "Check the extent of jaundice (cephalo-caudal progression).",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "abdomen",
+      "system": "abdomen",
+      "label": "Abdomen",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Gas-filled abdomen.",
+      "abnormal": true,
+      "relevance": "helpful",
+      "teaching_point": null,
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "chest_exam",
+      "system": "chest",
+      "label": "Chest",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Normal.",
+      "abnormal": false,
+      "relevance": "helpful",
+      "teaching_point": null,
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "cardiac_exam",
+      "system": "cardiovascular",
+      "label": "Heart",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Normal.",
+      "abnormal": false,
+      "relevance": "helpful",
+      "teaching_point": null,
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    },
+    {
+      "id": "neuro_exam",
+      "system": "neurological",
+      "label": "Neurological",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Normal.",
+      "abnormal": false,
+      "relevance": "essential",
+      "teaching_point": "Look for signs of bilirubin neurotoxicity.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "excel_row_4"
+    }
+  ],
+  "investigations": [
+    {
+      "id": "bilirubin",
+      "label": "Serum Bilirubin",
+      "relevance": "essential",
+      "teaching_point": "Total serum bilirubin guides phototherapy.",
+      "results": [
+        {
+          "id": "tsb",
+          "label": "Total Serum Bilirubin",
+          "value": 16.2,
+          "unit": "mg/dL",
+          "ref_range": "<12 at this age",
+          "flag": "high",
+          "origin": "record",
+          "authored_by": null,
+          "source_page": "excel_row_4"
+        }
+      ]
+    },
+    {
+      "id": "cbc",
+      "label": "Complete Blood Count",
+      "relevance": "essential",
+      "teaching_point": "Hemoglobin helps look for hemolysis.",
+      "results": [
+        {
+          "id": "hemoglobin",
+          "label": "Hemoglobin",
+          "value": 20,
+          "unit": "g/dL",
+          "ref_range": "14-20",
+          "flag": "normal",
+          "origin": "record",
+          "authored_by": null,
+          "source_page": "excel_row_4"
+        }
+      ]
+    },
+    {
+      "id": "reticulocytes",
+      "label": "Reticulocyte Count",
+      "relevance": "essential",
+      "teaching_point": "A raised count supports hemolysis.",
+      "results": [
+        {
+          "id": "retic",
+          "label": "Reticulocytes",
+          "value": 3,
+          "unit": "%",
+          "ref_range": "0.5-2",
+          "flag": "high",
+          "origin": "record",
+          "authored_by": null,
+          "source_page": "excel_row_4"
+        }
+      ]
+    },
+    {
+      "id": "crp",
+      "label": "C-Reactive Protein",
+      "relevance": "helpful",
+      "teaching_point": "Screens for infection.",
+      "results": [
+        {
+          "id": "crp_result",
+          "label": "CRP",
+          "value": "negative",
+          "unit": null,
+          "ref_range": null,
+          "flag": "negative",
+          "origin": "record",
+          "authored_by": null,
+          "source_page": "excel_row_4"
+        }
+      ]
+    },
+    {
+      "id": "blood_groups",
+      "label": "Blood groups (mother and baby)",
+      "relevance": "essential",
+      "teaching_point": "Check ABO/Rh compatibility.",
+      "results": [
+        {
+          "id": "mother_group",
+          "label": "Mother blood group",
+          "value": "B positive",
+          "unit": null,
+          "ref_range": null,
+          "flag": null,
+          "origin": "record",
+          "authored_by": null,
+          "source_page": "excel_row_4"
+        },
+        {
+          "id": "baby_group",
+          "label": "Baby blood group",
+          "value": "A positive",
+          "unit": null,
+          "ref_range": null,
+          "flag": null,
+          "origin": "record",
+          "authored_by": null,
+          "source_page": "excel_row_4"
+        }
+      ]
+    }
+  ],
+  "imaging": [],
+  "ground_truth": {
+    "final_diagnosis": {
+      "id": "neonatal_hyperbilirubinemia_abo",
+      "label": "Neonatal hyperbilirubinemia, probably due to ABO incompatibility",
+      "leak_terms": [
+        "hyperbilirubinemia",
+        "ABO incompatibility",
+        "hemolytic disease",
+        "neonatal jaundice"
+      ]
+    },
+    "distractors": [
+      {
+        "id": "breastfeeding_jaundice",
+        "label": "Breastfeeding (inadequate intake) jaundice",
+        "why_not": "A blood-group mismatch with raised reticulocytes points to hemolysis rather than intake alone."
+      },
+      {
+        "id": "neonatal_sepsis",
+        "label": "Neonatal sepsis",
+        "why_not": "CRP is negative and the baby is afebrile with normal vital signs."
+      },
+      {
+        "id": "rh_isoimmunization",
+        "label": "Rh isoimmunization",
+        "why_not": "Mother and baby are both Rh positive."
+      },
+      {
+        "id": "physiological_jaundice",
+        "label": "Physiological jaundice",
+        "why_not": "Bilirubin of 16.2 mg/dL with lethargy and poor feeding is above the physiological range."
+      }
+    ],
+    "distractors_approved_by": "test-author",
+    "difficulty_factors": {
+      "presentation_typicality": "typical",
+      "distractor_similarity": "medium"
+    },
+    "secondary_findings": [],
+    "severity": "moderate",
+    "expected_management": [
+      "Start intensive phototherapy.",
+      "Monitor serum bilirubin regularly.",
+      "Support feeding and hydration.",
+      "Send direct Coombs test and review the bilirubin against exchange-transfusion thresholds."
+    ],
+    "management_in_record": [
+      "Intensive phototherapy in the incubator with bilirubin follow-up."
+    ],
+    "outcome_in_record": "Improved.",
+    "debrief": {
+      "summary": "A lethargic, poorly feeding neonate with high bilirubin, mild reticulocytosis and mismatched blood groups needs intensive phototherapy and close bilirubin monitoring.",
+      "learning_points": [
+        "Always check blood groups and reticulocytes in significant neonatal jaundice.",
+        "Lethargy and poor feeding are red flags.",
+        "A negative CRP makes sepsis less likely but does not exclude it."
+      ]
+    }
+  }
+}

@@ -1,0 +1,492 @@
+{
+  "schema_version": "3.2",
+  "case_id": "PED_RESP_FEVER_COUGH_V32",
+  "meta": {
+    "title": "Fever and cough in a school-age girl",
+    "subtitle": "Emergency admission",
+    "short_brief": "An 11-year-old girl with known recurrent chest problems is brought with 3 days of fever and cough that did not respond to home treatment.",
+    "specialty": "Pulmonology",
+    "setting": "Emergency department",
+    "content_language": "en",
+    "difficulty": "moderate",
+    "estimated_duration_minutes": 15,
+    "metrics": null,
+    "thumbnail": null,
+    "anonymized": true,
+    "review_status": "approved",
+    "reviewed_by": "test-author",
+    "source_pages": [
+      "admission_note_handwritten",
+      "progress_note_chest_exam",
+      "xray_image",
+      "vital_signs_chart",
+      "lab_flow_sheet",
+      "pharmacy_antibiotic_evaluation"
+    ],
+    "source_notes": [
+      "Hospital name, dates and patient identifiers removed. Weight and age from nursing admission assessment."
+    ],
+    "review_flags": []
+  },
+  "patient": {
+    "display_name": "Salma",
+    "age_months": 132,
+    "sex": "female",
+    "weight_kg": 37
+  },
+  "persona": {
+    "respondent_role": "mother",
+    "speech_language": "ar-EG",
+    "emotional_state": "worried",
+    "speech_style": "simple everyday Egyptian Arabic",
+    "verbosity": "short",
+    "opening_line": "يا دكتور بنتي عندها سخونية وكحة بقالها تلات أيام، وإدّيناها علاج في البيت ومفيش فايدة.",
+    "unknown_replies": []
+  },
+  "history_items": [
+    {
+      "id": "chief_complaint",
+      "category": "chief_complaint",
+      "known": true,
+      "facts": [
+        "Fever and cough for 3 days.",
+        "Home treatment did not improve the symptoms."
+      ],
+      "volunteer_on_open_question": true,
+      "relevance": "essential",
+      "teaching_point": "Always clarify the main complaint and its duration first.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "admission_note_handwritten"
+    },
+    {
+      "id": "fever_pattern",
+      "category": "fever",
+      "known": true,
+      "facts": [
+        "The child has had a fever for 3 days."
+      ],
+      "volunteer_on_open_question": false,
+      "relevance": "helpful",
+      "teaching_point": "Fever duration helps separate viral from bacterial illness.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "admission_note_handwritten"
+    },
+    {
+      "id": "cough_character",
+      "category": "cough",
+      "known": true,
+      "facts": [
+        "The cough is present, with chest noise at times."
+      ],
+      "volunteer_on_open_question": false,
+      "relevance": "helpful",
+      "teaching_point": "Characterise the cough (dry/wet, wheeze, night symptoms).",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "admission_note_handwritten"
+    },
+    {
+      "id": "past_history",
+      "category": "past_history",
+      "known": true,
+      "facts": [
+        "The child has known bronchial asthma."
+      ],
+      "volunteer_on_open_question": false,
+      "relevance": "essential",
+      "teaching_point": "Underlying asthma changes the differential and the treatment.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "admission_note_handwritten"
+    },
+    {
+      "id": "previous_admissions",
+      "category": "previous_admissions",
+      "known": true,
+      "facts": [
+        "Three previous hospital admissions due to pneumonia were reported."
+      ],
+      "volunteer_on_open_question": false,
+      "relevance": "essential",
+      "teaching_point": "Recurrent pneumonia suggests an underlying predisposition.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "admission_note_handwritten"
+    },
+    {
+      "id": "home_medications",
+      "category": "home_medications",
+      "known": true,
+      "facts": [
+        "Some treatment was given at home without improvement."
+      ],
+      "volunteer_on_open_question": false,
+      "relevance": "helpful",
+      "teaching_point": "Always ask what was already given.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "admission_note_handwritten"
+    },
+    {
+      "id": "breathing_difficulty",
+      "category": "breathing",
+      "known": true,
+      "facts": [
+        "The child is breathing faster than usual."
+      ],
+      "volunteer_on_open_question": false,
+      "relevance": "essential",
+      "teaching_point": "Respiratory distress drives urgency.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "progress_note_chest_exam"
+    },
+    {
+      "id": "vomiting",
+      "category": "vomiting",
+      "known": false,
+      "facts": [],
+      "volunteer_on_open_question": false,
+      "relevance": "optional",
+      "teaching_point": null,
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "source_record"
+    },
+    {
+      "id": "allergy",
+      "category": "allergy",
+      "known": false,
+      "facts": [],
+      "volunteer_on_open_question": false,
+      "relevance": "optional",
+      "teaching_point": null,
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "source_record"
+    },
+    {
+      "id": "immunization",
+      "category": "immunization",
+      "known": false,
+      "facts": [],
+      "volunteer_on_open_question": false,
+      "relevance": "optional",
+      "teaching_point": null,
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "source_record"
+    }
+  ],
+  "exam_items": [
+    {
+      "id": "temperature",
+      "system": "vitals",
+      "label": "Body Temperature",
+      "type": "vital",
+      "value": 37.3,
+      "unit": "°C",
+      "finding": null,
+      "abnormal": false,
+      "relevance": "essential",
+      "teaching_point": "Record temperature at presentation.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "vital_signs_chart"
+    },
+    {
+      "id": "heart_rate",
+      "system": "vitals",
+      "label": "Heart Rate",
+      "type": "vital",
+      "value": 90,
+      "unit": "bpm",
+      "finding": null,
+      "abnormal": false,
+      "relevance": "essential",
+      "teaching_point": "Heart rate is part of the primary survey.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "vital_signs_chart"
+    },
+    {
+      "id": "chest_air_entry",
+      "system": "chest",
+      "label": "Air Entry",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Bilateral air entry.",
+      "abnormal": false,
+      "relevance": "essential",
+      "teaching_point": "Check air entry on both sides.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "admission_note_handwritten"
+    },
+    {
+      "id": "bilateral_wheezes",
+      "system": "chest",
+      "label": "Chest Auscultation",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Bilateral wheezes.",
+      "abnormal": true,
+      "relevance": "essential",
+      "teaching_point": "Wheeze with fever suggests airway inflammation on top of infection.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "progress_note_chest_exam"
+    },
+    {
+      "id": "tachypnea",
+      "system": "chest",
+      "label": "Respiratory Pattern",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Tachypnea.",
+      "abnormal": true,
+      "relevance": "essential",
+      "teaching_point": "Count the respiratory rate for 1 full minute.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "progress_note_chest_exam"
+    },
+    {
+      "id": "intercostal_recession",
+      "system": "chest",
+      "label": "Respiratory Effort",
+      "type": "finding",
+      "value": null,
+      "unit": null,
+      "finding": "Intercostal recession.",
+      "abnormal": true,
+      "relevance": "essential",
+      "teaching_point": "Recession is a sign of increased work of breathing.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "progress_note_chest_exam"
+    },
+    {
+      "id": "weight",
+      "system": "general",
+      "label": "Weight",
+      "type": "measurement",
+      "value": 37,
+      "unit": "kg",
+      "finding": null,
+      "abnormal": false,
+      "relevance": "optional",
+      "teaching_point": null,
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "nursing_admission_assessment"
+    }
+  ],
+  "investigations": [
+    {
+      "id": "cbc",
+      "label": "Complete Blood Count",
+      "relevance": "helpful",
+      "teaching_point": "A CBC gives a first idea about infection.",
+      "results": [
+        {
+          "id": "hemoglobin",
+          "label": "Hemoglobin",
+          "value": 12.5,
+          "unit": "g/dL",
+          "ref_range": "11.5-15.5",
+          "flag": "normal",
+          "origin": "record",
+          "authored_by": null,
+          "source_page": "lab_flow_sheet"
+        },
+        {
+          "id": "rbc",
+          "label": "Red Blood Cell Count",
+          "value": 4.62,
+          "unit": "x10^6/uL",
+          "ref_range": "4.0-5.2",
+          "flag": "normal",
+          "origin": "record",
+          "authored_by": null,
+          "source_page": "lab_flow_sheet"
+        },
+        {
+          "id": "wbc",
+          "label": "White Blood Cell Count",
+          "value": 11.5,
+          "unit": "x10^3/uL",
+          "ref_range": "4.5-13.5",
+          "flag": "normal",
+          "origin": "record",
+          "authored_by": null,
+          "source_page": "lab_flow_sheet"
+        },
+        {
+          "id": "platelets",
+          "label": "Platelet Count",
+          "value": 276,
+          "unit": "x10^3/uL",
+          "ref_range": "150-450",
+          "flag": "normal",
+          "origin": "record",
+          "authored_by": null,
+          "source_page": "lab_flow_sheet"
+        }
+      ]
+    },
+    {
+      "id": "crp",
+      "label": "C-Reactive Protein",
+      "relevance": "helpful",
+      "teaching_point": "CRP helps decide whether antibiotics are justified.",
+      "results": [
+        {
+          "id": "crp_result",
+          "label": "CRP",
+          "value": "negative",
+          "unit": null,
+          "ref_range": null,
+          "flag": "negative",
+          "origin": "record",
+          "authored_by": null,
+          "source_page": "pharmacy_antibiotic_evaluation"
+        }
+      ]
+    },
+    {
+      "id": "chemistry_blood_gas",
+      "label": "Chemistry panel",
+      "relevance": "optional",
+      "teaching_point": "Routine in many EDs, rarely changes management here.",
+      "results": [
+        {
+          "id": "glucose",
+          "label": "Glucose",
+          "value": 116,
+          "unit": "mg/dL",
+          "ref_range": "70-140",
+          "flag": "normal",
+          "origin": "record",
+          "authored_by": null,
+          "source_page": "source_record"
+        },
+        {
+          "id": "lactate",
+          "label": "Lactic Acid",
+          "value": 1.6,
+          "unit": "mmol/L",
+          "ref_range": "0.5-2.2",
+          "flag": "normal",
+          "origin": "record",
+          "authored_by": null,
+          "source_page": "source_record"
+        },
+        {
+          "id": "hematocrit",
+          "label": "Hematocrit",
+          "value": 36,
+          "unit": "%",
+          "ref_range": "34-44",
+          "flag": "normal",
+          "origin": "record",
+          "authored_by": null,
+          "source_page": "source_record"
+        },
+        {
+          "id": "bicarbonate",
+          "label": "Bicarbonate",
+          "value": 20.3,
+          "unit": "mmol/L",
+          "ref_range": "22-28",
+          "flag": "low",
+          "origin": "record",
+          "authored_by": null,
+          "source_page": "source_record"
+        }
+      ]
+    }
+  ],
+  "imaging": [
+    {
+      "id": "xray_chest",
+      "label": "Chest X-ray",
+      "modality": "xray",
+      "body_part": "chest",
+      "image_asset": null,
+      "report_status": "available",
+      "report_text": "Findings consistent with bronchopneumonia.",
+      "relevance": "essential",
+      "teaching_point": "A chest X-ray confirms the lower respiratory infection.",
+      "origin": "record",
+      "authored_by": null,
+      "source_page": "xray_image"
+    }
+  ],
+  "ground_truth": {
+    "final_diagnosis": {
+      "id": "bronchopneumonia",
+      "label": "Bronchopneumonia in a child with bronchial asthma",
+      "leak_terms": [
+        "bronchopneumonia",
+        "pneumonia",
+        "chest infection"
+      ]
+    },
+    "distractors": [
+      {
+        "id": "asthma_exacerbation",
+        "label": "Acute asthma exacerbation without infection",
+        "why_not": "Fever for 3 days and a chest X-ray showing consolidation point to infection, not asthma alone."
+      },
+      {
+        "id": "viral_wheeze",
+        "label": "Viral-induced wheeze",
+        "why_not": "The chest X-ray shows infective changes beyond what viral wheeze produces."
+      },
+      {
+        "id": "foreign_body",
+        "label": "Foreign body aspiration",
+        "why_not": "No choking episode, signs are bilateral and fever is present for 3 days."
+      },
+      {
+        "id": "pleural_effusion",
+        "label": "Parapneumonic effusion / empyema",
+        "why_not": "The X-ray report does not describe an effusion and the child is improving on treatment."
+      }
+    ],
+    "distractors_approved_by": "test-author",
+    "difficulty_factors": {
+      "presentation_typicality": "typical",
+      "distractor_similarity": "medium"
+    },
+    "secondary_findings": [],
+    "severity": "moderate",
+    "expected_management": [
+      "Assess airway, breathing and oxygen saturation; give oxygen if saturation is low.",
+      "Give nebulised bronchodilator for the wheeze.",
+      "Start an appropriate antibiotic for bronchopneumonia and reassess after 48 hours.",
+      "Consider a short steroid course for the asthma component.",
+      "Antipyretic and adequate hydration.",
+      "Review the antibiotic when CRP and clinical course are available."
+    ],
+    "management_in_record": [
+      "IV antibiotic was used during admission.",
+      "Nebulizers were used during admission."
+    ],
+    "outcome_in_record": "Improved.",
+    "debrief": {
+      "summary": "An asthmatic child with fever, cough, wheeze, tachypnea and recession had a chest X-ray showing bronchopneumonia. Treat the infection and the airway component together, and review antibiotics against the clinical course.",
+      "learning_points": [
+        "Wheeze plus fever should not be labelled asthma alone: look for infection.",
+        "Tachypnea and recession show severity.",
+        "A negative CRP on follow-up supports antibiotic review."
+      ]
+    }
+  }
+}
