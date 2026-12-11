@@ -21,7 +21,9 @@ def _category(item: dict) -> str:
 
 def clinical_options(session: SimulationSession, search: str = "") -> dict[str, Any]:
     """Safe, result-free catalogue. Do not return exam findings or answer keys."""
-    data = session.case_data
+    from app.services.blueprint_compat import ensure_adapted_case_data
+
+    data = ensure_adapted_case_data(session.case_data)
     term = _key(search)
 
     raw_exams = data.get("exam_items")
@@ -85,6 +87,9 @@ def clinical_options(session: SimulationSession, search: str = "") -> dict[str, 
 
 def exam_result(case_data: dict, name: str) -> tuple[Any | None, dict | None]:
     """Find only a specifically authored F02 exam result."""
+    from app.services.blueprint_compat import ensure_adapted_case_data
+
+    case_data = ensure_adapted_case_data(case_data)
     wanted = _key(name)
     for item in case_data.get("exam_items", []):
         if isinstance(item, dict) and wanted in (_key(str(item.get("id", ""))),
@@ -101,6 +106,9 @@ def exam_result(case_data: dict, name: str) -> tuple[Any | None, dict | None]:
 
 def investigation_result(case_data: dict, name: str) -> tuple[Any | None, dict | None, str]:
     """Case result for a lab or imaging order, never generated defaults."""
+    from app.services.blueprint_compat import ensure_adapted_case_data
+
+    case_data = ensure_adapted_case_data(case_data)
     wanted = _key(name)
     raw = case_data.get("case_investigation_items")
     if isinstance(raw, list):

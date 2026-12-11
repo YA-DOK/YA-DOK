@@ -81,6 +81,9 @@ def _view(db: Session, case: ClinicalCase) -> AdminCaseSummary:
         review_lookup = {str(r.case_version_id): r for r in reviews}
     version_views = []
     for ver in versions:
+        raw_bp = ver.blueprint if isinstance(ver.blueprint, dict) else {}
+        fallback_meta: dict[str, object] | None = None
+        fallback_schema: str | None = None
         try:
             bp = validate_blueprint(ver.blueprint)
             issues = draft_publication_issues(bp)
@@ -88,12 +91,23 @@ def _view(db: Session, case: ClinicalCase) -> AdminCaseSummary:
                 issues += _public_metadata_issues(bp)
         except Exception:  # noqa: BLE001
             bp = None
-            issues = ["Blueprint validation failed"]
+            try:
+                from app.services.blueprint_compat import (
+                    adapt_blueprint,
+                    public_metadata_leak_issues,
+                )
+
+                adapted = adapt_blueprint(raw_bp, fallback_case_id=case.case_code)
+                fallback_meta = adapted["meta"]
+                fallback_schema = str(raw_bp.get("schema_version") or "flexible")
+                issues = public_metadata_leak_issues(raw_bp)
+            except Exception:  # noqa: BLE001
+                issues = ["Blueprint validation failed"]
         audit = review_lookup.get(str(ver.id))
         reviewed = bool(
-            isinstance(bp, CaseBlueprintV32)
+            (bp is not None or fallback_meta is not None)
             and audit
-            and audit.blueprint_sha256 == blueprint_hash(ver.blueprint)
+            and audit.blueprint_sha256 == blueprint_hash(raw_bp)
         )
         # A valid approved JSON is still not publishable without independent audit evidence.
         blockers = len(issues) + (0 if reviewed else 1)
@@ -101,18 +115,25 @@ def _view(db: Session, case: ClinicalCase) -> AdminCaseSummary:
             AdminVersionSummary(
                 version_number=ver.version_number,
                 created_at=ver.created_at.isoformat() if ver.created_at else None,
-                is_published=isinstance(bp, CaseBlueprintV32)
+                is_published=(bp is not None or fallback_meta is not None)
                 and case.published_version_number == ver.version_number
                 and case.archived_at is None
                 and ver.published_at is not None,
                 has_clinical_approval=reviewed,
                 publication_blocker_count=blockers,
-                review_status=bp.meta.review_status if bp else "invalid",
-                schema_version=bp.schema_version if bp else None,
+                review_status=(
+                    bp.meta.review_status
+                    if bp
+                    else str(fallback_meta.get("review_status") or "draft")
+                    if fallback_meta
+                    else "invalid"
+                ),
+                schema_version=bp.schema_version if bp else fallback_schema,
             )
         )
     latest = versions[0] if versions else None
-    safe_meta = (latest.blueprint or {}).get("meta", {}) if latest else {}
+    latest_raw = (latest.blueprint or {}) if latest and isinstance(latest.blueprint, dict) else {}
+    safe_meta = latest_raw.get("meta") if isinstance(latest_raw.get("meta"), dict) else latest_raw
     return AdminCaseSummary(
         case_id=case.case_code,
         title=safe_meta.get("title") if isinstance(safe_meta, dict) else None,

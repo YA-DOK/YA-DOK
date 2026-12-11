@@ -55,7 +55,10 @@ def build_clinical_review(session: SimulationSession) -> dict[str, Any]:
     if not session.is_completed:
         raise ValueError("Clinical review is only available after session completion.")
 
-    catalogue = _authored_items(session.case_data)
+    from app.services.blueprint_compat import ensure_adapted_case_data
+
+    adapted_case = ensure_adapted_case_data(session.case_data)
+    catalogue = _authored_items(adapted_case)
     event_list = session.events
     created = next((e for e in event_list if e.event_type == "session_created"), None)
     start = _utc(created.timestamp) if created else None
@@ -93,7 +96,7 @@ def build_clinical_review(session: SimulationSession) -> dict[str, Any]:
 
     essentials = {"total": 0, "attempted": 0, "not_requested": 0}
     for section, key in (("examination", "exam_items"), ("investigation", "case_investigation_items"), ("investigation", "imaging")):
-        for item in session.case_data.get(key, []) or []:
+        for item in adapted_case.get(key, []) or []:
             if not isinstance(item, dict) or item.get("relevance") != "essential":
                 continue
             essentials["total"] += 1

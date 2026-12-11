@@ -82,11 +82,15 @@ def _load_owned_session_and_blueprint(
         if case_ver_id:
             try:
                 from app.models.case import CaseVersion
+                from app.services.blueprint_compat import adapt_blueprint
 
                 with pg.session_factory() as db:
                     ver = db.get(CaseVersion, UUID(str(case_ver_id)))
                     if ver is not None and isinstance(ver.blueprint, dict):
-                        full_blueprint = dict(ver.blueprint)
+                        full_blueprint = adapt_blueprint(
+                            ver.blueprint,
+                            fallback_case_id=getattr(session, "case_code", None),
+                        )
             except Exception:
                 full_blueprint = None
         return session, full_blueprint, pg

@@ -186,7 +186,7 @@ class PostgresChatRepository:
             s = SimulationSessionModel
             row = db.execute(
                 select(s.user_id, s.current_phase, s.is_completed, s.is_paused, s.case_data, s.case_version_id,
-                       CaseVersion.published_at, CaseVersion.blueprint["ground_truth"]["final_diagnosis"].label("diagnosis"),
+                       CaseVersion.published_at, CaseVersion.blueprint.label("raw_blueprint"),
                        Profile.full_name)
                 .outerjoin(CaseVersion, CaseVersion.id == s.case_version_id)
                 .outerjoin(Profile, Profile.id == s.user_id)
@@ -196,8 +196,10 @@ class PostgresChatRepository:
                 return None
             # Load the pinned session facts once. Only leak screening uses the hidden label/terms.
             blueprint = deepcopy(row.case_data)
-            if isinstance(row.diagnosis, dict):
-                blueprint["ground_truth"] = {"final_diagnosis": row.diagnosis}
+            if isinstance(row.raw_blueprint, dict):
+                from app.services.blueprint_compat import extract_secret_ground_truth
+
+                blueprint["ground_truth"] = extract_secret_ground_truth(row.raw_blueprint)
             return SessionSnapshot(
                 session_id=session_id, owner_user_id=row.user_id, phase=row.current_phase,
                 is_completed=row.is_completed, is_paused=row.is_paused, blueprint=blueprint,

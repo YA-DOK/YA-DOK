@@ -56,9 +56,33 @@ def _bounded(value: Any, max_chars: int) -> str:
     return value.strip()[:max_chars] if isinstance(value, str) else ""
 
 
+_OBSOLETE_VERSIONS = {"1", "1.0", "2", "2.0", "3", "3.0", "3.1"}
+
+
+def _is_supported_or_adaptable(blueprint: dict[str, Any]) -> bool:
+    ver = blueprint.get("schema_version")
+    if ver is None:
+        return any(k in blueprint for k in ("history_items", "clinical_history", "history", "symptoms"))
+    ver_str = str(ver).strip()
+    if ver_str in _OBSOLETE_VERSIONS or ver_str.startswith(("0.", "1.", "2.")):
+        return False
+    return True
+
+
 def project_history(blueprint: dict[str, Any]) -> HistoryProjection:
-    if blueprint.get("schema_version") != "3.2":
+    if not isinstance(blueprint, dict) or not _is_supported_or_adaptable(blueprint):
         raise failure(409, "UNSUPPORTED_BLUEPRINT", "This case version uses an unsupported blueprint schema.")
+
+    needs_adaptation = (
+        blueprint.get("schema_version") != "3.2"
+        or ("history_items" not in blueprint and any(k in blueprint for k in ("clinical_history", "history", "symptoms")))
+        or isinstance((blueprint.get("patient") or {}).get("age"), dict)
+    )
+    if needs_adaptation:
+        from app.services.blueprint_compat import adapt_blueprint
+
+        blueprint = adapt_blueprint(blueprint)
+
     persona = blueprint.get("persona") or {}
     patient = blueprint.get("patient") or {}
     if not isinstance(persona, dict) or not isinstance(patient, dict):
@@ -87,31 +111,35 @@ def project_history(blueprint: dict[str, Any]) -> HistoryProjection:
         raise failure(409, "MISSING_CLINICAL_HISTORY", "There are no known history facts for this case.")
 
     # This is read *only* for response screening, never included in model messages.
-    truth = blueprint.get("ground_truth") or {}
-    diagnosis = truth.get("final_diagnosis") or {} if isinstance(truth, dict) else {}
-    leak_terms = []
-    if isinstance(diagnosis, dict):
-        leak_terms.extend([diagnosis.get("label"), *(diagnosis.get("leak_terms") or [])])
+    from app.services.blueprint_compat import extract_secret_ground_truth
+
+    gt = extract_secret_ground_truth(blueprint)
+    leak_terms = list((gt.get("final_diagnosis") or {}).get("leak_terms") or [])
     # Respect deidentification: use only synthetic display name; never unfiltered clinical records.
     age = patient.get("age_months")
     if not isinstance(age, int) or isinstance(age, bool) or age < 0:
         age = "unknown"
+    age_display = _bounded(patient.get("age_display"), 40)
     sex = _bounded(patient.get("sex"), 16)
-    description = f"{age} months old, sex: {sex}"
+    description = f"{age_display or f'{age} months'} old, sex: {sex}"
     # Public, approved patient demographics are evidence too. Do not make the
     # LLM answer age from prompt metadata while requiring impossible history IDs.
     # Keep these separate from history_items so existing F02 rubrics do not change.
     demographic_facts: list[dict[str, str]] = []
     age_months = age if isinstance(age, int) else None
-    if age_months is not None:
-        years, remaining = divmod(age_months, 12)
-        forms = [f"Patient age is {age_months} months"]
-        if years:
-            forms.append(f"equivalent to {years} years and {remaining} months")
-            if remaining == 0:
-                forms.append(f"exactly {years} years")
-            elif remaining == 6:
-                forms.append(f"equivalent to {years + 0.5:g} years")
+    if age_months is not None or age_display:
+        forms: list[str] = []
+        if age_display and (age_months is None or age_display != f"{age_months} months"):
+            forms.append(f"Patient age is {age_display}")
+        if age_months is not None:
+            years, remaining = divmod(age_months, 12)
+            forms.append(f"Patient age is {age_months} months")
+            if years:
+                forms.append(f"equivalent to {years} years and {remaining} months")
+                if remaining == 0:
+                    forms.append(f"exactly {years} years")
+                elif remaining == 6:
+                    forms.append(f"equivalent to {years + 0.5:g} years")
         demographic_facts.append({
             "id": "demographic_age__0", "category": "demographic",
             "fact": "; ".join(forms) + ".",

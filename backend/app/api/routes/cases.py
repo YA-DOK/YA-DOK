@@ -119,3 +119,108 @@ def import_v4_draft(
         unchanged=result.unchanged,
         publication_blocker_count=len(draft_publication_issues(blueprint)),
     )
+
+
+@router.post(
+    "/import-flexible",
+    response_model=CaseImportResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_admin)],
+)
+def import_flexible_case(
+    payload: Annotated[object, Body()],
+    db: Annotated[Session, Depends(get_db)],
+    publish: bool = False,
+):
+    """Universal schema-tolerant case import supporting v3.2, v4.0, and future templates."""
+    import re
+    from datetime import UTC, datetime
+    from sqlalchemy import select
+    from app.models.case import CaseVersion, ClinicalCase
+    from app.services.blueprint_compat import adapt_blueprint, public_metadata_leak_issues
+
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="Blueprint must be a JSON object")
+
+    try:
+        adapted = adapt_blueprint(payload)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="Invalid case blueprint payload") from None
+
+    case_code = adapted["case_id"]
+    if (
+        not case_code
+        or case_code == "CASE-UNSPECIFIED"
+        or len(case_code) > 120
+        or not re.fullmatch(r"[A-Za-z0-9_-]{3,120}", case_code)
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="A valid case_id (3-120 alphanumeric/dash/underscore chars) is required",
+        )
+
+    leak_issues = public_metadata_leak_issues(payload)
+    if publish and leak_issues:
+        raise HTTPException(status_code=409, detail="Public metadata reveals a diagnosis/leak term")
+
+    stored_payload = dict(payload)
+    stored_payload["case_id"] = case_code
+
+    try:
+        case = db.scalar(
+            select(ClinicalCase)
+            .where(ClinicalCase.case_code == case_code)
+            .with_for_update()
+        )
+        if case is None:
+            case = ClinicalCase(case_code=case_code)
+            db.add(case)
+            db.flush()
+
+        last = db.scalar(
+            select(CaseVersion)
+            .where(CaseVersion.case_id == case.id)
+            .order_by(CaseVersion.version_number.desc())
+            .limit(1)
+        )
+        if last is not None and last.blueprint == stored_payload:
+            unchanged = True
+            target_version = last
+        else:
+            unchanged = False
+            next_num = (last.version_number + 1) if last is not None else 1
+            target_version = CaseVersion(
+                case_id=case.id,
+                version_number=next_num,
+                blueprint=stored_payload,
+            )
+            db.add(target_version)
+            db.flush()
+
+        if publish:
+            if target_version.published_at is None:
+                target_version.published_at = datetime.now(UTC)
+            if case.published_version_number != target_version.version_number:
+                case.published_version_number = target_version.version_number
+                unchanged = False
+
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Concurrent import conflict; retry the request") from None
+    except Exception:
+        db.rollback()
+        raise
+
+    is_pub = (
+        case.published_version_number == target_version.version_number
+        and target_version.published_at is not None
+    )
+    return CaseImportResponse(
+        case_id=case_code,
+        version_number=target_version.version_number,
+        status="published" if is_pub else "draft",
+        unchanged=unchanged,
+        publication_blocker_count=len(leak_issues),
+    )
+

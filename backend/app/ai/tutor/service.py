@@ -266,9 +266,17 @@ class AITutorService:
         dismissed = dismissed_hint_ids or set()
         shown = shown_hint_ids or set()
         current_time = _utc(now or datetime.now(UTC))
-        case_data = session.case_data or {}
+        from app.services.blueprint_compat import (
+            ensure_adapted_case_data,
+            extract_secret_ground_truth,
+        )
+
+        raw_case = session.case_data or {}
+        case_data = ensure_adapted_case_data(raw_case)
+        if ground_truth is None and ("ground_truth" in raw_case or "educational_content" in raw_case):
+            ground_truth = extract_secret_ground_truth(raw_case)
         emergency, danger_signals = detect_emergency_context(case_data, ground_truth)
-        leaks = _leak_terms(case_data, ground_truth)
+        leaks = _leak_terms(raw_case, ground_truth)
         progress = summarize_session_progress(session)
         catalogue = _authored_lookup(case_data)
 
@@ -282,6 +290,7 @@ class AITutorService:
 
         candidate = self._detect_candidate(
             session=session,
+            case_data=case_data,
             progress=progress,
             catalogue=catalogue,
             emergency=emergency,
@@ -340,6 +349,7 @@ class AITutorService:
         self,
         *,
         session: SimulationSession,
+        case_data: dict[str, Any],
         progress: dict[str, Any],
         catalogue: dict[str, dict[str, dict[str, Any]]],
         emergency: bool,
@@ -352,7 +362,7 @@ class AITutorService:
         exams: list[str] = progress["examinations"]
         investigations: list[str] = progress["investigations"]
         last_ev = progress["last_action_event"]
-        brief = str((session.case_data.get("meta") or {}).get("short_brief") or "pediatric assessment")
+        brief = str((case_data.get("meta") or {}).get("short_brief") or "pediatric assessment")
 
         def unseen(rule_key: str) -> bool:
             return _make_hint_id(session.session_id, rule_key) not in seen_ids
@@ -469,7 +479,7 @@ class AITutorService:
             elif last_ev.event_type == "diagnosis_submitted":
                 # Submitted final diagnosis without doing essential history/exam
                 essential_exams = [
-                    it for it in (session.case_data.get("exam_items") or [])
+                    it for it in (case_data.get("exam_items") or [])
                     if isinstance(it, dict) and it.get("relevance") == "essential"
                 ]
                 done_exam_norms = {_norm(x) for x in exams}
@@ -536,7 +546,7 @@ class AITutorService:
         # B2: Did some exam, missed essential exams, or needs investigations
         if len(exams) >= 1 and len(investigations) == 0 and not session.diagnosis and idle_seconds >= cfg.exam_to_investigations_inactivity_seconds:
             essential_exams = [
-                it for it in (session.case_data.get("exam_items") or [])
+                it for it in (case_data.get("exam_items") or [])
                 if isinstance(it, dict) and it.get("relevance") == "essential"
             ]
             done_exam_norms = {_norm(x) for x in exams}
@@ -559,8 +569,8 @@ class AITutorService:
 
             essential_invs = [
                 it for it in (
-                    *(session.case_data.get("case_investigation_items") or []),
-                    *(session.case_data.get("imaging") or []),
+                    *(case_data.get("case_investigation_items") or []),
+                    *(case_data.get("imaging") or []),
                 )
                 if isinstance(it, dict) and it.get("relevance") in ("essential", "helpful")
             ]

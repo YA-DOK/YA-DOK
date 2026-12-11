@@ -41,7 +41,9 @@ def available(session_id: str, user: CurrentUser, search: str = ""):
 
 def build_patient_summary(session) -> dict:
     """Allowlist from the authenticated session snapshot; never expose blueprint or findings."""
-    data = session.case_data if isinstance(session.case_data, dict) else {}
+    from app.services.blueprint_compat import ensure_adapted_case_data
+
+    data = ensure_adapted_case_data(session.case_data if isinstance(session.case_data, dict) else {})
     patient = data.get("patient") if isinstance(data.get("patient"), dict) else {}
     persona = data.get("persona") if isinstance(data.get("persona"), dict) else {}
     meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
@@ -85,8 +87,9 @@ def build_baseline_vitals(session) -> dict[str, dict[str, str]]:
     """Strict allowlist: no private narrative, diagnosis, or investigation results."""
     import math
     import re
+    from app.services.blueprint_compat import ensure_adapted_case_data
 
-    case = session.case_data if isinstance(session.case_data, dict) else {}
+    case = ensure_adapted_case_data(session.case_data if isinstance(session.case_data, dict) else {})
     items = case.get("exam_items")
     if not isinstance(items, list):
         return {}

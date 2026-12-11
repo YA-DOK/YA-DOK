@@ -8,13 +8,14 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict
-from sqlalchemy import Integer, and_, func, select
+from pydantic import BaseModel, ConfigDict, field_validator
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.case import CaseVersion, ClinicalCase
+from app.services.blueprint_compat import parse_flexible_int
 
 router = APIRouter(
     prefix="/cases",
@@ -37,6 +38,12 @@ class StudentCaseSummary(BaseModel):
     setting: str | None = None
     difficulty: str | None = None
     estimated_duration_minutes: int | None = None
+
+    @field_validator("estimated_duration_minutes", mode="before")
+    @classmethod
+    def _coerce_duration(cls, value: object) -> int | None:
+        parsed = parse_flexible_int(value)
+        return parsed if parsed is not None and parsed > 0 else None
 
 
 class StudentCasePage(BaseModel):
@@ -63,10 +70,8 @@ def _published_query():
             _meta_text("specialty").label("specialty"),
             _meta_text("setting").label("setting"),
             _meta_text("difficulty").label("difficulty"),
-            # Missing metadata stays NULL instead of causing JSON parsing failures.
-            func.jsonb_extract_path_text(
-                CaseVersion.blueprint, "meta", "estimated_duration_minutes"
-            ).cast(Integer).label("estimated_duration_minutes"),
+            # Parsed safely in Python so strings/floats/blanks in future templates never crash SQL.
+            _meta_text("estimated_duration_minutes").label("estimated_duration_minutes"),
         )
         .select_from(ClinicalCase)
         .join(

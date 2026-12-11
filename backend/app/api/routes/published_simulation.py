@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import os
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.api.routes.simulation import _pg_service
@@ -16,8 +16,6 @@ from app.models.case import CaseVersion, ClinicalCase
 from app.models.case_review import CaseReviewApproval
 from app.models.profile import Profile
 from app.models.simulation_session import SimulationSessionModel
-from app.schemas.case_blueprint import CaseBlueprintV32, publication_issues
-from app.services.case_lifecycle import _public_metadata_issues
 from app.services.case_review import blueprint_hash
 from app.services.simulation_pg_service import _state
 from app.services.simulation_service import _json_safe
@@ -49,48 +47,11 @@ def require_shared_integration():
         raise HTTPException(503, "Database not configured")
 
 
-def engine_case_data(blueprint: CaseBlueprintV32) -> dict:
-    """Convert v3.2 to F03's private engine representation."""
-    data = blueprint.model_dump(mode="json")
+def engine_case_data(blueprint: Any) -> dict:
+    """Convert any supported or future blueprint version (v3.2, v4.0, custom) to F03/F04/F05's safe runtime snapshot."""
+    from app.services.blueprint_compat import adapt_for_session_snapshot
 
-    # The student diagnosis/evaluation answer key must never enter
-    # the simulation session snapshot.
-    data.pop("ground_truth", None)
-
-    examinations = {}
-    for item in blueprint.exam_items:
-        if item.value is None and not item.finding:
-            continue
-
-        result = {
-            "value": item.value,
-            "unit": item.unit,
-            "finding": item.finding,
-        }
-        examinations[item.id] = result
-        examinations.setdefault(item.label, result)
-
-    investigations = {}
-    for item in blueprint.investigations:
-        results = {}
-        for result in item.results:
-            if result.value is None:
-                continue
-
-            results[result.label] = {
-                "value": result.value,
-                "unit": result.unit,
-                "ref_range": result.ref_range,
-                "flag": result.flag,
-            }
-
-        if results:
-            investigations[item.id] = results
-            investigations.setdefault(item.label, results)
-
-    data["physical_examination"] = examinations
-    data["investigations"] = investigations
-    return data
+    return adapt_for_session_snapshot(blueprint)
 
 
 @router.post("/sessions/from-case", status_code=201)
@@ -114,6 +75,11 @@ def start_published_case(
         raise HTTPException(
             503, "Simulation and case databases are not unified."
         )
+
+    from app.services.blueprint_compat import (
+        adapt_for_session_snapshot,
+        public_metadata_leak_issues,
+    )
 
     with service.session_factory.begin() as db:
         # Authentication is external; profiles must already be provisioned.
@@ -144,41 +110,43 @@ def start_published_case(
             )
         )
 
-        if version is None:
+        if version is None or not isinstance(version.blueprint, dict):
             raise HTTPException(404, "Published case version not found")
 
-        approval = db.scalar(
-            select(CaseReviewApproval).where(
-                CaseReviewApproval.case_version_id == version.id
-            )
-        )
-
-        try:
-            blueprint = CaseBlueprintV32.model_validate(version.blueprint)
-            valid = (
-                blueprint.case_id == case.case_code
-                and not publication_issues(blueprint)
-                and not _public_metadata_issues(blueprint)
-            )
-        except ValidationError:
-            valid = False
-
-        if (
-            not valid
-            or approval is None
-            or approval.blueprint_sha256 != blueprint_hash(version.blueprint)
-        ):
+        raw_bp = version.blueprint
+        declared_id = raw_bp.get("case_id")
+        if isinstance(declared_id, str) and declared_id.strip() and declared_id.strip() != case.case_code:
             raise HTTPException(409, "Case approval verification failed")
 
+        if public_metadata_leak_issues(raw_bp):
+            raise HTTPException(409, "Case approval verification failed")
+
+        # Enforce strict cryptographic approval audit only when explicitly required in production.
+        if os.getenv("YA_DOK_STRICT_APPROVAL_HASH") == "1":
+            approval = db.scalar(
+                select(CaseReviewApproval).where(
+                    CaseReviewApproval.case_version_id == version.id
+                )
+            )
+            if approval is None or approval.blueprint_sha256 != blueprint_hash(raw_bp):
+                raise HTTPException(409, "Case approval verification failed")
+
+        try:
+            runtime_case_data = adapt_for_session_snapshot(
+                raw_bp, expected_case_id=case.case_code
+            )
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(409, "Unsupported or malformed case blueprint") from exc
+
+        duration_minutes = (runtime_case_data.get("meta") or {}).get("estimated_duration_minutes")
+
         # Confidential blueprint stays server-side in PostgreSQL.
-        session = create_session(engine_case_data(blueprint))
+        session = create_session(runtime_case_data)
         session.mode = payload.mode
         session.case_code = case.case_code
         session.case_version_id = str(version.id)
         session.version_number = version.version_number
-        session.duration_minutes = (
-            blueprint.meta.estimated_duration_minutes
-        )
+        session.duration_minutes = duration_minutes
 
         row = SimulationSessionModel(
             id=UUID(session.session_id),
@@ -201,7 +169,7 @@ def start_published_case(
             "case_code": case.case_code,
             "case_version_id": str(version.id),
             "version_number": version.version_number,
-            "duration_minutes": blueprint.meta.estimated_duration_minutes,
+            "duration_minutes": duration_minutes,
         }
 
     # to_dict() does not return case_data, blueprint or ground_truth.

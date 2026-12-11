@@ -364,7 +364,21 @@ class AIEvaluatorService:
         if not session.is_completed:
             raise ValueError("AI Evaluation is available only after simulation completion.")
 
-        case_data = session.case_data or {}
+        from app.services.blueprint_compat import adapt_blueprint, ensure_adapted_case_data
+
+        raw_case = session.case_data or {}
+        case_data = ensure_adapted_case_data(raw_case)
+        if isinstance(full_blueprint, dict) and full_blueprint:
+            full_blueprint = adapt_blueprint(
+                full_blueprint,
+                fallback_case_id=getattr(session, "case_code", None) or raw_case.get("case_id"),
+            )
+        elif "ground_truth" in raw_case or "educational_content" in raw_case or raw_case.get("schema_version") not in (None, "3.2"):
+            full_blueprint = adapt_blueprint(
+                raw_case,
+                fallback_case_id=getattr(session, "case_code", None),
+            )
+
         case_id = str(
             getattr(session, "case_code", None)
             or (full_blueprint or {}).get("case_id")
