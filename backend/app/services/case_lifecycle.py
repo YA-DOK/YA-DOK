@@ -68,7 +68,10 @@ def _result(case: ClinicalCase, *, unchanged: bool) -> LifecycleResult:
     )
 
 
-def _public_metadata_issues(blueprint: CaseBlueprintV32) -> list[str]:
+from app.schemas.case_blueprint_v4 import CaseBlueprintV40
+
+
+def _public_metadata_issues(blueprint: CaseBlueprintV32 | CaseBlueprintV40) -> list[str]:
     """Cheap defense against obvious answer leaks in student-visible metadata.
 
     This cannot replace a clinician/editor reviewing the student's first view.
@@ -81,12 +84,51 @@ def _public_metadata_issues(blueprint: CaseBlueprintV32) -> list[str]:
         )
     ).casefold()
     diagnosis = blueprint.ground_truth.final_diagnosis
-    terms = [diagnosis.label, *diagnosis.leak_terms]
+
+    if isinstance(blueprint, CaseBlueprintV40):
+        terms = [
+            diagnosis.label if diagnosis else None,
+            *blueprint.educational_content.diagnosis_leak_terms,
+        ]
+    else:
+        terms = [diagnosis.label, *diagnosis.leak_terms]
     return [
         "public metadata reveals a diagnosis/leak term"
         for term in terms
         if isinstance(term, str) and len(term.strip()) >= 3 and term.strip().casefold() in public_text
     ][:1]
+
+
+def validate_publication_candidate(
+    payload: dict, case_code: str
+) -> CaseBlueprintV32 | CaseBlueprintV40:
+    """Shared validation for publication and session creation."""
+    from app.services.blueprint_versions import draft_publication_issues
+
+    try:
+        if isinstance(payload, dict) and payload.get("schema_version") == "4.0":
+            blueprint = CaseBlueprintV40.model_validate(payload)
+        else:
+            blueprint = CaseBlueprintV32.model_validate(payload)
+    except ValidationError:
+        raise PublicationBlocked(
+            ["stored blueprint fails structural validation"]
+        ) from None
+
+    if blueprint.case_id != case_code:
+        raise PublicationBlocked(
+            ["blueprint case ID does not match stored case"]
+        )
+
+    issues = (
+        draft_publication_issues(blueprint)
+        + _public_metadata_issues(blueprint)
+    )
+
+    if issues:
+        raise PublicationBlocked(issues)
+
+    return blueprint
 
 
 def publish_case_version(db: Session, case_code: str, version_number: int) -> LifecycleResult:
@@ -105,15 +147,9 @@ def publish_case_version(db: Session, case_code: str, version_number: int) -> Li
     )
     if version is None:
         raise VersionNotFound()
-    try:
-        blueprint = CaseBlueprintV32.model_validate(version.blueprint)
-    except ValidationError:
-        raise PublicationBlocked(["stored blueprint fails v3.2 structural validation"]) from None
-    if blueprint.case_id != case.case_code:
-        raise PublicationBlocked(["blueprint case ID does not match stored case"])
-    issues = publication_issues(blueprint) + _public_metadata_issues(blueprint)
-    if issues:
-        raise PublicationBlocked(issues)
+    blueprint = validate_publication_candidate(
+        version.blueprint, case.case_code
+    )
     # Validate independent server-recorded approval for the EXACT immutable snapshot.
     # Importing JSON with review_status='approved' alone must never enable publication.
     from app.models.case_review import CaseReviewApproval

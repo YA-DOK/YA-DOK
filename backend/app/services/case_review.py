@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.models.case import CaseVersion, ClinicalCase
 from app.models.case_review import CaseReviewApproval
 from app.schemas.case_blueprint import CaseBlueprintV32, publication_issues
+from app.schemas.case_blueprint_v4 import CaseBlueprintV40, publication_preflight
 from app.services.case_lifecycle import (
     CaseArchived,
     CaseNotFound,
@@ -45,7 +46,7 @@ class ApprovalResult:
     unchanged: bool
 
 
-def approve_new_snapshot(db: Session, case_code: str, blueprint: CaseBlueprintV32,
+def approve_new_snapshot(db: Session, case_code: str, blueprint: CaseBlueprintV32 | CaseBlueprintV40,
                          reviewer_user_id: UUID, evidence_reference: str) -> ApprovalResult:
     """Create an approved immutable NEW version, never edit an imported draft.
 
@@ -53,7 +54,12 @@ def approve_new_snapshot(db: Session, case_code: str, blueprint: CaseBlueprintV3
     """
     if blueprint.case_id != case_code:
         raise PublicationBlocked(["blueprint case_id does not match URL"])
-    issues = publication_issues(blueprint) + _public_metadata_issues(blueprint)
+    if isinstance(blueprint, CaseBlueprintV40):
+        issues = publication_preflight(blueprint)
+    else:
+        issues = publication_issues(blueprint)
+
+    issues += _public_metadata_issues(blueprint)
     if issues:
         raise PublicationBlocked(issues)
 

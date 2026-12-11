@@ -458,7 +458,21 @@ class ChatService:
             if prior is not None:
                 return prior
             raise failure(409, "CHAT_NOT_ALLOWED", "Patient chat requires an active, unpaused session.")
-        projection = project_history(snapshot.blueprint)
+        if snapshot.blueprint.get("schema_version") == "4.0":
+            from app.ai.f04.versioned_projection import project_history_for_version
+
+            try:
+                projection = project_history_for_version(
+                    snapshot.blueprint,
+                    screen_hidden=contains_hidden_answer,
+                )
+            except (ValueError, TypeError):
+                raise failure(
+                    409, "INVALID_BLUEPRINT",
+                    "Invalid V4 patient context."
+                ) from None
+        else:
+            projection = project_history(snapshot.blueprint)
         # Repository enforces user quota + in-flight limits ATOMICALLY for new IDs.
         # Already finished IDs bypass quota, preserving safe retry/idempotency.
         reservation = await timed("db_reserve", self.repository.reserve_message(
@@ -520,6 +534,14 @@ class ChatService:
                     "f04_stage request_id=%s stage=db_context_from_reservation ms=0", request_id,
                 )
             policy = SYSTEM_POLICY if arabic else SYSTEM_POLICY.replace('natural, brief Egyptian Arabic', 'natural, brief '+projection.language, 1)
+            if projection.age is not None:
+                policy += (
+                    " Preserve recorded age value, unit and precision. "
+                    "Do not convert or round the age. "
+                    "Preserve explicitly absent facts as negative. "
+                    "Do not invent respondent identity."
+                )
+
             policy += (
                 "\nQUESTION COVERAGE CONTRACT: "
                 "Copy every history part span verbatim from the latest "

@@ -16,8 +16,13 @@ from app.models.case import CaseVersion, ClinicalCase
 from app.models.case_review import CaseReviewApproval
 from app.models.profile import Profile
 from app.models.simulation_session import SimulationSessionModel
-from app.schemas.case_blueprint import CaseBlueprintV32, publication_issues
-from app.services.case_lifecycle import _public_metadata_issues
+from app.schemas.case_blueprint import CaseBlueprintV32
+from app.schemas.case_blueprint_v4 import CaseBlueprintV40
+from app.services.v4_runtime_projection import project_v4_runtime
+from app.services.case_lifecycle import (
+    PublicationBlocked,
+    validate_publication_candidate,
+)
 from app.services.case_review import blueprint_hash
 from app.services.simulation_pg_service import _state
 from app.services.simulation_service import _json_safe
@@ -49,8 +54,43 @@ def require_shared_integration():
         raise HTTPException(503, "Database not configured")
 
 
-def engine_case_data(blueprint: CaseBlueprintV32) -> dict:
-    """Convert v3.2 to F03's private engine representation."""
+def engine_case_data(
+    blueprint: CaseBlueprintV32 | CaseBlueprintV40
+) -> dict:
+    """Convert a canonical blueprint to private engine data."""
+    if isinstance(blueprint, CaseBlueprintV40):
+        data = project_v4_runtime(blueprint)
+        data["runtime_scope"] = "private_prepublication"
+
+        meta = blueprint.meta.model_dump(mode="json")
+
+        data["meta"] = {
+            key: meta[key]
+            for key in (
+                "title",
+                "subtitle",
+                "short_brief",
+                "estimated_duration_minutes",
+            )
+            if key in meta
+        }
+
+        relevance = {
+            item.item_id: item.relevance
+            for item in blueprint.educational_content.relevance_by_item_id
+        }
+
+        for section in (
+            "exam_items",
+            "case_investigation_items",
+            "imaging",
+        ):
+            for item in data[section]:
+                if item["id"] in relevance:
+                    item["relevance"] = relevance[item["id"]]
+
+        return data
+
     data = blueprint.model_dump(mode="json")
 
     # The student diagnosis/evaluation answer key must never enter
@@ -154,13 +194,11 @@ def start_published_case(
         )
 
         try:
-            blueprint = CaseBlueprintV32.model_validate(version.blueprint)
-            valid = (
-                blueprint.case_id == case.case_code
-                and not publication_issues(blueprint)
-                and not _public_metadata_issues(blueprint)
+            blueprint = validate_publication_candidate(
+                version.blueprint, case.case_code
             )
-        except ValidationError:
+            valid = True
+        except PublicationBlocked:
             valid = False
 
         if (
@@ -171,7 +209,12 @@ def start_published_case(
             raise HTTPException(409, "Case approval verification failed")
 
         # Confidential blueprint stays server-side in PostgreSQL.
-        session = create_session(engine_case_data(blueprint))
+        runtime = engine_case_data(blueprint)
+
+        if isinstance(blueprint, CaseBlueprintV40):
+            runtime["runtime_scope"] = "approved_live"
+
+        session = create_session(runtime)
         session.mode = payload.mode
         session.case_code = case.case_code
         session.case_version_id = str(version.id)
