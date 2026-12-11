@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from app.schemas.case_blueprint_v4 import CaseBlueprintV40
 from app.services.blueprint_versions import require_v4_draft
-from app.services.v4_runtime_projection import project_v4_runtime, _key, _check_aliases
+from app.services.v4_runtime_projection import project_v4_runtime
 
 
 def project_synthetic_v4(payload: dict) -> dict:

@@ -4,18 +4,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services.v4_sandbox_runtime import (
-    project_synthetic_v4,
-    project_synthetic_v4_review,
-)
-
 from app.feature05.clinical_integration import (
     exam_result,
     investigation_result,
 )
-
 from app.feature05.clinical_review import (
     build_clinical_review,
+)
+from app.services.v4_sandbox_runtime import (
+    project_synthetic_v4,
+    project_synthetic_v4_review,
 )
 
 

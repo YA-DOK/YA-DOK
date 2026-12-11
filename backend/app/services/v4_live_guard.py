@@ -3,13 +3,13 @@ from app.schemas.case_blueprint_v4 import (
     CaseBlueprintV40,
     publication_preflight,
 )
-from app.services.case_review import blueprint_hash
 from app.services.case_lifecycle import _public_metadata_issues
+from app.services.case_review import blueprint_hash
 
 
 def verify_v4_chat_blueprint(payload, digest, snapshot):
     if not isinstance(snapshot, dict):
-        raise ValueError("Invalid runtime snapshot")
+        raise ValueError("Invalid runtime snapshot")  # noqa: TRY004
 
     if snapshot.get("schema_version") != "4.0":
         raise ValueError("Unsupported runtime version")

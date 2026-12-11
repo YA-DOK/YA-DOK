@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.api.routes.simulation import _pg_service
@@ -18,7 +18,6 @@ from app.models.profile import Profile
 from app.models.simulation_session import SimulationSessionModel
 from app.schemas.case_blueprint import CaseBlueprintV32
 from app.schemas.case_blueprint_v4 import CaseBlueprintV40
-from app.services.v4_runtime_projection import project_v4_runtime
 from app.services.case_lifecycle import (
     PublicationBlocked,
     validate_publication_candidate,
@@ -26,6 +25,7 @@ from app.services.case_lifecycle import (
 from app.services.case_review import blueprint_hash
 from app.services.simulation_pg_service import _state
 from app.services.simulation_service import _json_safe
+from app.services.v4_runtime_projection import project_v4_runtime
 from app.simulation.engine import create_session
 
 router = APIRouter(prefix="/simulation", tags=["Simulation Integration"])

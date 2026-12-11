@@ -3,11 +3,11 @@ from pathlib import Path
 
 import pytest
 
+from app.feature05.clinical_integration import clinical_options
 from app.schemas.case_blueprint_v4 import CaseBlueprintV40
 from app.services.v4_runtime_projection import project_v4_runtime
 from app.services.v4_sandbox_runtime import project_synthetic_v4
 from app.simulation.engine import create_session
-from app.feature05.clinical_integration import clinical_options
 
 
 def fixture():

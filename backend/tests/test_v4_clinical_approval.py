@@ -5,8 +5,8 @@ from uuid import uuid4
 import pytest
 
 from app.schemas.case_blueprint_v4 import CaseBlueprintV40
-from app.services.case_review import approve_new_snapshot
 from app.services.case_lifecycle import PublicationBlocked
+from app.services.case_review import approve_new_snapshot
 
 
 def fixture():

@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.case import CaseVersion, ClinicalCase
-from app.schemas.case_blueprint import CaseBlueprintV32, publication_issues
+from app.schemas.case_blueprint import CaseBlueprintV32
 
 
 class CaseNotFound(Exception):
@@ -147,7 +147,7 @@ def publish_case_version(db: Session, case_code: str, version_number: int) -> Li
     )
     if version is None:
         raise VersionNotFound()
-    blueprint = validate_publication_candidate(
+    validate_publication_candidate(
         version.blueprint, case.case_code
     )
     # Validate independent server-recorded approval for the EXACT immutable snapshot.

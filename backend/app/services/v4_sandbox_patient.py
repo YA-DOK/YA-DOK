@@ -6,7 +6,6 @@ Use developer-created synthetic fixtures only; source labels are not privacy pro
 from __future__ import annotations
 
 from app.ai.f04.blueprint import HistoryProjection
-from app.ai.f04.versioned_projection import project_history_for_version
 from app.ai.f04.contracts import PatientChatResult
 from app.ai.f04.provider import InvalidModelOutput
 from app.ai.f04.service import (
@@ -14,6 +13,7 @@ from app.ai.f04.service import (
     contains_hidden_answer,
     validate_prediction,
 )
+from app.ai.f04.versioned_projection import project_history_for_version
 from app.schemas.case_blueprint_v4 import CaseBlueprintV40
 from app.services.blueprint_versions import require_v4_draft
 
