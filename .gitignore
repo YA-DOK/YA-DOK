@@ -25,3 +25,6 @@ data/raw/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local test databases
+simulation_local.db

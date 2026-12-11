@@ -1,0 +1,101 @@
+{
+  "schema_version": "5.0",
+  "case_id": "PEDS_OPD_GASTRO_SYNTH_001",
+  "meta": {
+    "title": "Toddler with watery diarrhoea",
+    "short_brief": "An 18-month-old boy brought to the outpatient clinic by his mother with loose stools for two days.",
+    "specialty": "pediatrics",
+    "setting": "outpatient",
+    "difficulty": "beginner",
+    "estimated_duration_minutes": 15,
+    "tags": ["diarrhoea", "dehydration", "imci"],
+    "standards": [
+      {"id": "imci_some_dehydration", "framework": "who_imci", "code": "SOME DEHYDRATION", "label": "IMCI: diarrhoea with some dehydration (Plan B)"}
+    ],
+    "sources": [
+      {"id": "synthetic_fixture", "kind": "synthetic", "label": "Synthetic engineering fixture. Not clinically reviewed. Not for learners."}
+    ],
+    "anonymized": true,
+    "review": {"status": "draft", "authored_by": ["engineering"], "flags": ["Synthetic fixture for schema tests only"]}
+  },
+  "patient": {"display_name": "Youssef", "age": {"value": 18, "unit": "months"}, "sex": "male", "weight_kg": 10.5},
+  "persona": {
+    "respondent_role": "mother",
+    "speech_language": "ar-EG",
+    "emotional_state": "worried",
+    "health_literacy": "medium",
+    "verbosity": "short",
+    "opening_line": "يا دكتور ابني بقاله يومين بيعمل إسهال كتير ومش مبطل."
+  },
+  "history": [
+    {"id": "hx_diarrhoea_onset", "category": "onset_duration", "text": "Loose watery stools started two days ago.", "disclosure": "volunteered", "relevance": "essential", "skills": ["history_taking"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "hx_stool_frequency", "category": "diarrhea", "text": "About six watery stools per day.", "disclosure": "on_direct_question", "relevance": "helpful", "skills": ["history_taking"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "hx_no_blood_in_stool", "category": "diarrhea", "text": "There is no blood in the stool.", "status": "absent", "disclosure": "on_specific_question", "relevance": "essential", "skills": ["history_taking", "red_flag_recognition"], "teaching_point": "Blood in the stool would classify as dysentery and changes management.", "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "hx_vomiting", "category": "vomiting", "text": "He vomited twice yesterday, not today.", "disclosure": "on_direct_question", "relevance": "helpful", "skills": ["history_taking"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "hx_drinks_eagerly", "category": "feeding", "text": "He is very thirsty and drinks eagerly when offered water.", "disclosure": "on_direct_question", "relevance": "essential", "skills": ["history_taking", "red_flag_recognition"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "hx_fewer_wet_diapers", "category": "urine_output", "text": "Fewer wet diapers than usual since yesterday.", "disclosure": "on_specific_question", "relevance": "helpful", "skills": ["history_taking"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "hx_no_convulsions", "category": "activity_behavior", "text": "No convulsions.", "status": "absent", "disclosure": "on_direct_question", "relevance": "essential", "skills": ["red_flag_recognition"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "hx_immunization_up_to_date", "category": "immunization", "text": "Vaccinations are up to date according to the card.", "disclosure": "on_direct_question", "relevance": "optional", "skills": ["history_taking"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]}
+  ],
+  "examination": [
+    {"id": "ex_general_condition", "system": "general", "label": "General condition", "kind": "sign", "finding": "Restless and irritable", "abnormal": true, "relevance": "essential", "skills": ["physical_examination", "red_flag_recognition"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "ex_eyes", "system": "hydration", "label": "Eyes", "kind": "sign", "finding": "Sunken", "abnormal": true, "relevance": "essential", "skills": ["physical_examination"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "ex_skin_pinch", "system": "hydration", "label": "Skin pinch", "kind": "sign", "finding": "Goes back slowly", "abnormal": true, "relevance": "essential", "skills": ["physical_examination"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "ex_temperature", "system": "vitals", "label": "Temperature", "kind": "vital", "value": 37.6, "unit": "C", "abnormal": false, "relevance": "helpful", "skills": ["physical_examination"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "ex_heart_rate", "system": "vitals", "label": "Heart rate", "kind": "vital", "value": 150, "unit": "/min", "abnormal": true, "relevance": "helpful", "skills": ["physical_examination"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]}
+  ],
+  "investigations": [
+    {"id": "inv_stool_analysis", "category": "laboratory", "label": "Stool analysis", "relevance": "optional", "skills": ["investigation_stewardship"], "results": [{"id": "res_stool_rbc", "label": "RBCs", "value": "none seen", "flag": "normal"}], "turnaround_minutes": 60, "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "inv_serum_electrolytes", "category": "laboratory", "label": "Serum electrolytes", "relevance": "not_indicated", "skills": ["investigation_stewardship"], "teaching_point": "Routine electrolytes are not needed for some dehydration managed with oral rehydration.", "results": [{"id": "res_sodium", "label": "Sodium", "value": 138, "unit": "mmol/L", "ref_range": "135-145", "flag": "normal"}], "turnaround_minutes": 90, "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "inv_abdominal_xray", "category": "imaging", "label": "Abdominal X-ray", "available": false, "relevance": "not_indicated", "skills": ["investigation_stewardship"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]}
+  ],
+  "management_actions": [
+    {"id": "mgmt_ors_plan_b", "category": "fluids", "label": "ORS in clinic over 4 hours (Plan B)", "relevance": "essential", "skills": ["management"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "mgmt_zinc", "category": "medication", "label": "Oral zinc supplement", "relevance": "essential", "skills": ["management"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "mgmt_continue_feeding", "category": "advice", "label": "Continue breastfeeding and feeding", "relevance": "helpful", "skills": ["management", "communication"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "mgmt_return_signs", "category": "advice", "label": "Explain when to return immediately", "relevance": "essential", "skills": ["safety_netting", "communication"], "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]},
+    {"id": "mgmt_iv_antibiotics", "category": "medication", "label": "IV antibiotics", "relevance": "optional", "skills": ["management"], "teaching_point": "Antibiotics are not indicated for watery diarrhoea without blood.", "evidence": [{"origin": "record", "source_ref_id": "synthetic_fixture"}]}
+  ],
+  "physiology": {
+    "initial_state": "some_dehydration",
+    "states": [
+      {"id": "some_dehydration", "label": "Some dehydration"},
+      {"id": "worsening", "label": "Worsening dehydration", "exam_overrides": {"ex_general_condition": "Lethargic", "ex_skin_pinch": "Goes back very slowly", "ex_heart_rate": 170}, "note_for_patient_agent": "The mother is more worried; the child is now sleepy and drinks poorly."},
+      {"id": "improving", "label": "Improving on ORS", "exam_overrides": {"ex_general_condition": "Calmer", "ex_heart_rate": 125}}
+    ],
+    "transitions": [
+      {"from_state": "some_dehydration", "to_state": "worsening", "trigger": {"kind": "action_missing_after", "action_id": "mgmt_ors_plan_b", "minutes": 20}},
+      {"from_state": "some_dehydration", "to_state": "improving", "trigger": {"kind": "action_taken", "action_id": "mgmt_ors_plan_b"}},
+      {"from_state": "worsening", "to_state": "improving", "trigger": {"kind": "action_taken", "action_id": "mgmt_ors_plan_b"}}
+    ]
+  },
+  "assessment": {
+    "final_diagnosis": {"id": "dx_acute_diarrhoea_some_dehydration", "label": "Acute watery diarrhoea with some dehydration", "leak_terms": ["dehydration", "جفاف", "gastroenteritis", "نزلة معوية"], "standard_ref_id": "imci_some_dehydration"},
+    "differentials": [
+      {"id": "dd_severe_dehydration", "label": "Diarrhoea with severe dehydration", "why_not": "The child is irritable rather than lethargic and drinks eagerly.", "fact_ids": ["ex_general_condition", "hx_drinks_eagerly"]},
+      {"id": "dd_no_dehydration", "label": "Diarrhoea with no dehydration", "why_not": "Sunken eyes and a slow skin pinch are present.", "fact_ids": ["ex_eyes", "ex_skin_pinch"]},
+      {"id": "dd_dysentery", "label": "Dysentery", "why_not": "There is no blood in the stool.", "fact_ids": ["hx_no_blood_in_stool"]},
+      {"id": "dd_persistent_diarrhoea", "label": "Persistent diarrhoea", "why_not": "Diarrhoea started two days ago, not 14 days or more.", "fact_ids": ["hx_diarrhoea_onset"]}
+    ],
+    "red_flags": [
+      {"id": "rf_danger_signs_screen", "label": "Screen general danger signs", "fact_ids": ["hx_no_convulsions", "ex_general_condition"]}
+    ],
+    "expected_management": [
+      {"action_id": "mgmt_ors_plan_b", "within_minutes": 20},
+      {"action_id": "mgmt_zinc"},
+      {"action_id": "mgmt_return_signs"}
+    ]
+  },
+  "education": {
+    "learning_objectives": [
+      {"id": "lo_classify_dehydration", "text": "Classify dehydration using the IMCI signs.", "standard_ref_ids": ["imci_some_dehydration"]}
+    ],
+    "hints": [
+      {"id": "hint_blood_in_stool", "text": "What would change your plan if the stool had blood in it?", "when_missing_fact_ids": ["hx_no_blood_in_stool"]},
+      {"id": "hint_hydration_exam", "text": "Which signs tell you how dehydrated a child is?", "after_minutes": 6}
+    ],
+    "references": [
+      {"id": "ref_who_imci_2014", "title": "IMCI Chart Booklet", "organization": "World Health Organization", "version_or_date": "March 2014"}
+    ]
+  }
+}
