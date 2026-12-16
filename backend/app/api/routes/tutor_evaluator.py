@@ -1,6 +1,10 @@
-"""API routes for the post-simulation AI Evaluator.
+"""API routes for the real-time AI Tutor and post-simulation AI Evaluator.
 
 Endpoints mounted under ``/api/v1/simulation/sessions/{session_id}``:
+- ``POST /tutor-hint``: evaluates live session state & inactivity, returning a compact
+  1-2 sentence clinical hint (never leaking diagnosis or textbook citations) and
+  preventing duplicate notifications within the session.
+- ``POST /tutor-hint/dismiss``: records a dismissed hint ID so it never reappears.
 - ``GET /evaluation``: generates (and persists when PostgreSQL is active) the complete
   Body Interact-style post-simulation evaluation report with exact RAG citations
   from the pediatric textbook and WHO IMCI clinical guidelines.
@@ -11,26 +15,50 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from app.ai.examiner import AIEvaluatorService, SimulationEvaluationReport
 from app.ai.llm.openrouter import OpenRouterProvider
+from app.ai.tutor import AITutorService, TutorConfig, TutorHintDecision
 from app.core.config import settings
 from app.core.security import get_current_user
 
 router = APIRouter(
     prefix="/simulation/sessions",
-    tags=["AI Evaluator"],
+    tags=["AI Tutor & Evaluator"],
 )
 
 CurrentUser = Annotated[dict[str, Any], Depends(get_current_user)]
 
+# Ephemeral per-session tutor memory (shown/dismissed hint IDs) to prevent duplicate hints
+# without polluting student-visible simulation events.
+_TUTOR_SEEN: dict[str, set[str]] = {}
+_TUTOR_DISMISSED: dict[str, set[str]] = {}
 _LOCAL_EVALUATIONS: dict[str, SimulationEvaluationReport] = {}
+
+
+class TutorHintRequest(BaseModel):
+    idle_seconds: float | None = Field(default=None, ge=0.0, le=7200.0)
+    dismissed_hint_ids: list[str] = Field(default_factory=list)
+
+
+class DismissHintRequest(BaseModel):
+    hint_id: str = Field(..., min_length=3, max_length=80)
 
 
 def _optional_llm() -> OpenRouterProvider | None:
     if settings.openrouter_api_key.strip() and settings.llm_model.strip():
         return OpenRouterProvider()
     return None
+
+
+def _tutor_config() -> TutorConfig:
+    return TutorConfig(
+        intro_inactivity_seconds=settings.tutor_intro_inactivity_seconds,
+        history_to_exam_inactivity_seconds=settings.tutor_history_inactivity_seconds,
+        exam_to_investigations_inactivity_seconds=settings.tutor_exam_inactivity_seconds,
+        diagnosis_inactivity_seconds=settings.tutor_diagnosis_inactivity_seconds,
+    )
 
 
 def _load_owned_session_and_blueprint(
@@ -65,6 +93,46 @@ def _load_owned_session_and_blueprint(
 
     session = get_owned_session(session_id, user)
     return session, None, None
+
+
+@router.post("/{session_id}/tutor-hint", response_model=TutorHintDecision)
+async def check_tutor_hint(
+    session_id: str,
+    payload: TutorHintRequest,
+    user: CurrentUser,
+) -> TutorHintDecision:
+    if not settings.tutor_enabled:
+        return TutorHintDecision(should_notify=False)
+
+    session, full_blueprint, _ = _load_owned_session_and_blueprint(session_id, user)
+    gt = (full_blueprint or {}).get("ground_truth") if isinstance(full_blueprint, dict) else None
+
+    seen = _TUTOR_SEEN.setdefault(session.session_id, set())
+    dismissed = _TUTOR_DISMISSED.setdefault(session.session_id, set())
+    dismissed.update(h for h in payload.dismissed_hint_ids if h)
+
+    tutor = AITutorService(llm=_optional_llm(), config=_tutor_config())
+    decision = await tutor.evaluate(
+        session,
+        ground_truth=gt,
+        dismissed_hint_ids=dismissed,
+        shown_hint_ids=seen,
+        idle_seconds=payload.idle_seconds,
+    )
+    if decision.should_notify and decision.hint_id:
+        seen.add(decision.hint_id)
+    return decision
+
+
+@router.post("/{session_id}/tutor-hint/dismiss")
+def dismiss_tutor_hint(
+    session_id: str,
+    payload: DismissHintRequest,
+    user: CurrentUser,
+) -> dict[str, Any]:
+    session, _, _ = _load_owned_session_and_blueprint(session_id, user)
+    _TUTOR_DISMISSED.setdefault(session.session_id, set()).add(payload.hint_id)
+    return {"session_id": session.session_id, "dismissed_hint_id": payload.hint_id}
 
 
 @router.get("/{session_id}/evaluation", response_model=SimulationEvaluationReport)

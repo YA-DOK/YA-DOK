@@ -1,6 +1,7 @@
 "use client";
 
 import AIEvaluatorReport from "@/components/simulation/AIEvaluatorReport";
+import AITutorBanner from "@/components/simulation/AITutorBanner";
 import F05ClinicalReview from "@/components/simulation/F05ClinicalReview";
 import F05ClinicalWorkspace from "@/components/simulation/F05ClinicalWorkspace";
 import type { F03Session } from "@/lib/simulation/f03-live";
@@ -738,6 +739,16 @@ export default function SimulationPreview() {
           </div>
         </div>
       </header>
+
+      <AITutorBanner
+        sessionId={sessionId}
+        eventCount={liveSession?.events.length ?? 0}
+        chatTurnCount={patientChat.messages.length}
+        paused={paused}
+        ended={ended}
+        mode={mode}
+        language={language}
+      />
 
       <nav className={`ydok-v2-rail ydok-v2-glass ${toolsOpen?"is-expanded":""}`} aria-label={tr("Simulation tools", "أدوات المحاكاة")}>
         <button type="button" className="ydok-v2-rail-control" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(v=>!v)} title={tr("Expand tools", "توسيع الأدوات")}><Menu size={22}/>{toolsOpen&&<span>{tr("Clinical Tools", "الأدوات الإكلينيكية")}</span>}</button>
