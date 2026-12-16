@@ -54,7 +54,28 @@ def build_patient_summary(session) -> dict:
 
     age = safe_number(patient.get("age_months"))
     weight = safe_number(patient.get("weight_kg"))
+    structured_age = {}
+    raw_age = patient.get("age")
+
+    if data.get("schema_version") == "4.0" and isinstance(raw_age, dict):
+        value = safe_number(raw_age.get("value"))
+        unit = raw_age.get("unit")
+        precision = raw_age.get("precision", "as_recorded")
+
+        if (
+            value is not None
+            and 0 <= value < float("inf")
+            and unit in ("hours", "days", "weeks", "months", "years")
+            and precision in ("as_recorded", "exact", "approximate", "unknown")
+        ):
+            structured_age["age"] = {
+                "value": value,
+                "unit": unit,
+                "precision": precision,
+            }
+
     return {
+        **structured_age,
         "display_name": safe_text(patient.get("display_name")),
         "age_months": int(age) if age is not None and 0 <= age <= 1440 else None,
         "sex": safe_text(patient.get("sex")),

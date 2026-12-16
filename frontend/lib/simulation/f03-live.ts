@@ -58,7 +58,14 @@ export type F05ClinicalReview = {
 };
 
 /** Learner-safe demographics from the owned, published session blueprint. */
+export type StructuredPatientAge = {
+  value: number;
+  unit: "hours" | "days" | "weeks" | "months" | "years";
+  precision: "as_recorded" | "exact" | "approximate" | "unknown";
+};
+
 export type F05PatientSummary = {
+  age?: StructuredPatientAge | null;
   display_name: string | null;
   age_months: number | null;
   sex: string | null;
