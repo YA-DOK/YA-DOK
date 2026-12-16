@@ -152,6 +152,24 @@ export const f03Live = {
   clinicalReview(sessionId: string) {
     return request<F05ClinicalReview>(`/sessions/${sessionId}/clinical-review`);
   },
+  tutorHint(sessionId: string, idleSeconds?: number, dismissedHintIds?: string[]) {
+    return request<TutorHintDecision>(`/sessions/${sessionId}/tutor-hint`, "POST", {
+      idle_seconds: idleSeconds ?? null,
+      dismissed_hint_ids: dismissedHintIds ?? [],
+    });
+  },
+  dismissTutorHint(sessionId: string, hintId: string) {
+    return request<{ session_id: string; dismissed_hint_id: string }>(
+      `/sessions/${sessionId}/tutor-hint/dismiss`,
+      "POST",
+      { hint_id: hintId }
+    );
+  },
+  evaluation(sessionId: string, refresh = false) {
+    return request<SimulationEvaluationReport>(
+      `/sessions/${sessionId}/evaluation${refresh ? "?refresh=true" : ""}`
+    );
+  },
 
 
 
@@ -188,11 +206,19 @@ export const f03Live = {
       requestId
     );
   },
-  evaluation(sessionId: string, refresh = false) {
-    return request<SimulationEvaluationReport>(
-      `/sessions/${sessionId}/evaluation${refresh ? "?refresh=true" : ""}`
-    );
-  },
+};
+
+export type TutorHintDecision = {
+  should_notify: boolean;
+  hint_id: string | null;
+  hint_type: "incorrect_action" | "missing_action" | "next_step" | "clinical_priority" | null;
+  hint_message: string | null;
+  hint_message_ar: string | null;
+  related_action: string | null;
+  priority: "critical" | "high" | "medium" | "low" | null;
+  reason: string | null;
+  workflow_stage: string | null;
+  emergency_detected: boolean;
 };
 
 export type EvidenceReference = {
@@ -285,3 +311,4 @@ export type SimulationEvaluationReport = {
   missed_critical_and_high_actions: MissedExpectedAction[];
   rag_sources_used: string[];
 };
+

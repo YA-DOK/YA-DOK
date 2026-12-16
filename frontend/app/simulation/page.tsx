@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import AIEvaluatorReport from "@/components/simulation/AIEvaluatorReport";
+import AITutorBanner from "@/components/simulation/AITutorBanner";
 import { createClient } from "@/lib/supabase/client";
 
 type Phase =
@@ -700,6 +701,18 @@ export default function SimulationPage() {
           </section>
         ) : (
           <>
+            <div className="relative min-h-[52px]">
+              <AITutorBanner
+                sessionId={session.session_id}
+                eventCount={resultLog.length + 2}
+                chatTurnCount={messages.length}
+                paused={Boolean(session.is_paused)}
+                ended={isCompleted}
+                mode="training"
+                language="en"
+              />
+            </div>
+
             {/* Phase progress */}
             <section className="rounded-2xl border border-[#DFE8DC] bg-white p-5 shadow-sm sm:p-6">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
