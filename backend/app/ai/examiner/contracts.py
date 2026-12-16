@@ -1,0 +1,120 @@
+"""Body Interact-inspired contracts for the post-simulation AI Evaluator."""
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+ActionCategory = Literal[
+    "history_taking",
+    "physical_examination",
+    "laboratory_tests",
+    "imaging",
+    "treatments_and_management",
+    "reassessment",
+    "final_diagnosis",
+]
+
+PriorityLevel = Literal["critical", "high", "medium", "low"]
+
+EvaluationStatus = Literal[
+    "approved",
+    "not_approved",
+    "partially_approved",
+    "unnecessary",
+    "not_applicable",
+]
+
+
+class EvidenceReference(BaseModel):
+    """Exact, non-fabricated RAG reference attached to an evaluated action."""
+
+    chunk_id: str
+    source_id: str
+    source_type: Literal["textbook", "guideline"]
+    source_title: str
+    author: str | None = None
+    edition: str | None = None
+    chapter: str | None = None
+    chapter_confidence: str = "unknown"
+    section: str | None = None
+    page_start: int | None = None
+    page_end: int | None = None
+    page_label: str = "page unavailable"
+    supporting_passage: str
+
+
+class EvaluatedAction(BaseModel):
+    """Comprehensive Body Interact-style evaluation of a single learner action."""
+
+    action_id: str
+    simulation_id: str
+    case_id: str
+    sequence_index: int
+    action_name: str
+    action_category: ActionCategory
+    timestamp: str
+    elapsed_seconds: float | None = None
+    priority_level: PriorityLevel
+    expected_status: str
+    actual_status: str
+    clinical_context: str
+    related_findings: str | None = None
+    evaluation_status: EvaluationStatus
+    timing_appropriate: bool = True
+    timing_note: str | None = None
+    explanation: str
+    clinical_importance: str
+    references: list[EvidenceReference] = Field(default_factory=list)
+
+
+class MissedExpectedAction(BaseModel):
+    """Expected case action (essential/high-priority) that the learner omitted."""
+
+    item_id: str
+    action_name: str
+    action_category: ActionCategory
+    priority_level: PriorityLevel
+    clinical_rationale: str
+    references: list[EvidenceReference] = Field(default_factory=list)
+
+
+class CategoryBreakdown(BaseModel):
+    category: ActionCategory
+    label: str
+    performed_count: int = 0
+    approved_count: int = 0
+    partially_approved_count: int = 0
+    not_approved_count: int = 0
+    unnecessary_count: int = 0
+    missed_essential_count: int = 0
+    score_percent: float = 0.0
+
+
+class DiagnosisEvaluation(BaseModel):
+    submitted_diagnosis: str | None = None
+    expected_diagnosis: str | None = None
+    evaluation_status: EvaluationStatus
+    priority_level: PriorityLevel = "critical"
+    explanation: str
+    differentials_to_consider: list[str] = Field(default_factory=list)
+    references: list[EvidenceReference] = Field(default_factory=list)
+
+
+class SimulationEvaluationReport(BaseModel):
+    """Complete post-simulation clinical evaluation report."""
+
+    evaluation_id: str
+    simulation_id: str
+    case_id: str
+    evaluated_at: str
+    overall_score_percent: float
+    clinical_competency_band: str
+    summary_feedback: str
+    strengths: list[str] = Field(default_factory=list)
+    areas_for_improvement: list[str] = Field(default_factory=list)
+    diagnosis_evaluation: DiagnosisEvaluation
+    category_breakdown: list[CategoryBreakdown] = Field(default_factory=list)
+    evaluated_actions: list[EvaluatedAction] = Field(default_factory=list)
+    missed_critical_and_high_actions: list[MissedExpectedAction] = Field(default_factory=list)
+    rag_sources_used: list[str] = Field(default_factory=list)

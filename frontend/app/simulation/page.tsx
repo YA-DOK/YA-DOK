@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import AIEvaluatorReport from "@/components/simulation/AIEvaluatorReport";
 import { createClient } from "@/lib/supabase/client";
 
 type Phase =
@@ -1031,12 +1032,15 @@ export default function SimulationPage() {
 
                 {isCompleted && (
                   <div className="rounded-xl border border-[#CFE1CB] bg-[#ECF3EB] p-4 text-sm font-semibold leading-7 text-[#356B47]">
-                    The session has ended successfully. The results shown here
-                    are the responses returned by the backend.
+                    The session has ended successfully. Review your evidence-based clinical evaluation below.
                   </div>
                 )}
               </div>
             </div>
+
+            {isCompleted && session && (
+              <AIEvaluatorReport sessionId={session.session_id} language="en" />
+            )}
           </>
         )}
       </div>
