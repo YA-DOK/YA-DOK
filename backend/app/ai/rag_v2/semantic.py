@@ -3,10 +3,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
 from app.ai.rag.models import KnowledgeChunk
+from app.ai.rag_v2.cache import (
+    EmbeddingCache,
+    build_fingerprint,
+)
 
 
 class SemanticIndex:
@@ -21,6 +27,7 @@ class SemanticIndex:
         self,
         chunks: list[KnowledgeChunk],
         model_name: str = MODEL_NAME,
+        cache_dir: Path | None = None,
     ) -> None:
         if not chunks:
             raise ValueError("Knowledge base is empty.")
@@ -34,16 +41,64 @@ class SemanticIndex:
             trust_remote_code=False,
         )
 
-        self.embeddings = self.model.encode(
-            [chunk.text for chunk in self.chunks],
-            batch_size=16,
-            normalize_embeddings=True,
-            convert_to_numpy=True,
-            show_progress_bar=True,
+        dimension = (
+            self.model.get_embedding_dimension()        )
+
+        if not dimension:
+            raise ValueError("Unknown embedding dimension.")
+
+        expected_shape = (
+            len(self.chunks),
+            dimension,
         )
 
-        if not np.isfinite(self.embeddings).all():
-            raise ValueError("Invalid document embeddings.")
+        if cache_dir is None:
+            cache_dir = (
+                Path.home()
+                / ".cache"
+                / "yadok"
+                / "clinical_embeddings"
+            )
+
+        cache = EmbeddingCache(cache_dir)
+
+        fingerprint = build_fingerprint(
+            self.chunks,
+            model_name,
+        )
+
+        cached = cache.load(
+            fingerprint,
+            expected_shape,
+        )
+
+        self.cache_hit = cached is not None
+
+        if cached is not None:
+            self.embeddings = cached
+        else:
+            self.embeddings = self.model.encode(
+                [chunk.text for chunk in self.chunks],
+                batch_size=16,
+                normalize_embeddings=True,
+                convert_to_numpy=True,
+                show_progress_bar=True,
+            ).astype(np.float32)
+
+            if self.embeddings.shape != expected_shape:
+                raise ValueError(
+                    "Invalid embedding shape."
+                )
+
+            if not np.isfinite(self.embeddings).all():
+                raise ValueError(
+                    "Invalid document embeddings."
+                )
+
+            cache.save(
+                fingerprint,
+                self.embeddings,
+            )
 
     def __len__(self) -> int:
         return len(self.chunks)
