@@ -189,9 +189,14 @@ export const f03Live = {
     );
   },
   /** `lang` follows the UI language: "ar" returns the report in Arabic. */
-  evaluation(sessionId: string, refresh = false, lang: "en" | "ar" = "en") {
+  /**
+   * judge=false returns the rules-only report at once (ai_review_pending=true
+   * when an AI judge layer will follow); ask again with judge=true for it.
+   */
+  evaluation(sessionId: string, refresh = false, lang: "en" | "ar" = "en", judge = true) {
     const params = new URLSearchParams({ lang });
     if (refresh) params.set("refresh", "true");
+    if (!judge) params.set("judge", "false");
     return request<SimulationEvaluationReport>(
       `/sessions/${sessionId}/evaluation?${params.toString()}`
     );
@@ -291,6 +296,9 @@ export type DomainScore = {
   score_percent: number;
   applicable: boolean;
   items: DomainItem[];
+  categories?: string[];
+  essential_done?: number | null;
+  essential_total?: number | null;
 };
 
 export type CriticalError = { code: string; message: string; evidence: string };
@@ -328,4 +336,5 @@ export type SimulationEvaluationReport = {
   review_flags?: ReviewFlag[];
   scoring_method?: string;
   language?: "en" | "ar";
+  ai_review_pending?: boolean;
 };

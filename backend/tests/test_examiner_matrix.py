@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+
 from app.ai.examiner import AIEvaluatorService
 from app.ai.examiner.contracts import (
     DiagnosisEvaluation,
@@ -133,3 +134,18 @@ def test_blueprint_critical_if_missed():
     errors = critical_errors(diagnosis=diag, missed=missed, indexed=indexed, emergency=False,
                              emergency_signals=[], respiratory_case=False)
     assert [e.code for e in errors] == ["case_critical_item"]
+
+
+def test_domains_quote_the_same_essential_counts_as_the_summary():
+    from app.ai.examiner.matrix import domain_scores
+
+    domains = domain_scores(
+        raw={"physical_examination": (3.0, 6.0), "laboratory_tests": (1.0, 1.0)},
+        actions=[], missed=[], communication=[], history_evidence={},
+        coverage={"physical_examination": (4, 5), "laboratory_tests": (1, 1), "imaging": (0, 1)},
+    )
+    by = {d.domain: d for d in domains}
+    assert (by["examination"].essential_done, by["examination"].essential_total) == (4, 5)
+    assert (by["investigations"].essential_done, by["investigations"].essential_total) == (1, 2)
+    assert by["examination"].categories == ["physical_examination", "reassessment"]
+    assert by["communication"].essential_total is None

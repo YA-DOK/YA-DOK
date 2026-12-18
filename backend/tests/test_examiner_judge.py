@@ -194,3 +194,41 @@ def test_teaching_points_follow_the_ui_language_and_switch_reuses_verdicts():
     rationales = [m.clinical_rationale for m in ar.missed_critical_and_high_actions]
     assert rationales and all("نقطة تعليمية" in r for r in rationales)
     assert not any("Measure and document temperature" in r for r in rationales)
+
+
+def test_history_turns_name_only_what_they_were_credited_with():
+    # The caregiver's answer to turn 2 cites onset, but with this verdict onset is
+    # not credited (listed as missed), so no turn may say it addressed onset.
+    verdict = {**FIRST_RUN_VERDICT, "history": [
+        {"item_id": "chief_complaint", "asked": True, "turn": 1, "quote": "What brings you here today?"}]}
+    report = run(FakeJudge(verdict))
+    assert "onset_duration" in {m.item_id for m in report.missed_critical_and_high_actions}
+    addressed = " ".join(
+        a.explanation.split(".")[0] for a in report.evaluated_actions if a.action_category == "history_taking"
+    )
+    assert "chief_complaint" in addressed
+    assert "onset" not in addressed
+
+
+def test_judge_timeout_is_not_retried():
+    judge = FakeJudge(TimeoutError())
+    report = run(judge)
+    assert judge.calls == 1  # a slow model is not asked twice
+    assert report.scoring_method == "rules"
+
+
+def test_judge_has_one_total_time_budget():
+    class Slow(FakeJudge):
+        timeout = 0.05  # seconds
+
+        async def generate(self, messages, **kwargs):
+            self.calls += 1
+            await asyncio.sleep(10)
+            return "{}"
+
+    judge = Slow({})
+    import time
+    started = time.monotonic()
+    report = run(judge)
+    assert report.scoring_method == "rules"
+    assert time.monotonic() - started < 3  # budget = timeout x 1.2 + 1 s

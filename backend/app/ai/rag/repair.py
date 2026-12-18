@@ -126,8 +126,26 @@ def is_debris(line: str, vocab: Counter[str]) -> bool:
     return not any(vocab[w.lower()] >= 5 for w in _WORD.findall(stripped) if len(w) >= 2)
 
 
+# Running page header of the scanned textbook, OCR-garbled ("Ofinical Pediat
+# es cumonia", "Clinical Pediatrics -12- ~netine"), and bare page numbers
+# ("-15- Ps", "rics ~89.").  Only short lines: a real sentence may mention a
+# page range ("See Basic Clinical Pediatrics (pages 87-89)").
+_RUNNING_TITLE = re.compile(r"(?i)pa?edia|ediat")
+_PAGE_NUMBER = re.compile(r"(?:^|[\s,.(;|])[-–~=“\"]\s?\d{1,3}\s?(?:[-–.)]|\(\))(?![\d%])|(?:^|[\s|])\d{2,3}-\s")
+_HEADER_MAX_CHARS = 60
+
+
+def is_running_header(line: str) -> bool:
+    stripped = line.strip()
+    if not stripped or len(stripped) >= _HEADER_MAX_CHARS or re.search(r"(?i)\bsee\b|pages?\b", stripped):
+        return False
+    return bool(_RUNNING_TITLE.search(stripped) or _PAGE_NUMBER.search(stripped))
+
+
 def drop_debris_lines(text: str, vocab: Counter[str]) -> str:
-    return "\n".join(line for line in text.split("\n") if not is_debris(line, vocab)).strip()
+    return "\n".join(
+        line for line in text.split("\n") if not is_debris(line, vocab) and not is_running_header(line)
+    ).strip()
 
 
 def text_quality(text: str, vocab: Counter[str]) -> float:

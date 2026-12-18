@@ -40,8 +40,8 @@ def best_passage(text: str, query_terms: list[str], max_chars: int = PASSAGE_CHA
     if not spans:
         return text.strip()[:max_chars]
 
-    def line_score(span: tuple[int, int]) -> int:
-        return len(wanted & set(tokenize(text[span[0]:span[1]])))
+    # Score each line once (tokenizing is the costly part), then slide windows.
+    line_scores = [len(wanted & set(tokenize(text[a:b]))) for a, b in spans]
 
     best: tuple[int, int, int] | None = None
     for first in range(len(spans)):
@@ -51,7 +51,7 @@ def best_passage(text: str, query_terms: list[str], max_chars: int = PASSAGE_CHA
             end = spans[last][1]
             if end - start > max_chars and last > first:
                 break
-            score += line_score(spans[last])
+            score += line_scores[last]
             if best is None or score > best[0]:
                 best = (score, start, end)
     assert best is not None

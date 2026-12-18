@@ -24,12 +24,16 @@ re-run the judge.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any
+
+import httpx
 
 from .contracts import DomainItem
 from .history_topics import _normalize
@@ -289,15 +293,27 @@ async def run_judge(llm: Any, inp: JudgeInput, *, max_tokens: int = 1400) -> Jud
         return None
     max_tokens += 60 * len(inp.teaching_points)
     messages = build_messages(inp)
-    try:
+
+    async def call() -> str:
         try:
-            raw = await llm.generate(messages, temperature=0, max_tokens=max_tokens,
-                                     response_format={"type": "json_object"})
+            return await llm.generate(messages, temperature=0, max_tokens=max_tokens,
+                                      response_format={"type": "json_object"})
+        except (TimeoutError, httpx.TimeoutException, httpx.TransportError):
+            raise  # slow or unreachable: a second try would only double the wait
         except Exception:  # noqa: BLE001 - some models reject response_format; retry plain once
-            raw = await llm.generate(messages, temperature=0, max_tokens=max_tokens)
+            return await llm.generate(messages, temperature=0, max_tokens=max_tokens)
+
+    # One budget for the whole judge step, retry included: the student never
+    # waits more than this for the AI layer (the rules report needs no LLM).
+    budget = float(getattr(llm, "timeout", None) or 30.0) * 1.2 + 1.0
+    started = time.monotonic()
+    try:
+        raw = await asyncio.wait_for(call(), timeout=budget)
     except Exception as exc:  # noqa: BLE001 - the judge is optional by design
-        logger.warning("evaluator_judge_failed error=%s", type(exc).__name__)
+        logger.warning("evaluator_judge_failed error=%s seconds=%.1f",
+                       type(exc).__name__, time.monotonic() - started)
         return None
+    logger.info("evaluator_judge_ok seconds=%.1f", time.monotonic() - started)
     result = parse_and_verify(raw, inp)
     if result is None:
         logger.warning("evaluator_judge_unparseable")

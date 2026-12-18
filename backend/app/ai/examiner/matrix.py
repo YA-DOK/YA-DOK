@@ -111,19 +111,22 @@ def communication_items(questions: list[str]) -> list[DomainItem]:
 # --- Domain scores -----------------------------------------------------------
 
 def _items_for(domain: str, actions: list[EvaluatedAction], missed: list[MissedExpectedAction],
-               history_evidence: dict[str, str]) -> list[DomainItem]:
+               history_evidence: dict[str, str], history_labels: dict[str, str]) -> list[DomainItem]:
     cats = DOMAIN_CATEGORIES[domain]
     items: list[DomainItem] = []
     if domain == "history":
         for item_id, question in history_evidence.items():
-            items.append(DomainItem(item_id=item_id, label=item_id.replace("_", " "), done=True,
+            items.append(DomainItem(item_id=item_id, label=history_labels.get(item_id) or item_id.replace("_", " "), done=True,
                                     evidence=question[:160]))
     else:
         for a in actions:
             if a.action_category not in cats or a.evaluation_status in ("unnecessary", "not_applicable"):
                 continue
             done = a.evaluation_status in ("approved", "partially_approved")
-            items.append(DomainItem(item_id=a.action_id, label=a.action_name, done=done,
+            label = a.action_name
+            if "_" in label and " " not in label:  # raw id such as "respiratory_rate"
+                label = label.replace("_", " ").capitalize()
+            items.append(DomainItem(item_id=a.action_id, label=label, done=done,
                                     evidence=a.action_name[:160] if done else ""))
     for m in missed:
         if m.action_category in cats:
@@ -138,8 +141,15 @@ def domain_scores(
     missed: list[MissedExpectedAction],
     communication: list[DomainItem],
     history_evidence: dict[str, str],
+    coverage: dict[str, tuple[int, int]] | None = None,
+    history_labels: dict[str, str] | None = None,
 ) -> list[DomainScore]:
-    """Weighted domains; ``raw`` is earned/possible per action category."""
+    """Weighted domains; ``raw`` is earned/possible per action category.
+
+    ``coverage`` is essential (done, total) per action category, as the
+    summary reports it, so the matrix and the summary quote the same numbers.
+    """
+    coverage = coverage or {}
     domains: list[DomainScore] = []
     comm_done = sum(i.done for i in communication)
     domains.append(DomainScore(
@@ -152,11 +162,15 @@ def domain_scores(
         earned = sum(raw.get(c, (0.0, 0.0))[0] for c in cats)
         possible = sum(raw.get(c, (0.0, 0.0))[1] for c in cats)
         applicable = possible > 0
+        cov = [coverage[c] for c in cats if c in coverage]
         domains.append(DomainScore(
             domain=domain, label=DOMAIN_LABELS[domain], weight=DOMAIN_WEIGHTS[domain],
             score_percent=round(100.0 * earned / possible, 1) if applicable else 0.0,
             applicable=applicable,
-            items=_items_for(domain, actions, missed, history_evidence),
+            items=_items_for(domain, actions, missed, history_evidence, history_labels or {}),
+            categories=list(cats),
+            essential_done=sum(d for d, _ in cov) if cov else None,
+            essential_total=sum(t for _, t in cov) if cov else None,
         ))
     return domains
 

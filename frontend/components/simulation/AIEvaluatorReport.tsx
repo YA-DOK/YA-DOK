@@ -151,28 +151,57 @@ function ReferenceCard({ reference, ar = false }: { reference: EvidenceReference
  * verified textbook/guideline citations), and missed essential actions.
  */
 export default function AIEvaluatorReport({ sessionId, language = "en" }: Props) {
-  const [report, setReport] = useState<SimulationEvaluationReport | null>(null);
-  const [error, setError] = useState("");
+  // Everything loaded is tagged with the session+language it belongs to, so a
+  // language switch shows the loading state without resetting state in the effect.
+  const key = `${sessionId}:${language}`;
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    report: SimulationEvaluationReport | null;
+    error: string;
+    aiNote: string;
+  }>({ key: "", report: null, error: "", aiNote: "" });
   const [activeFilter, setActiveFilter] = useState<string>("all");
+  const current = loaded.key === key ? loaded : { key, report: null, error: "", aiNote: "" };
+  const { report, error, aiNote } = current;
 
   useEffect(() => {
     let cancelled = false;
-    setReport(null);
-    setError("");
-    void f03Live
-      .evaluation(sessionId, false, language)
-      .then((res) => {
-        if (!cancelled) setReport(res);
-      })
-      .catch((reason: unknown) => {
-        if (!cancelled) {
-          setError(reason instanceof Error ? reason.message : "AI Evaluation unavailable.");
+    // 1) The rules report comes back in about a second; show it at once.
+    // 2) When an AI judge layer follows, ask again and swap it in.
+    void (async () => {
+      let quick: SimulationEvaluationReport | null = null;
+      try {
+        quick = await f03Live.evaluation(sessionId, false, language, false);
+        if (cancelled) return;
+        setLoaded({ key, report: quick, error: "", aiNote: "" });
+        if (!quick.ai_review_pending) return;
+        const full = await f03Live.evaluation(sessionId, false, language, true);
+        if (!cancelled) setLoaded({ key, report: full, error: "", aiNote: "" });
+      } catch (reason: unknown) {
+        if (cancelled) return;
+        if (quick) {
+          setLoaded({
+            key,
+            report: { ...quick, ai_review_pending: false },
+            error: "",
+            aiNote: language === "ar"
+              ? "تعذّر الوصول للمُقيِّم الذكي؛ هذا هو التقييم بالقواعد فقط."
+              : "The AI reviewer could not be reached; this is the rules-based evaluation.",
+          });
+        } else {
+          setLoaded({
+            key,
+            report: null,
+            error: reason instanceof Error ? reason.message : "AI Evaluation unavailable.",
+            aiNote: "",
+          });
         }
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };
-  }, [sessionId, language]);
+  }, [sessionId, language, key]);
 
   const tr = (en: string, ar: string) => (language === "ar" ? ar : en);
 
@@ -225,10 +254,11 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
   const domains = (report.domain_scores ?? []).filter((d) => d.applicable);
   const criticalErrors = report.critical_errors ?? [];
   const reviewFlags = report.review_flags ?? [];
+  const activeDomain = domains.find((d) => d.domain === activeFilter);
   const filteredActions =
-    activeFilter === "all"
+    activeFilter === "all" || !activeDomain
       ? report.evaluated_actions
-      : report.evaluated_actions.filter((a) => a.action_category === activeFilter);
+      : report.evaluated_actions.filter((a) => (activeDomain.categories ?? []).includes(a.action_category));
 
   return (
     <section
@@ -348,6 +378,20 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
         </div>
       )}
 
+      {(report.ai_review_pending || aiNote) && (
+        <p
+          role="status"
+          style={{ margin: "10px 0 0", fontSize: 11.5, color: "#cde0d4", fontStyle: "italic" }}
+        >
+          {report.ai_review_pending
+            ? tr(
+                "The AI reviewer is checking your answers; the report updates in a few seconds…",
+                "المُقيِّم الذكي يراجع إجاباتك؛ سيتحدّث التقرير خلال ثوانٍ…"
+              )
+            : aiNote}
+        </p>
+      )}
+
       {/* Approved evaluation matrix: weighted domains with evidence per item */}
       {domains.length > 0 && (
         <div style={{ marginTop: 14 }}>
@@ -367,93 +411,62 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
               marginTop: 8,
             }}
           >
-            {domains.map((d) => (
-              <details
-                key={d.domain}
-                style={{
-                  padding: "9px 11px",
-                  borderRadius: 11,
-                  background: "rgba(255, 255, 255, 0.05)",
-                  border: "1px solid rgba(255, 255, 255, 0.12)",
-                }}
-              >
-                <summary style={{ cursor: "pointer", listStyle: "none" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: 11.5 }}>
-                    <span>{d.label}</span>
-                    <span style={{ color: "#91ead1" }}>{d.score_percent.toFixed(0)}%</span>
-                  </div>
-                  <div style={{ fontSize: 10.5, color: "#bfd4c8", marginTop: 3 }}>
-                    {tr("Weight", "الوزن")} {d.weight.toFixed(0)}% · {d.items.filter((i) => i.done).length} / {d.items.length}{" "}
-                    {tr("items", "بنود")}
-                  </div>
-                </summary>
-                <ul style={{ margin: "6px 0 0", paddingInlineStart: 16, fontSize: 10.8, color: "#dcebe2" }}>
-                  {d.items.map((i) => (
-                    <li key={i.item_id} style={{ marginBottom: 3 }}>
-                      <span style={{ color: i.done ? "#9ef5d2" : "#ffb4ac" }}>{i.done ? "✓" : "✕"}</span> {i.label}
-                      {i.evidence && i.evidence !== i.label ? (
-                        <div style={{ color: "#bfd4c8", fontStyle: "italic" }}>“{i.evidence}”</div>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Category Breakdown */}
-      {report.category_breakdown.length > 0 && (
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))",
-            gap: 9,
-            marginTop: 14,
-          }}
-        >
-          {report.category_breakdown.map((cat) => (
-            <button
-              key={cat.category}
-              type="button"
-              onClick={() =>
-                setActiveFilter((prev) => (prev === cat.category ? "all" : cat.category))
-              }
-              style={{
-                textAlign: "start",
-                padding: "9px 11px",
-                borderRadius: 11,
-                background:
-                  activeFilter === cat.category
-                    ? "rgba(64, 148, 120, 0.38)"
-                    : "rgba(255, 255, 255, 0.05)",
-                border:
-                  activeFilter === cat.category
-                    ? "1px solid rgba(145, 234, 209, 0.65)"
-                    : "1px solid rgba(255, 255, 255, 0.12)",
-                color: "inherit",
-              }}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: 11.5 }}>
-                <span>{cat.label}</span>
-                <span style={{ color: "#91ead1" }}>{cat.score_percent.toFixed(0)}%</span>
-              </div>
-              {cat.essential_total != null && cat.essential_done != null ? (
-                <div style={{ fontSize: 10.5, color: "#e3f2ea", marginTop: 4, fontWeight: 600 }}>
-                  {tr("Essential items", "البنود الأساسية")}: {cat.essential_done} / {cat.essential_total}
-                  {cat.missed_essential_count > 0 ? ` · ${tr("Missed", "فاتك")}: ${cat.missed_essential_count}` : ""}
+            {domains.map((d) => {
+              const filterable = (d.categories ?? []).length > 0;
+              const selected = activeFilter === d.domain;
+              const hasEssentials = d.essential_total != null && d.essential_done != null;
+              return (
+                <div
+                  key={d.domain}
+                  style={{
+                    padding: "9px 11px",
+                    borderRadius: 11,
+                    background: selected ? "rgba(64, 148, 120, 0.38)" : "rgba(255, 255, 255, 0.05)",
+                    border: selected
+                      ? "1px solid rgba(145, 234, 209, 0.65)"
+                      : "1px solid rgba(255, 255, 255, 0.12)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    disabled={!filterable}
+                    onClick={() => setActiveFilter((prev) => (prev === d.domain ? "all" : d.domain))}
+                    title={filterable ? tr("Show this domain's actions below", "اعرض إجراءات هذا الجزء بالأسفل") : undefined}
+                    style={{
+                      all: "unset",
+                      display: "block",
+                      width: "100%",
+                      cursor: filterable ? "pointer" : "default",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: 11.5 }}>
+                      <span>{d.label}</span>
+                      <span style={{ color: "#91ead1" }}>{d.score_percent.toFixed(0)}%</span>
+                    </div>
+                    <div style={{ fontSize: 10.5, color: "#bfd4c8", marginTop: 3 }}>
+                      {tr("Weight", "الوزن")} {d.weight.toFixed(0)}%
+                      {hasEssentials
+                        ? ` · ${tr("Essential items", "البنود الأساسية")} ${d.essential_done} / ${d.essential_total}`
+                        : ""}
+                    </div>
+                  </button>
+                  {d.items.length > 0 ? (
+                    <ul style={{ margin: "6px 0 0", paddingInlineStart: 16, fontSize: 10.8, color: "#dcebe2" }}>
+                      {d.items.map((i) => (
+                        <li key={i.item_id} style={{ marginBottom: 3, listStyle: "none" }}>
+                          <span style={{ color: i.done ? "#9ef5d2" : "#ffb4ac" }}>{i.done ? "✓" : "✕"}</span>{" "}
+                          {i.label || i.item_id.replace(/_/g, " ")}
+                          {i.evidence && i.evidence !== i.label ? (
+                            <div dir="auto" style={{ color: "#bfd4c8", fontStyle: "italic" }}>“{i.evidence}”</div>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </div>
-              ) : null}
-              <div style={{ fontSize: 10.5, color: "#bfd4c8", marginTop: 4 }}>
-                {cat.essential_total != null ? `${tr("Actions", "الإجراءات")}: ` : ""}✓ {cat.approved_count} · ~{" "}
-                {cat.partially_approved_count} · ✕ {cat.not_approved_count + cat.unnecessary_count}
-                {cat.essential_total == null && cat.missed_essential_count > 0
-                  ? ` · ${tr("Missed", "فاتك")}: ${cat.missed_essential_count}`
-                  : ""}
-              </div>
-            </button>
-          ))}
+              );
+            })}
+          </div>
         </div>
       )}
 

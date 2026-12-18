@@ -38,6 +38,7 @@ from .judge import (
     JudgeInput,
     JudgeResult,
     cached_verdict,
+    quote_in,
     remember_verdict,
     run_judge,
     translate_teaching_points,
@@ -172,7 +173,7 @@ def _tokens(value: str) -> set[str]:
 _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|breath", re.IGNORECASE)
 
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
-EVALUATOR_VERSION = "2026.12.18-ar2"
+EVALUATOR_VERSION = "2026.12.18-ar3"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -560,6 +561,54 @@ def _case_teaching_points(indexed: dict[str, Any]) -> list[str]:
     return list(seen)
 
 
+_HISTORY_ADDRESSING = "Relevant pediatric history question addressing "
+_HISTORY_GENERAL = "Focused history question exploring the presenting illness."
+
+
+def _history_explanation(items: list[dict[str, Any]], best_item: dict[str, Any] | None) -> str:
+    """Explanation of a history turn, naming only the items it is credited with."""
+    if items:
+        topics = ", ".join(dict.fromkeys(str(it.get("category", "clinical history")) for it in items))
+        text = f"{_HISTORY_ADDRESSING}{topics}."
+    else:
+        text = _HISTORY_GENERAL
+    tp = best_item.get("teaching_point") if best_item else None
+    return f"{text} {tp}" if tp else text
+
+
+def _explain_credited_history(
+    actions: list[EvaluatedAction],
+    turn_items: dict[str, tuple[str, list[str]]],
+    keyword_ids: dict[str, str],
+    judged: JudgeResult,
+    history_by_id: dict[str, Any],
+) -> list[EvaluatedAction]:
+    """With the judge, a turn is explained by what it was credited with.
+
+    The caregiver's answer can mention a topic the student never asked about;
+    that topic is not credited (it may then be listed as missed), so the turn
+    must not claim to have addressed it.
+    """
+    out: list[EvaluatedAction] = []
+    for a in actions:
+        turn = turn_items.get(a.action_id)
+        if turn is None or not (a.explanation or "").startswith((_HISTORY_ADDRESSING, _HISTORY_GENERAL)):
+            out.append(a)
+            continue
+        q_text, item_ids = turn
+        credited = [
+            iid for iid in dict.fromkeys([*item_ids, *judged.history])
+            if iid in history_by_id and (
+                keyword_ids.get(iid) == q_text
+                or (iid in judged.history and quote_in(judged.history[iid], q_text))
+            )
+        ]
+        items = [history_by_id[iid] for iid in credited]
+        best = next((it for it in items if it.get("relevance") == "essential"), items[0] if items else None)
+        out.append(a.model_copy(update={"explanation": _history_explanation(items, best)}))
+    return out
+
+
 def _apply_judge_to_actions(
     actions: list[EvaluatedAction], judged: JudgeResult
 ) -> list[EvaluatedAction]:
@@ -668,6 +717,8 @@ class AIEvaluatorService:
         # Items credited because the question named them (glossary), not because
         # the caregiver happened to mention them.
         keyword_history_ids: dict[str, str] = {}
+        # action id -> (question, history item ids the turn touched)
+        turn_items: dict[str, tuple[str, list[str]]] = {}
         attempted_exams: set[str] = set()
         attempted_labs: set[str] = set()
         attempted_imaging: set[str] = set()
@@ -716,6 +767,7 @@ class AIEvaluatorService:
                         if iid not in item_ids:
                             item_ids.append(iid)
                 matched_items = [indexed["history_by_id"][iid] for iid in item_ids]
+                turn_items[ev.event_id] = (q_text, item_ids)
                 covered_history_ids.update(item_ids)
                 student_questions.append(q_text)
                 transcript.append((q_text, str(resp_details.get("response") or "")))
@@ -756,14 +808,7 @@ class AIEvaluatorService:
                             if best_item and best_item.get("relevance") == "essential"
                             else "Relevant history inquiry"
                         )
-                        tp = best_item.get("teaching_point") if best_item else None
-                        explanation = (
-                            f"Relevant pediatric history question addressing {', '.join(dict.fromkeys(str(it.get('category', 'clinical history')) for it in matched_items))}."
-                            if matched_items
-                            else "Focused history question exploring the presenting illness."
-                        )
-                        if tp:
-                            explanation = f"{explanation} {tp}"
+                        explanation = _history_explanation(matched_items, best_item)
                     elif answerability == "unknown":
                         status = "partially_approved"
                         expected_st = "Optional / undocumented history detail"
@@ -1078,6 +1123,9 @@ class AIEvaluatorService:
             covered_history_ids = set(judged.history) | set(keyword_history_ids)
             history_evidence = {**keyword_history_ids, **judged.history}
             evaluated_actions = _apply_judge_to_actions(evaluated_actions, judged)
+            evaluated_actions = _explain_credited_history(
+                evaluated_actions, turn_items, keyword_history_ids, judged, indexed["history_by_id"]
+            )
 
         missed = self._collect_missed_actions(
             indexed=indexed,
@@ -1118,6 +1166,10 @@ class AIEvaluatorService:
             missed=missed,
             communication=communication_items(student_questions) + (judged.communication if judged else []),
             history_evidence=history_evidence,
+            coverage=coverage,
+            history_labels={
+                iid: str(it.get("label") or "") for iid, it in indexed["history_by_id"].items()
+            },
         )
         overall_score = weighted_overall(domains)
         crit = critical_errors(

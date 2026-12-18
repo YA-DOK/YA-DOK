@@ -7,10 +7,14 @@ Endpoints mounted under ``/api/v1/simulation/sessions/{session_id}``:
 """
 from __future__ import annotations
 
+import asyncio
+import logging
+import time
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from starlette.concurrency import run_in_threadpool
 
 from app.ai.examiner import AIEvaluatorService, SimulationEvaluationReport
 from app.ai.examiner.service import EVALUATOR_VERSION
@@ -25,7 +29,10 @@ router = APIRouter(
 
 CurrentUser = Annotated[dict[str, Any], Depends(get_current_user)]
 
+logger = logging.getLogger(__name__)
+
 _LOCAL_EVALUATIONS: dict[str, SimulationEvaluationReport] = {}
+_IN_FLIGHT: dict[str, asyncio.Future[SimulationEvaluationReport]] = {}
 
 
 def _optional_llm() -> OpenRouterProvider | None:
@@ -82,73 +89,129 @@ async def get_simulation_evaluation(
     user: CurrentUser,
     refresh: bool = Query(default=False),
     lang: Literal["en", "ar"] = Query(default="en", description="Report language; follows the UI language."),
+    judge: bool = Query(
+        default=True,
+        description="false returns the rules-only report at once (about a second); the "
+        "client then asks again with judge=true for the AI judge layer.",
+    ),
 ) -> SimulationEvaluationReport:
-    session, full_blueprint, pg = _load_owned_session_and_blueprint(session_id, user)
+    started = time.monotonic()
+    # Database work is blocking: keep it off the event loop so the rest of the
+    # simulation API stays responsive while a report is being built.
+    session, full_blueprint, pg = await run_in_threadpool(
+        _load_owned_session_and_blueprint, session_id, user
+    )
     if not session.is_completed:
         raise HTTPException(
             409,
             "AI Evaluation is available only after simulation completion.",
         )
+    key = f"{session.session_id}:{lang}"
 
-    # Return cached/persisted evaluation unless refresh=true
+    # The finished (judged) report, when there is one, is always the answer.
     if not refresh:
-        if pg is not None:
-            try:
-                from sqlalchemy import select
-                from app.models.simulation_evaluation import SimulationEvaluationModel
-
-                with pg.session_factory() as db:
-                    existing = db.scalar(
-                        select(SimulationEvaluationModel).where(
-                            SimulationEvaluationModel.session_id == UUID(session.session_id),
-                            SimulationEvaluationModel.user_id == UUID(str(user["id"])),
-                        )
-                    )
-                    if (
-                        existing is not None
-                        and isinstance(existing.report_json, dict)
-                        and existing.report_json.get("evaluator_version") == EVALUATOR_VERSION
-                        and existing.report_json.get("language", "en") == lang
-                    ):
-                        return SimulationEvaluationReport.model_validate(existing.report_json)
-            except Exception:
-                pass
-        cached = _LOCAL_EVALUATIONS.get(f"{session.session_id}:{lang}")
+        stored = await run_in_threadpool(_stored_report, pg, session.session_id, user, lang)
+        if stored is not None:
+            return stored
+        cached = _LOCAL_EVALUATIONS.get(key)
         if cached is not None and cached.evaluator_version == EVALUATOR_VERSION:
             return cached
 
-    evaluator = AIEvaluatorService(llm=_optional_llm(), judge_llm=_optional_judge())
-    report = await evaluator.evaluate_session(session, full_blueprint=full_blueprint, language=lang)
+    judge_llm = _optional_judge()
+    if not judge and judge_llm is not None:
+        evaluator = AIEvaluatorService(llm=None, judge_llm=None)
+        quick = await evaluator.evaluate_session(session, full_blueprint=full_blueprint, language=lang)
+        logger.info("evaluator_quick_report session=%s seconds=%.1f", session.session_id,
+                    time.monotonic() - started)
+        return quick.model_copy(update={"ai_review_pending": True})
 
-    _LOCAL_EVALUATIONS[f"{session.session_id}:{lang}"] = report
-    if pg is not None:
-        try:
-            from sqlalchemy import select
-            from app.models.simulation_evaluation import SimulationEvaluationModel
+    # One evaluation per session and language at a time: a second request
+    # (React dev double effect, a language toggle back and forth) waits for
+    # the first instead of paying for another LLM call.
+    task = _IN_FLIGHT.get(key)
+    if task is None:
+        task = asyncio.ensure_future(
+            _evaluate_and_store(session, full_blueprint, pg, user, lang, judge_llm)
+        )
+        _IN_FLIGHT[key] = task
+        task.add_done_callback(lambda _t: _IN_FLIGHT.pop(key, None))
+    report = await asyncio.shield(task)
+    logger.info("evaluator_report session=%s method=%s seconds=%.1f", session.session_id,
+                report.scoring_method, time.monotonic() - started)
+    return report
 
-            with pg.session_factory.begin() as db:
-                existing = db.scalar(
-                    select(SimulationEvaluationModel).where(
-                        SimulationEvaluationModel.session_id == UUID(session.session_id)
+
+def _stored_report(
+    pg: Any, session_id: str, user: dict[str, Any], lang: str
+) -> SimulationEvaluationReport | None:
+    if pg is None:
+        return None
+    try:
+        from sqlalchemy import select
+
+        from app.models.simulation_evaluation import SimulationEvaluationModel
+
+        with pg.session_factory() as db:
+            existing = db.scalar(
+                select(SimulationEvaluationModel).where(
+                    SimulationEvaluationModel.session_id == UUID(session_id),
+                    SimulationEvaluationModel.user_id == UUID(str(user["id"])),
+                )
+            )
+            if (
+                existing is not None
+                and isinstance(existing.report_json, dict)
+                and existing.report_json.get("evaluator_version") == EVALUATOR_VERSION
+                and existing.report_json.get("language", "en") == lang
+            ):
+                return SimulationEvaluationReport.model_validate(existing.report_json)
+    except Exception as exc:  # noqa: BLE001 - a cache miss must never block the report
+        logger.warning("evaluator_cache_read_failed error=%s", type(exc).__name__)
+        return None
+    return None
+
+
+def _persist_report(pg: Any, session_id: str, user: dict[str, Any],
+                    report: SimulationEvaluationReport) -> None:
+    if pg is None:
+        return
+    try:
+        from sqlalchemy import select
+
+        from app.models.simulation_evaluation import SimulationEvaluationModel
+
+        with pg.session_factory.begin() as db:
+            existing = db.scalar(
+                select(SimulationEvaluationModel).where(
+                    SimulationEvaluationModel.session_id == UUID(session_id)
+                )
+            )
+            payload_json = report.model_dump(mode="json")
+            if existing is not None:
+                existing.overall_score_percent = report.overall_score_percent
+                existing.report_json = payload_json
+            else:
+                db.add(
+                    SimulationEvaluationModel(
+                        id=UUID(report.evaluation_id),
+                        session_id=UUID(session_id),
+                        user_id=UUID(str(user["id"])),
+                        case_id=report.case_id[:120],
+                        overall_score_percent=report.overall_score_percent,
+                        report_json=payload_json,
                     )
                 )
-                payload_json = report.model_dump(mode="json")
-                if existing is not None:
-                    existing.overall_score_percent = report.overall_score_percent
-                    existing.report_json = payload_json
-                else:
-                    db.add(
-                        SimulationEvaluationModel(
-                            id=UUID(report.evaluation_id),
-                            session_id=UUID(session.session_id),
-                            user_id=UUID(str(user["id"])),
-                            case_id=report.case_id[:120],
-                            overall_score_percent=report.overall_score_percent,
-                            report_json=payload_json,
-                        )
-                    )
-        except Exception:
-            # Table may not yet be migrated in local dev DB; still serve the computed report.
-            pass
+    except Exception as exc:  # noqa: BLE001 - table may be unmigrated in local dev; still serve
+        logger.warning("evaluator_persist_failed error=%s", type(exc).__name__)
 
+
+async def _evaluate_and_store(
+    session: Any, full_blueprint: dict[str, Any] | None, pg: Any, user: dict[str, Any],
+    lang: str, judge_llm: OpenRouterProvider | None,
+) -> SimulationEvaluationReport:
+    # The free-text summary call is only a fallback when the judge is off.
+    evaluator = AIEvaluatorService(llm=None if judge_llm else _optional_llm(), judge_llm=judge_llm)
+    report = await evaluator.evaluate_session(session, full_blueprint=full_blueprint, language=lang)
+    _LOCAL_EVALUATIONS[f"{session.session_id}:{lang}"] = report
+    await run_in_threadpool(_persist_report, pg, session.session_id, user, report)
     return report

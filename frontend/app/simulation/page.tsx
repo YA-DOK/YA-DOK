@@ -124,6 +124,20 @@ function getResponseText(data: unknown): string {
 }
 
 export default function SimulationPage() {
+  // The report follows the language chosen in the simulation UI (saved by the
+  // simulation workspace under this key); English until one is chosen.
+  const [reportLanguage, setReportLanguage] = useState<"en" | "ar">("en");
+  useEffect(() => {
+    const read = () => {
+      try {
+        const saved = localStorage.getItem("yadok:simulation:lang");
+        if (saved === "ar" || saved === "en") setReportLanguage(saved);
+      } catch { /* storage may be disabled */ }
+    };
+    read();
+    window.addEventListener("storage", read);
+    return () => window.removeEventListener("storage", read);
+  }, []);
   const [publishedCases, setPublishedCases] = useState<PublishedCase[]>([]);
   const [selectedCaseCode, setSelectedCaseCode] = useState("");
   const [restoring, setRestoring] = useState(true);
@@ -1039,7 +1053,7 @@ export default function SimulationPage() {
             </div>
 
             {isCompleted && session && (
-              <AIEvaluatorReport sessionId={session.session_id} language="en" />
+              <AIEvaluatorReport sessionId={session.session_id} language={reportLanguage} />
             )}
           </>
         )}

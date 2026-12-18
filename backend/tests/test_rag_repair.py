@@ -61,3 +61,15 @@ def test_repair_keeps_text_and_chapters_stable():
     again = repair_chunks(chunks)
     for before, after in zip(chunks, again, strict=True):
         assert (before.text, before.chapter, before.section) == (after.text, after.chapter, after.section)
+
+
+def test_running_page_headers_and_page_numbers_are_dropped():
+    from app.ai.rag.repair import is_running_header
+
+    for line in ("Ofinical Pediat es cumonia", "Clinical Pediatrics -12- ~netine", ", -15- Ps",
+                 "rics ~89.", "-18- Rheumatic Fever", "| 04- Cereb, al p", "Clinical Pediatrics"):
+        assert is_running_header(line), line
+    for line in ("1. Pulse:", "Weight = 60-80% of expected", "Age : 5- 15y years, maximum between 10-15",
+                 "See Basic Clinical Pediatrics (pages 87-89).", "2. Lobar pneumonia :",
+                 "- Average peak flow rate (liters/min) = 5 x height in cm - 400."):
+        assert not is_running_header(line), line

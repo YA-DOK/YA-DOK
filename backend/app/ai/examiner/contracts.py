@@ -130,6 +130,12 @@ class DomainScore(BaseModel):
     # its weight is then shared by the other domains.
     applicable: bool = True
     items: list[DomainItem] = Field(default_factory=list)
+    # Action categories of this domain (to filter the action audit by domain).
+    categories: list[str] = Field(default_factory=list)
+    # The case's essential items done / expected in this domain, when it has any;
+    # the same numbers the summary quotes.
+    essential_done: int | None = None
+    essential_total: int | None = None
 
 
 class CriticalError(BaseModel):
@@ -176,3 +182,6 @@ class SimulationEvaluationReport(BaseModel):
     scoring_method: str = "rules"
     # Language of the report text ("en" or "ar").
     language: str = "en"
+    # True on the quick rules-only report while the AI judge layer is still
+    # to come: the client then asks again without judge=false.
+    ai_review_pending: bool = False
