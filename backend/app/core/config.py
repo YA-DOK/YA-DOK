@@ -40,8 +40,17 @@ class Settings(BaseSettings):
     evaluator_judge_model: str = "openai/gpt-6-luna"
     evaluator_judge_timeout_seconds: float = 30.0
 
-    # Pediatric RAG knowledge directory
+    # Pediatric RAG knowledge base.
+    # knowledge_store: "database" (Supabase tables, see app/models/knowledge.py),
+    # "files" (data/knowledge JSONL seed files; tests and offline work) or
+    # "auto" (database when it has active sources, otherwise files).
+    knowledge_store: str = "auto"
     rag_knowledge_dir: str = ""
+    # Semantic recall: multilingual embeddings through OpenRouter.  bge-m3:
+    # Arabic + English, 1024 dims, open weights, ~$0.01 per 1M tokens (Dec 2026).
+    embeddings_enabled: bool = True
+    embedding_model: str = "baai/bge-m3"
+    embedding_timeout_seconds: float = 10.0
 
     # Point06 voice (opt-in development only)
     voice_enabled: bool = False

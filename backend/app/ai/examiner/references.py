@@ -65,11 +65,54 @@ def item_query(item: dict[str, Any] | None, fallback: str = "", *, teaching: boo
     return english_words(" ".join(parts)) or english_words(fallback.replace("_", " "))
 
 
+_SEMANTIC_PREFIX = {
+    "history_taking": "History taking: ask about",
+    "physical_examination": "Physical examination:",
+    "reassessment": "Physical examination:",
+    "laboratory_tests": "Investigations:",
+    "imaging": "Investigations:",
+}
+
+
+def semantic_text(item: dict[str, Any] | None, fallback: str, category: str = "history_taking") -> str:
+    """What an item means, for its embedding: its name and teaching point.
+
+    The same function builds the texts embedded up front (one batch per
+    evaluation) and the ones looked up per action, so they always match.
+    """
+    from .labels import item_label  # local: labels has no RAG dependency
+
+    name = item_label(str(item.get("id") or fallback), item) if item else fallback
+    teaching = str((item or {}).get("teaching_point") or "").strip()
+    prefix = _SEMANTIC_PREFIX.get(category, "")
+    return " ".join(x for x in (prefix, f"{name}.", teaching) if x)
+
+
+def diagnosis_semantic_text(diagnosis: str) -> str:
+    return f"Diagnosis of {diagnosis}: clinical features and diagnostic criteria."
+
+
+def management_semantic_text(topic: str) -> str:
+    return f"Treatment and management of {topic}."
+
+
+# A passage is cited only if it is about the item: very close in meaning, or
+# close in meaning and sharing the item's key words (calibrated on bge-m3).
+SUPPORT_SEMANTIC = 0.62
+SUPPORT_SEMANTIC_WITH_TERMS = 0.45
+# Guideline chart pages are tables whose columns the PDF text interleaves, so
+# a close vector alone is not enough there: the line must also share the
+# item's words, and a textbook passage of the same strength is preferred.
+SUPPORT_SEMANTIC_GUIDELINE = 0.55
+GUIDELINE_RANK = 0.8
+
+
 class ReferenceFinder:
     def __init__(
         self, rag: KnowledgeRetriever, diagnosis_query: str, *, age_months: float | None = None
     ) -> None:
         self.rag = rag
+        self.vectors = getattr(rag, "query_vectors", None)
         self.used: Counter[str] = Counter()
         self.quoted: set[str] = set()
         self.topic_chapters = topic_chapters(rag, english_words(diagnosis_query))
@@ -100,31 +143,54 @@ class ReferenceFinder:
             return hit.coverage >= _UNSCOPED_MIN_COVERAGE
         return hit.chunk.chapter in chapters
 
-    def find(self, query: str, category: str, *, limit: int = 1) -> list[RetrievedEvidence]:
+    async def prefetch(self, texts: list[str]) -> int:
+        """Embed every semantic text of this evaluation in one batch call."""
+        if self.vectors is None or not getattr(self.rag, "semantic", False):
+            return 0
+        return await self.vectors.prefetch(texts)
+
+    def find(
+        self, query: str, category: str, *, limit: int = 1, semantic_text: str | None = None
+    ) -> list[RetrievedEvidence]:
         query = english_words(query)
-        if not query:
+        query_vector = self.vectors.get(semantic_text) if self.vectors is not None else None
+        if not query and query_vector is None:
             return []
-        hits = self.rag.retrieve(
-            query, limit=10, min_coverage=_MIN_COVERAGE, min_score=_MIN_SCORE
-        )
         wanted_section = _SECTION_FOR_CATEGORY.get(category)
+        if query_vector is not None:
+            hits = self.rag.retrieve(
+                query, limit=10, min_coverage=_MIN_COVERAGE, min_score=_MIN_SCORE,
+                query_vector=query_vector, prefer_section=wanted_section,
+            )
+        else:
+            hits = self.rag.retrieve(query, limit=10, min_coverage=_MIN_COVERAGE, min_score=_MIN_SCORE)
         terms = set(tokenize(query))
         needed = min(2, len(terms))
         ranked: list[tuple[float, RetrievedEvidence]] = []
         for hit in hits:
-            hit = self._focus(hit, wanted_section, query)
+            if hit.semantic is None:
+                hit = self._focus(hit, wanted_section, query)
+            elif hit.passage_section and hit.passage_section != hit.chunk.section:
+                hit = hit.model_copy(update={
+                    "chunk": hit.chunk.model_copy(update={"section": hit.passage_section})})
             if hit.passage.strip() in self.quoted:
                 continue  # the report never quotes the same passage twice
             if not self._eligible(hit, category):
                 continue
-            # One shared word is chance ("fasting" vs "fast breathing").
-            chunk_terms = set(tokenize(f"{hit.chunk.chapter or ''} {hit.chunk.text}"))
-            if len(terms & chunk_terms) < needed:
+            if not self._supports(hit, terms, needed):
                 continue
             rank = hit.score
             if wanted_section and hit.chunk.section == wanted_section:
                 rank *= _SECTION_BONUS
-            rank /= 1 + self.used[hit.chunk.chunk_id]
+            if hit.semantic is not None:
+                # Rerank by how close the quoted passage is to the item; another
+                # passage of an already cited chunk is only mildly penalised.
+                rank *= max(hit.semantic, 0.0) ** 2
+                rank /= 1 + 0.5 * self.used[hit.chunk.chunk_id]
+                if hit.chunk.source_type == "guideline":
+                    rank *= GUIDELINE_RANK
+            else:
+                rank /= 1 + self.used[hit.chunk.chunk_id]
             ranked.append((rank, hit))
         ranked.sort(key=lambda pair: pair[0], reverse=True)
         chosen = [hit for _, hit in ranked[:limit]]
@@ -132,6 +198,19 @@ class ReferenceFinder:
             self.used[hit.chunk.chunk_id] += 1
             self.quoted.add(hit.passage.strip())
         return chosen
+
+    @staticmethod
+    def _supports(hit: RetrievedEvidence, terms: set[str], needed: int) -> bool:
+        """Does the quoted passage actually support the item?"""
+        if hit.semantic is not None:
+            shared = len(terms & set(tokenize(f"{hit.chunk.chapter or ''} {hit.passage}")))
+            if hit.chunk.source_type == "guideline":
+                return hit.semantic >= SUPPORT_SEMANTIC_GUIDELINE and shared >= needed
+            return hit.semantic >= SUPPORT_SEMANTIC or (
+                hit.semantic >= SUPPORT_SEMANTIC_WITH_TERMS and shared >= needed)
+        # Keyword-only mode: one shared word is chance ("fasting" vs "fast breathing").
+        chunk_terms = set(tokenize(f"{hit.chunk.chapter or ''} {hit.chunk.text}"))
+        return len(terms & chunk_terms) >= needed
 
     @staticmethod
     def _focus(hit: RetrievedEvidence, wanted_section: str | None, query: str) -> RetrievedEvidence:

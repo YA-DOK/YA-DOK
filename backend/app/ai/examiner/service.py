@@ -56,7 +56,14 @@ from .matrix import (
     review_flags,
     weighted_overall,
 )
-from .references import ReferenceFinder, english_words, item_query
+from .references import (
+    ReferenceFinder,
+    diagnosis_semantic_text,
+    english_words,
+    item_query,
+    management_semantic_text,
+    semantic_text,
+)
 
 _EMERGENCY_KEYWORDS = (
     "lethargic",
@@ -180,7 +187,7 @@ _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|bre
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
 logger = logging.getLogger(__name__)
 
-EVALUATOR_VERSION = "2026.12.18-ar4"
+EVALUATOR_VERSION = "2026.12.18-ar5"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -568,6 +575,28 @@ def _case_teaching_points(indexed: dict[str, Any]) -> list[str]:
     return list(seen)
 
 
+def _semantic_texts(
+    session: SimulationSession, indexed: dict[str, Any], gt: dict[str, Any], case_topic: str
+) -> list[str]:
+    """Every semantic text _retrieve_for_action can ask for in this evaluation."""
+    texts = [semantic_text(it, "history") for it in indexed["history_by_id"].values()]
+    for bucket, category in (("exams", "physical_examination"), ("labs", "laboratory_tests"),
+                             ("imaging", "imaging")):
+        for it in indexed[bucket].values():
+            texts.append(semantic_text(it, display_name(it, str(it.get("id") or "")), category))
+    for ev in session.events:
+        details = ev.details or {}
+        if ev.event_type == "patient_question":
+            texts.append(str(details.get("question") or "").strip())
+        elif ev.event_type in ("examination_requested", "investigation_requested"):
+            name = str(details.get("name") or "")
+            category = "physical_examination" if ev.event_type == "examination_requested" else "laboratory_tests"
+            texts.append(semantic_text(None, display_name(None, name), category))
+    texts.append(diagnosis_semantic_text(gt.get("final_diagnosis") or case_topic))
+    texts.append(management_semantic_text(case_topic))
+    return [t for t in dict.fromkeys(texts) if t]
+
+
 _HISTORY_ADDRESSING = "Relevant pediatric history question addressing "
 _HISTORY_GENERAL = "Focused history question exploring the presenting illness."
 
@@ -672,11 +701,17 @@ class AIEvaluatorService:
     def _rag(self) -> KnowledgeRetriever:
         return self.retriever if self.retriever is not None else get_retriever()
 
-    def _retrieve_for_action(self, query: str, category: str) -> list[EvidenceReference]:
-        """References for one item (see references.py); [] when nothing relevant."""
+    def _retrieve_for_action(
+        self, query: str, category: str, semantic: str | None = None
+    ) -> list[EvidenceReference]:
+        """References for one item (see references.py); [] when nothing relevant.
+
+        ``semantic`` is the text whose embedding was prefetched for this item
+        (see _semantic_texts); keyword search uses ``query``.
+        """
         if self._finder is None:
             return []
-        return _to_refs(self._finder.find(query, category))
+        return _to_refs(self._finder.find(query, category, semantic_text=semantic))
 
     async def evaluate_session(
         self,
@@ -709,6 +744,8 @@ class AIEvaluatorService:
             " ".join(filter(None, [gt.get("final_diagnosis"), *gt.get("diagnosis_terms", [])])) or case_topic,
             age_months=((full_blueprint or case_data).get("patient") or {}).get("age_months"),
         )
+        # One batch embedding call for every reference lookup of this report.
+        await self._finder.prefetch(_semantic_texts(session, indexed, gt, case_topic))
 
         created_ev = next((e for e in session.events if e.event_type == "session_created"), None)
         start_ts = _utc(created_ev.timestamp) if created_ev else None
@@ -832,7 +869,10 @@ class AIEvaluatorService:
                 else:
                     ref_query = " ".join(sorted(topics_in_question(q_text))) or english_words(q_text)
                 refs = (
-                    self._retrieve_for_action(f"history {ref_query}", "history_taking")
+                    self._retrieve_for_action(
+                        f"history {ref_query}", "history_taking",
+                        semantic_text(matched_items[0], "history") if matched_items else q_text,
+                    )
                     if ref_query.strip() and intent != "other"
                     else []
                 )
@@ -910,7 +950,8 @@ class AIEvaluatorService:
                         else "Supports systematic clinical examination."
                     )
 
-                refs = self._retrieve_for_action(item_query(item, name), "physical_examination")
+                refs = self._retrieve_for_action(
+                    item_query(item, name), "physical_examination", semantic_text(item, display, "physical_examination"))
                 evaluated_actions.append(
                     EvaluatedAction(
                         action_id=ev.event_id,
@@ -996,7 +1037,7 @@ class AIEvaluatorService:
                     if priority in ("critical", "high")
                     else "Adjunctive investigation; should always follow clinical assessment."
                 )
-                refs = self._retrieve_for_action(item_query(item, name), category)
+                refs = self._retrieve_for_action(item_query(item, name), category, semantic_text(item, display, category))
                 evaluated_actions.append(
                     EvaluatedAction(
                         action_id=ev.event_id,
@@ -1150,7 +1191,8 @@ class AIEvaluatorService:
             session.diagnosis, gt["final_diagnosis"], gt["differentials"], gt["diagnosis_terms"]
         )
         diag_refs = self._retrieve_for_action(
-            f"diagnosis {self._finder.diagnosis_words if self._finder else case_topic}", "final_diagnosis"
+            f"diagnosis {self._finder.diagnosis_words if self._finder else case_topic}", "final_diagnosis",
+            diagnosis_semantic_text(gt["final_diagnosis"] or case_topic),
         )
         if judged is not None and judged.diagnosis_verdict:
             diag_status = {"correct": "approved", "partially_correct": "partially_approved"}.get(
@@ -1306,6 +1348,7 @@ class AIEvaluatorService:
         refs = self._retrieve_for_action(
             f"treatment {self._finder.diagnosis_words if self._finder else ''} {submitted_plan[:80]}",
             "treatments_and_management",
+            management_semantic_text(case_topic),
         )
         if not submitted_plan:
             return EvaluatedAction(
@@ -1429,6 +1472,7 @@ class AIEvaluatorService:
         refs = self._retrieve_for_action(
             f"diagnosis {self._finder.diagnosis_words if self._finder else expected_diagnosis or case_topic}",
             "final_diagnosis",
+            diagnosis_semantic_text(expected_diagnosis or case_topic),
         )
         label = (
             f"Final Diagnosis: {submitted_diagnosis.strip()}"
@@ -1485,7 +1529,8 @@ class AIEvaluatorService:
                     priority_level="high",
                     clinical_rationale=rationale,
                     references=self._retrieve_for_action(
-                        f"history {item_query(item, cat_label, teaching=True)}", "history_taking"
+                        f"history {item_query(item, cat_label, teaching=True)}", "history_taking",
+                        semantic_text(item, "history"),
                     ),
                 )
             )
@@ -1515,7 +1560,7 @@ class AIEvaluatorService:
                         action_category=cat,
                         priority_level=prio,
                         clinical_rationale=rationale,
-                        references=self._retrieve_for_action(item_query(item, label), cat),
+                        references=self._retrieve_for_action(item_query(item, label), cat, semantic_text(item, label, cat)),
                     )
                 )
 

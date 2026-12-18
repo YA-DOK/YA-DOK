@@ -64,7 +64,7 @@ CURATED_CHAPTERS: dict[str, list[tuple[int, str | None]]] = {
 _SECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Introduction", re.compile(r"^\W*introduct", re.IGNORECASE)),
     ("History taking", re.compile(r"^\W*(?:[ivxl1]+\W+)?(?:\w{0,4}\W*)?history\s*tak", re.IGNORECASE)),
-    ("Physical examination", re.compile(r"^\W*(?:[ivxl1]+\W+)?(?:clinical\s+)?examination\b", re.IGNORECASE)),
+    ("Physical examination", re.compile(r"^\W*(?:[ivxl1]+\W+)?(?:clinical\s+|physical\s+)?examination\b", re.IGNORECASE)),
     # OCR often eats the "I" or prefixes noise: "WT nvestigations ."
     ("Investigations", re.compile(r"^\W*(?:[ivxl1]+\W+|[A-Za-z]{1,3}\W+)?i?nvestigations?\b", re.IGNORECASE)),
     ("Diagnosis", re.compile(r"^\W*diagnosis\W*$", re.IGNORECASE)),

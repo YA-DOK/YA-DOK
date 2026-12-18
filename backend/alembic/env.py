@@ -9,6 +9,11 @@ from app.core.config import settings
 from app.core.database import Base
 from app.models.case import CaseAsset, CaseVersion, ClinicalCase  # noqa: F401
 from app.models.case_review import CaseReviewApproval  # noqa: F401
+from app.models.knowledge import (  # noqa: F401
+    KnowledgeChunkModel,
+    KnowledgePassageModel,
+    KnowledgeSourceModel,
+)
 from app.models.profile import Profile  # noqa: F401
 from app.models.simulation_action_request import (
     SimulationActionRequestModel,  # noqa: F401

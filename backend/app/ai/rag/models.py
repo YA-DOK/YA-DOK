@@ -65,6 +65,11 @@ class RetrievedEvidence(BaseModel):
     score: float
     coverage: float
     passage: str
+    # Cosine similarity of the quoted passage to the query (hybrid retrieval
+    # only); None when no embeddings are available.
+    semantic: float | None = None
+    # Section of the quoted passage when it differs from the chunk's.
+    passage_section: str | None = None
 
     @property
     def citation(self) -> Citation:

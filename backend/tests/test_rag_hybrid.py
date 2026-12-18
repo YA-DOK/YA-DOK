@@ -1,0 +1,286 @@
+"""Hybrid retrieval (2026-12-18): knowledge base in Postgres, BM25 + embeddings.
+
+The embedder here is a deterministic bag-of-concepts fake, so the tests need
+no network and no model.  The database round-trip runs only when a pgvector
+database is given in YADOK_PGVECTOR_TEST_URL (CI has none).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from collections.abc import Sequence
+
+import httpx
+import pytest
+
+from app.ai.examiner.references import (
+    SUPPORT_SEMANTIC,
+    SUPPORT_SEMANTIC_GUIDELINE,
+    ReferenceFinder,
+)
+from app.ai.rag import ingest
+from app.ai.rag import retriever as retriever_module
+from app.ai.rag.embeddings import (
+    OPENROUTER_EMBEDDINGS_URL,
+    OpenRouterEmbedder,
+    QueryVectorCache,
+    dot,
+    normalize,
+)
+from app.ai.rag.models import KnowledgeChunk, RetrievedEvidence
+from app.ai.rag.passages import split_passages
+from app.ai.rag.retriever import LocalKnowledgeRetriever
+
+# Concepts the fake embedder knows; Arabic words map to the same concept, as a
+# multilingual model would.
+_CONCEPTS = {
+    "oxygen": ("oxygen", "saturation", "spo2", "oximeter", "أكسجين", "الأكسجين"),
+    "breathing": ("breathing", "respiratory", "tachypnoea", "indrawing", "نفس", "النفس"),
+    "fever": ("fever", "temperature", "سخونية", "حرارة"),
+    "blood": ("blood", "cbc", "leucocytosis", "count"),
+    "diarrhoea": ("diarrhoea", "stool", "dehydration", "إسهال"),
+}
+
+
+class FakeEmbedder:
+    model = "fake/concepts"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def _one(self, text: str) -> list[float]:
+        low = text.lower()
+        vec = [float(sum(low.count(w) for w in words)) for words in _CONCEPTS.values()]
+        # 1024 dimensions, like bge-m3 and the vector(1024) columns.
+        return normalize([*vec, 0.05] + [0.0] * (1024 - len(vec) - 1))
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        self.calls += 1
+        return [self._one(t) for t in texts]
+
+    async def aembed(self, texts: Sequence[str]) -> list[list[float]]:
+        return self.embed(texts)
+
+
+def _chunk(cid: str, text: str, *, chapter: str = "Pneumonia and Empyema", section: str | None = None,
+           source: str = "book", kind: str = "textbook", page: int = 1) -> KnowledgeChunk:
+    return KnowledgeChunk(
+        chunk_id=cid, source_id=source, source_title=source.title(), source_type=kind,
+        chapter=chapter, section=section, page_start=page, page_end=page, text=text,
+    )
+
+
+CHUNKS = [
+    _chunk("book-1", "Physical examination:\nRespiratory distress with tachypnoea and chest indrawing.\n"
+           "Measure oxygen saturation with a pulse oximeter; give oxygen if below 90%.",
+           section="Physical examination", page=14),
+    _chunk("book-2", "Investigations:\nComplete blood count shows leucocytosis.\nChest X-ray shows opacity.",
+           section="Investigations", page=17),
+    _chunk("book-3", "Diarrhoea causes dehydration; examine the stool and the skin pinch.",
+           chapter="Diarrhoea and Dehydration", page=40),
+]
+
+
+@pytest.fixture()
+def hybrid() -> LocalKnowledgeRetriever:
+    embedder = FakeEmbedder()
+    passages, vectors = ingest.prepare(CHUNKS, embedder)
+    by_chunk: dict[str, list] = {}
+    for p in passages:
+        by_chunk.setdefault(p.chunk_id, []).append(p)
+    return LocalKnowledgeRetriever(
+        CHUNKS, chunk_vectors=vectors, passages=by_chunk,
+        query_vectors=QueryVectorCache(embedder), embedding_model=embedder.model, origin="test",
+    )
+
+
+# ---- passages -------------------------------------------------------------
+
+def test_passages_are_exact_excerpts_with_offsets():
+    text = "History taking:\n" + "\n".join(f"Line {i} about cough and fever in children." for i in range(30))
+    chunk = _chunk("c", text, section="History taking")
+    passages = split_passages(chunk)
+    assert len(passages) > 1
+    for i, p in enumerate(passages):
+        assert p.passage_id == f"c#p{i}"
+        assert text[p.start:p.end] == p.text
+        assert len(p.text) <= 360 + 60  # one line may overflow the window
+    assert passages[0].section == "History taking"
+
+
+def test_guideline_passages_are_short_and_have_no_textbook_sections():
+    text = "\n".join(f"Row {i}: fast breathing, chest indrawing, give oral amoxicillin." for i in range(12))
+    passages = split_passages(_chunk("g", text, kind="guideline", source="imci", section=None))
+    assert all(len(p.text) <= 200 + 70 for p in passages)
+    assert all(p.section is None for p in passages)
+
+
+# ---- embeddings -----------------------------------------------------------
+
+def test_openrouter_embedder_batches_orders_and_normalises():
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == OPENROUTER_EMBEDDINGS_URL
+        assert request.headers["Authorization"] == "Bearer k"
+        body = json.loads(request.content)
+        seen.append(body)
+        rows = [{"index": i, "embedding": [3.0, 4.0]} for i in range(len(body["input"]))]
+        return httpx.Response(200, json={"data": list(reversed(rows))})
+
+    embedder = OpenRouterEmbedder("k", transport=httpx.MockTransport(handler))
+    vectors = embedder.embed([f"t{i}" for i in range(70)])
+    assert len(vectors) == 70 and [len(b["input"]) for b in seen] == [64, 6]
+    assert seen[0]["model"] == "baai/bge-m3"
+    assert vectors[0] == pytest.approx([0.6, 0.8])
+
+
+def test_openrouter_embedder_rejects_short_responses():
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []}))
+    with pytest.raises(ValueError):
+        OpenRouterEmbedder("k", transport=transport).embed(["a"])
+
+
+def test_query_cache_prefetches_once_and_survives_failures():
+    embedder = FakeEmbedder()
+    cache = QueryVectorCache(embedder, max_items=2)
+    assert asyncio.run(cache.prefetch(["oxygen", "fever", "oxygen", ""])) == 2
+    assert asyncio.run(cache.prefetch(["oxygen"])) == 0
+    assert embedder.calls == 1
+    assert cache.get("oxygen") is not None
+    asyncio.run(cache.prefetch(["blood"]))  # evicts the least recently used ("fever")
+    assert cache.get("fever") is None
+
+    class Broken(FakeEmbedder):
+        async def aembed(self, texts):
+            raise httpx.ConnectError("down")
+
+    broken = QueryVectorCache(Broken())
+    assert asyncio.run(broken.prefetch(["oxygen"])) == 0
+    assert broken.get("oxygen") is None
+    assert asyncio.run(QueryVectorCache(None).prefetch(["x"])) == 0
+
+
+# ---- hybrid retrieval -----------------------------------------------------
+
+def test_arabic_query_finds_english_passage_by_meaning(hybrid):
+    vector = FakeEmbedder()._one("قِس الأكسجين")
+    hits = hybrid.retrieve("", query_vector=vector, limit=2)
+    assert hits and hits[0].chunk.chunk_id == "book-1"
+    assert "oxygen" in hits[0].passage.lower()
+    assert hits[0].semantic is not None and hits[0].semantic > 0.5
+
+
+def test_hybrid_prefers_the_passage_in_the_wanted_section(hybrid):
+    vector = FakeEmbedder()._one("complete blood count")
+    hits = hybrid.retrieve("complete blood count", query_vector=vector, prefer_section="Investigations")
+    assert hits[0].chunk.chunk_id == "book-2"
+    assert hits[0].passage_section == "Investigations"
+    assert "leucocytosis" in hits[0].passage
+
+
+def test_without_vectors_it_is_plain_bm25():
+    plain = LocalKnowledgeRetriever(CHUNKS)
+    assert not plain.semantic
+    hits = plain.retrieve("stool dehydration", min_score=0.1, min_coverage=0.1)
+    assert hits[0].chunk.chunk_id == "book-3" and hits[0].semantic is None
+
+
+def _hit(kind: str, semantic: float, passage: str) -> RetrievedEvidence:
+    chunk = _chunk("x", passage, kind=kind, source="imci" if kind == "guideline" else "book")
+    return RetrievedEvidence(chunk=chunk, score=1, coverage=1, passage=passage, semantic=semantic)
+
+
+def test_support_check_textbook_and_guideline():
+    terms = {"work", "breath"}
+    # A close textbook passage supports the item on meaning alone.
+    assert ReferenceFinder._supports(_hit("textbook", SUPPORT_SEMANTIC, "distress"), terms, 2)
+    # A guideline chart line must also share the item's words.
+    garbled = _hit("guideline", 0.9, "refer for possible TB or asthma")
+    assert not ReferenceFinder._supports(garbled, terms, 2)
+    weak = _hit("guideline", SUPPORT_SEMANTIC_GUIDELINE - 0.01, "work of breathing")
+    assert not ReferenceFinder._supports(weak, terms, 2)
+    good = _hit("guideline", SUPPORT_SEMANTIC_GUIDELINE, "work of breathing")
+    assert ReferenceFinder._supports(good, terms, 2)
+    # Weak meaning without shared words is never support.
+    assert not ReferenceFinder._supports(_hit("textbook", 0.5, "unrelated text"), terms, 2)
+
+
+def test_get_retriever_falls_back_to_files_when_db_unusable(monkeypatch):
+    from app.core.config import settings
+
+    def boom(_vectors):
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(retriever_module, "_from_database", boom)
+    monkeypatch.setattr(settings, "knowledge_store", "auto")
+    retriever_module.reset_retriever()
+    try:
+        rag = retriever_module.get_retriever()
+        assert rag.origin == "files" and len(rag) > 100
+        monkeypatch.setattr(settings, "knowledge_store", "database")
+        retriever_module.reset_retriever()
+        with pytest.raises(RuntimeError):
+            retriever_module.get_retriever()
+    finally:
+        retriever_module.reset_retriever()
+
+
+# ---- ingestion ------------------------------------------------------------
+
+def test_ingest_dry_run_and_emit_sql(tmp_path, capsys):
+    path = tmp_path / "book.chunks.jsonl"
+    path.write_text("\n".join(c.model_dump_json() for c in CHUNKS), encoding="utf-8")
+    assert ingest.main(["--jsonl", str(path), "--embed", "none", "--dry-run"]) == 0
+    assert "3 chunks" in capsys.readouterr().out
+
+    out = tmp_path / "kb.sql"
+    assert ingest.main(["--jsonl", str(path), "--embed", "none", "--emit-sql", str(out)]) == 0
+    sql = out.read_text(encoding="utf-8")
+    assert sql.startswith("BEGIN;") and sql.rstrip().endswith("COMMIT;")
+    assert sql.count("INSERT INTO knowledge_chunks") == 3
+    assert "DELETE FROM knowledge_chunks WHERE source_id = 'book';" in sql
+    assert "DROP" not in sql.upper()
+
+
+def test_emit_sql_escapes_quotes_and_writes_vectors():
+    chunk = _chunk("q", "The child's oxygen saturation is low.")
+    passages, vectors = ingest.prepare([chunk], FakeEmbedder())
+    sql = ingest.emit_sql([chunk], passages, vectors, "fake/concepts", "active")
+    assert "child''s" in sql
+    assert "'[" in sql and "'fake/concepts'" in sql
+
+
+# ---- optional: real Postgres + pgvector round trip -----------------------
+
+PG_URL = os.environ.get("YADOK_PGVECTOR_TEST_URL")
+
+
+@pytest.mark.skipif(not PG_URL, reason="set YADOK_PGVECTOR_TEST_URL to a migrated pgvector database")
+def test_store_round_trip_in_postgres():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from app.ai.rag.store import load_knowledge, replace_source
+
+    embedder = FakeEmbedder()
+    chunks = [c.model_copy(update={"source_id": "zz-test-source", "chunk_id": f"zz-{c.chunk_id}"})
+              for c in CHUNKS]
+    passages, vectors = ingest.prepare(chunks, embedder)
+    engine = create_engine(PG_URL)
+    with Session(engine) as db:
+        try:
+            replace_source(db, chunks=chunks, passages=passages, chunk_vectors=vectors,
+                           embedding_model=embedder.model, status="active")
+            replace_source(db, chunks=chunks, passages=passages, chunk_vectors=vectors,
+                           embedding_model=embedder.model, status="active")  # idempotent
+            kb = load_knowledge(db)
+            mine = [c for c in kb.chunks if c.source_id == "zz-test-source"]
+            assert [c.chunk_id for c in mine] == [c.chunk_id for c in chunks]
+            v = kb.chunk_vectors.get("zz-book-1")
+            if v is not None:  # mixed models in the DB drop vectors on purpose
+                assert dot(v, vectors["zz-book-1"]) == pytest.approx(1.0, abs=1e-5)
+            assert sum(len(kb.passages.get(c.chunk_id, [])) for c in mine) == len(passages)
+        finally:
+            db.rollback()
