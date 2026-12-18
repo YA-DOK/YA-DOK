@@ -1,4 +1,5 @@
-﻿"""Bounded reference repair for structured clinical assessments."""
+﻿
+"""Bounded reference repair for structured clinical assessments."""
 
 import json
 from dataclasses import dataclass
@@ -107,7 +108,8 @@ async def validate_or_repair_assessment(
         )
 
     if any(
-        issue.code not in REPAIRABLE_ISSUES or issue.location.startswith("clinical_reasoning.")
+        issue.code not in REPAIRABLE_ISSUES
+        or issue.location.startswith("clinical_reasoning.")
         for issue in issues
     ):
         raise AssessmentRepairError(
@@ -155,19 +157,41 @@ Rules:
 - Do not change criterion statuses, explanations,
   timing, safety severity, recommendations or summaries.
 - Preserve all criteria, identities and list ordering.
-- Preserve the entire clinical_reasoning section including quotations and citations.
+- Preserve the entire clinical_reasoning section including
+  quotations and citations.
 - If no truthful reference exists, do not invent one.
 - Return the complete assessment as a single JSON object.
 - Do not include markdown or additional text.
+
+OUTPUT CONTRACT:
+- Return only the repaired assessment object itself.
+- Do not return the outer input payload.
+- Do not wrap the result inside an "assessment" key.
+- Do not include validation_issues, session_events,
+  conversation or medical_evidence as top-level fields.
+- The response must match OUTPUT_SCHEMA exactly.
 """
 
     try:
         response = await model.ainvoke([
             SystemMessage(content=instructions.strip()),
             HumanMessage(
-                content=json.dumps(
-                    payload,
-                    ensure_ascii=False,
+                content=(
+                    "Repair the assessment inside INPUT_DATA.\n"
+                    "Return ONLY the repaired assessment object itself.\n"
+                    "Do not return the outer input object or an "
+                    "'assessment' wrapper.\n"
+                    "Your output must match OUTPUT_SCHEMA exactly.\n\n"
+                    "OUTPUT_SCHEMA:\n"
+                    + json.dumps(
+                        StructuredClinicalAssessment.model_json_schema(),
+                        ensure_ascii=False,
+                    )
+                    + "\n\nINPUT_DATA:\n"
+                    + json.dumps(
+                        payload,
+                        ensure_ascii=False,
+                    )
                 )
             ),
         ])

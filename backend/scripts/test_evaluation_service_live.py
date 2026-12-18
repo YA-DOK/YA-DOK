@@ -1,4 +1,5 @@
-﻿"""Live integration test for the evaluation orchestration service."""
+﻿
+"""Live integration test for the evaluation orchestration service."""
 
 import asyncio
 import os
@@ -92,6 +93,27 @@ async def main():
             "|",
             item.assessment.status,
         )
+
+    # Inspect the new qualitative reasoning assessment.
+    print("\n--- CLINICAL REASONING ---")
+
+    if report.clinical_reasoning is not None:
+        print(
+            report.clinical_reasoning.model_dump_json(
+                indent=2
+            )
+        )
+
+        print("\n--- REASONING STATUS SUMMARY ---")
+
+        for dimension, judgment in report.clinical_reasoning:
+            print(
+                dimension,
+                "|",
+                judgment.status,
+            )
+    else:
+        raise AssertionError("Clinical reasoning is missing.")
 
     print("\n--- REPORT VALIDATION ---")
     print("Report version:", report.report_version)
