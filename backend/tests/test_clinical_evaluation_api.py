@@ -157,6 +157,20 @@ def test_get_missing_report(sample):
     sample.repo.save.assert_not_called()
 
 
+@pytest.mark.parametrize("method", ["get", "post"])
+def test_cached_legacy_report_retains_its_json_shape(sample, method):
+    legacy = sample.report.model_dump(mode="json")
+    del legacy["clinical_reasoning"]
+    sample.repo.get.return_value = type(sample.report).model_validate(legacy)
+
+    response = sample.client.request(method, sample.url)
+
+    assert response.status_code == 200
+    assert response.json() == legacy
+    sample.service.assert_not_called()
+    sample.repo.save.assert_not_called()
+
+
 def test_post_returns_existing_report(sample):
     sample.repo.get.return_value = sample.report
 

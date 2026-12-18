@@ -9,6 +9,7 @@ from .contracts import (
     AssessmentRubric,
     CriterionStatus,
     StructuredClinicalAssessment,
+    StudentMessageQuote,
 )
 from .grounding import validate_session_grounding
 from .medical_grounding import (
@@ -122,6 +123,7 @@ def build_final_evaluation_report(
         *assessment.criterion_assessments,
         *assessment.additional_actions,
         *assessment.safety_concerns,
+        *(item for _, item in assessment.clinical_reasoning),
     ]
 
     event_ids = {
@@ -135,6 +137,13 @@ def build_final_evaluation_report(
         for item in all_assessments
         for index in item.evidence.message_indices
     }
+
+    for _, item in assessment.clinical_reasoning:
+        for statement in item.student_statements:
+            if isinstance(statement, StudentMessageQuote):
+                message_indices.add(statement.message_index)
+            else:
+                event_ids.add(statement.event_id)
 
     cited_ids = {
         evidence_id
@@ -260,6 +269,7 @@ def build_final_evaluation_report(
         category_breakdown=scoring.categories,
         assessment_counts=assessment_counts,
         criteria=criteria,
+        clinical_reasoning=assessment.clinical_reasoning,
         additional_actions=assessment.additional_actions,
         safety_concerns=assessment.safety_concerns,
         strengths=assessment.strengths,

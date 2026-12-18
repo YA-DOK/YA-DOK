@@ -1,6 +1,8 @@
 ﻿"""Deterministic grounding of clinical assessment evidence."""
 
+import re
 from dataclasses import dataclass
+from itertools import pairwise
 
 from .context import EvaluationContext
 from .contracts import (
@@ -8,8 +10,13 @@ from .contracts import (
     AssessmentRubric,
     CriterionRelevance,
     CriterionStatus,
+    DifferentialJudgment,
+    ReasoningStatus,
     SessionEvidenceLink,
     StructuredClinicalAssessment,
+    StudentMessageQuote,
+    SubmittedDecisionQuote,
+    verbatim_span,
 )
 
 
@@ -35,6 +42,49 @@ def _normalize(value: str) -> str:
     return " ".join(
         value.casefold().replace("_", " ").split()
     )
+
+
+def _diagnosis_text(value: str) -> str:
+    return " ".join(re.findall(r"\w+", _normalize(value)))
+
+
+def _lists_alternatives(statement, source, judgment):
+    if not isinstance(judgment, DifferentialJudgment) or source.rstrip().endswith(("?", "؟")):
+        return False
+    # A list can document a differential without an explicit causal statement.
+    # Longest first so a diagnostic label and its suffix cannot count twice.
+    terms = sorted(set(judgment.considered_diagnoses), key=len, reverse=True)
+    if len(terms) < 2:
+        return False
+    alternatives = "|".join(verbatim_span(term) for term in terms)
+    for first, second in pairwise(re.finditer(alternatives, statement.quote)):
+        separator = statement.quote[first.end():second.start()].strip().casefold()
+        if first[0].casefold() != second[0].casefold() and separator in {
+            ",", "،", "/", ";", "؛", "vs", "vs.", "versus", "or", "over", "and", "أو", "او", "مقابل",
+        }:
+            return True
+    return False
+
+
+def _returned_finding(event):
+    details = event["details"]
+    result = details.get("result")
+    if details.get("available") is not True or details.get("status") != "completed":
+        return False
+    if isinstance(result, dict) and "image_available" in result:
+        # The asset endpoint is separate. Its presence records no interpretation.
+        result = result.get("report")
+    if isinstance(result, str):
+        return bool(result.strip())
+    return result is not None and result not in ("", [], {})
+
+
+def _known_by(evidence, statement):
+    if "message_index" in evidence and "message_index" in statement:
+        return evidence["message_index"] <= statement["message_index"]
+    position = evidence.get("sequence_number")
+    decision = statement.get("sequence_number")
+    return position is not None and decision is not None and position <= decision
 
 
 def validate_session_grounding(
@@ -258,6 +308,88 @@ def validate_session_grounding(
                 "incompatible_action",
                 location,
                 "Referenced actions do not support this criterion.",
+            )
+
+    # Excerpts of the reference diagnosis alone cannot document an inference.
+    diagnosis_labels = [
+        _diagnosis_text(criterion.reference_information or criterion.title)
+        for criterion in rubric.criteria
+        if criterion.mode == AssessmentMode.DIAGNOSIS
+    ]
+    for dimension, judgment in assessment.clinical_reasoning:
+        location = f"clinical_reasoning.{dimension}"
+        linked_events, linked_messages = check_links(judgment.evidence, location)
+        anchors = []
+        needs_diagnosis_context = True
+        for statement in judgment.student_statements:
+            if isinstance(statement, StudentMessageQuote):
+                record = messages.get(statement.message_index)
+                source = (
+                    record["content"]
+                    if record and record["role"] == "user"
+                    else None
+                )
+            else:
+                record = events.get(statement.event_id)
+                source = (
+                    record["details"].get(statement.field)
+                    if record and record["event_type"] == "diagnosis_submitted"
+                    else None
+                )
+            if not isinstance(source, str) or not re.search(verbatim_span(statement.quote), source):
+                add_issue(
+                    "invalid_student_quote", location,
+                    "Quotation does not match the cited student-authored source.",
+                )
+                continue
+            excerpt = _diagnosis_text(statement.quote)
+            if not excerpt or any(excerpt in label for label in diagnosis_labels):
+                continue
+            lists_alternatives = _lists_alternatives(statement, source, judgment)
+            if statement.stated_link is not None or lists_alternatives:
+                anchors.append(record)
+                if (
+                    lists_alternatives
+                    or not isinstance(statement, SubmittedDecisionQuote)
+                    or statement.field != "diagnosis"
+                ):
+                    needs_diagnosis_context = False
+
+        if judgment.status == ReasoningStatus.NOT_ASSESSABLE:
+            continue
+        if not anchors:
+            add_issue(
+                "diagnosis_without_reasoning", location,
+                "The cited words do not document an inference or comparison.",
+            )
+        orders = [
+            event
+            for event in linked_events
+            if event["event_type"] in {"examination_requested", "investigation_requested"}
+        ]
+        if any(not _returned_finding(event) for event in orders):
+            add_issue(
+                "unavailable_reasoning_finding", location,
+                "Cite the original completed event that returned the finding.",
+            )
+        needs_observation = dimension == "evidence_integration" or (anchors and needs_diagnosis_context)
+        if needs_observation and not (
+            orders
+            or any(m["role"] == "assistant" for m in linked_messages)
+            or any(e["event_type"] == "patient_response" for e in linked_events)
+        ):
+            add_issue(
+                "missing_reasoning_finding", location,
+                "Cite the session observation supporting the stated clinical basis.",
+            )
+        if any(
+            not _known_by(evidence, anchor)
+            for evidence in (*linked_events, *linked_messages)
+            for anchor in anchors
+        ):
+            add_issue(
+                "reasoning_evidence_timing", location,
+                "Evidence must be available when the student makes the cited inference.",
             )
 
     for index, action in enumerate(

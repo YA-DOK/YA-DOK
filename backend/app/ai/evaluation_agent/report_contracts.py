@@ -9,6 +9,7 @@ from .contracts import (
     AdditionalActionAssessment,
     AssessmentCategory,
     AssessmentMode,
+    ClinicalReasoningAssessment,
     CriterionAssessment,
     CriterionRelevance,
     CriterionStatus,
@@ -131,6 +132,10 @@ class FinalEvaluationReport(StrictContract):
     assessment_counts: ReportAssessmentCounts
 
     criteria: list[ReportCriterion]
+    # Older persisted reports predate the qualitative reasoning assessment.
+    clinical_reasoning: ClinicalReasoningAssessment | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
 
     additional_actions: list[AdditionalActionAssessment]
     safety_concerns: list[SafetyConcern]

@@ -1,6 +1,7 @@
 ﻿"""Tests for the provisional respiratory safety policy."""
 
 import pytest
+from reasoning_fixtures import undocumented_reasoning
 
 from app.ai.evaluation_agent.contracts import (
     AssessmentRubric,
@@ -71,6 +72,7 @@ def make_inputs(
         simulation_id="test-session",
         case_id=case_id,
         summary="Test evaluation.",
+        clinical_reasoning=undocumented_reasoning(),
         criterion_assessments=assessments,
         safety_concerns=concerns,
     )

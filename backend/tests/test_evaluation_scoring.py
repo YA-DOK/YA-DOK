@@ -1,6 +1,7 @@
 """Tests for fixed-denominator clinical scoring."""
 
 import pytest
+from reasoning_fixtures import undocumented_reasoning
 
 from app.ai.evaluation_agent.contracts import (
     AdditionalActionAssessment,
@@ -71,6 +72,7 @@ def make_assessment(**overrides):
         simulation_id="session-001",
         case_id="case-001",
         summary="Synthetic assessment.",
+        clinical_reasoning=undocumented_reasoning(),
         criterion_assessments=[
             CriterionAssessment(
                 criterion_id=criterion_id,

@@ -39,7 +39,7 @@ REPAIRABLE_ISSUES = frozenset({
 def _protected_content(
     assessment: StructuredClinicalAssessment,
 ) -> dict:
-    """Preserve all assessment content except evidence references."""
+    """Keep reasoning, including its attribution, intact during reference repair."""
 
     payload = assessment.model_dump(mode="json")
 
@@ -107,7 +107,7 @@ async def validate_or_repair_assessment(
         )
 
     if any(
-        issue.code not in REPAIRABLE_ISSUES
+        issue.code not in REPAIRABLE_ISSUES or issue.location.startswith("clinical_reasoning.")
         for issue in issues
     ):
         raise AssessmentRepairError(
@@ -155,6 +155,7 @@ Rules:
 - Do not change criterion statuses, explanations,
   timing, safety severity, recommendations or summaries.
 - Preserve all criteria, identities and list ordering.
+- Preserve the entire clinical_reasoning section including quotations and citations.
 - If no truthful reference exists, do not invent one.
 - Return the complete assessment as a single JSON object.
 - Do not include markdown or additional text.

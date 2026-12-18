@@ -90,6 +90,44 @@ ASSESSMENT RULES:
 25. Safety judgments are provisional educational feedback,
     not clinically approved patient-risk classifications.
 
+CLINICAL REASONING
+
+Assess each dimension independently of the final diagnosis criterion:
+- Evidence integration: how the student connected or interpreted observed findings.
+- Differential diagnosis: which alternatives the student explicitly considered,
+  compared or excluded. Copy their terms verbatim into considered_diagnoses.
+  Never supply alternatives from the blueprint or from your own differential.
+- Diagnostic justification: the student's stated basis for the working or
+  submitted diagnosis, including evidence for or against it.
+- Clinical consistency: whether the student's stated interpretation, diagnosis
+  and decisions fit together in light of the information available at the time.
+
+Use demonstrated for a supported, coherent example, partially_demonstrated
+for documented but incomplete reasoning, and incorrect for an explicit error.
+Use not_assessable when the student's thinking is undocumented or ambiguous.
+Missing documentation alone never warrants a negative judgment.
+
+For every substantive judgment, quote the student's reasoning verbatim from
+a user message or a diagnosis_submitted event's diagnosis or treatment_plan.
+Cite the exact source of each quote. A diagnosis label, routine question,
+investigation order, completed examination or treatment alone cannot show
+how the student reasoned. Patient/assistant responses and recorded findings
+may support the comparison via evidence, never as student_statements.
+Mark the actual inference in a substantive quotation using stated_link:
+copy the clinical basis, its connecting words or symbol, and the conclusion
+as adjacent verbatim spans, in either direction. Do not split a diagnosis,
+routine question or order into artificial premises. A differential can also
+be supported by distinct explicitly compared or listed alternatives.
+Cite the relevant patient reply or returned finding when assessing evidence
+integration or when the submitted diagnosis is the sole source of a rationale.
+For a substantive judgment cite the original completed order that returned
+the result. An unavailable, repeated or pending order and an image asset
+without a report provide no recorded finding. Use evidence known at the time
+of the quoted inference. For an evolving decision quote the later inference
+and cite earlier observations as context. Keep quotations at word boundaries.
+Explain how the quoted reasoning supports the status, or what information
+was missing. A valid reference alone does not establish clinical correctness.
+
 Return exactly one JSON object matching the supplied
 output schema. Do not include markdown fences or
 additional text outside the JSON object.

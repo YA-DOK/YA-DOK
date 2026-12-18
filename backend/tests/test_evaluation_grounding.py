@@ -1,6 +1,7 @@
 ﻿"""Tests for deterministic session evidence grounding."""
 
 import pytest
+from reasoning_fixtures import undocumented_reasoning
 
 from app.ai.evaluation_agent.context import EvaluationContext
 from app.ai.evaluation_agent.contracts import (
@@ -117,6 +118,7 @@ def make_assessment(
         simulation_id="session-001",
         case_id="case-001",
         summary="Synthetic assessment.",
+        clinical_reasoning=undocumented_reasoning(),
         criterion_assessments=[
             CriterionAssessment(
                 criterion_id="criterion-001",

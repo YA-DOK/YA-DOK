@@ -1,8 +1,9 @@
 
 """Structured contracts for criterion-based clinical evaluation."""
 
+import re
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import (
     BaseModel,
@@ -12,6 +13,13 @@ from pydantic import (
 )
 
 NonEmptyText = Annotated[str, Field(min_length=1)]
+
+
+def verbatim_span(text: str) -> str:
+    """Match literal text without manufacturing a word from part of another."""
+    left = r"(?<!\w)" if re.match(r"\w", text[0]) else ""
+    right = r"(?!\w)" if re.match(r"\w", text[-1]) else ""
+    return left + re.escape(text) + right
 
 
 class StrictContract(BaseModel):
@@ -163,6 +171,87 @@ class SessionEvidenceLink(StrictContract):
         return self
 
 
+class ReasoningStatus(StrEnum):
+    DEMONSTRATED = "demonstrated"
+    PARTIALLY_DEMONSTRATED = "partially_demonstrated"
+    INCORRECT = "incorrect"
+    NOT_ASSESSABLE = "not_assessable"
+
+
+class StatedReasoningLink(StrictContract):
+    """Verbatim parts of a clinical relationship expressed by the learner."""
+
+    basis: NonEmptyText
+    relation: NonEmptyText
+    conclusion: NonEmptyText
+
+
+class StudentQuote(StrictContract):
+    quote: NonEmptyText
+    stated_link: StatedReasoningLink | None = None
+
+    @model_validator(mode="after")
+    def validate_stated_link(self):
+        link = self.stated_link
+        if link is None:
+            return self
+        if link.basis.casefold() == link.conclusion.casefold():
+            raise ValueError("The clinical basis and conclusion must be distinct.")
+        # Preserve word boundaries, direction and proximity, in either
+        # 'finding suggests diagnosis' or 'diagnosis because of finding' order.
+        for left, right in ((link.basis, link.conclusion), (link.conclusion, link.basis)):
+            phrase = r"\s*".join(verbatim_span(part) for part in (left, link.relation, right))
+            if re.search(phrase, self.quote):
+                return self
+        raise ValueError("The stated relationship must appear verbatim in the student quote.")
+
+
+class StudentMessageQuote(StudentQuote):
+    message_index: int = Field(ge=1, strict=True)
+
+
+class SubmittedDecisionQuote(StudentQuote):
+    event_id: NonEmptyText
+    field: Literal["diagnosis", "treatment_plan"]
+
+
+class ReasoningJudgment(StrictContract):
+    status: ReasoningStatus
+    explanation: NonEmptyText
+    student_statements: list[StudentMessageQuote | SubmittedDecisionQuote] = Field(
+        default_factory=list
+    )
+    evidence: SessionEvidenceLink = Field(default_factory=SessionEvidenceLink)
+    verified_evidence_ids: list[NonEmptyText] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def require_student_statements(self):
+        if self.status != ReasoningStatus.NOT_ASSESSABLE and not self.student_statements:
+            raise ValueError("A reasoning judgment requires quoted student reasoning.")
+        return self
+
+
+class DifferentialJudgment(ReasoningJudgment):
+    considered_diagnoses: list[NonEmptyText] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def require_documented_diagnoses(self):
+        if self.status != ReasoningStatus.NOT_ASSESSABLE and not self.considered_diagnoses:
+            raise ValueError("Identify the differential documented by the student.")
+        for diagnosis in self.considered_diagnoses:
+            term = re.compile(verbatim_span(diagnosis))
+            if not any(term.search(item.quote) for item in self.student_statements):
+                raise ValueError("Each considered diagnosis must appear in a student quote.")
+        return self
+
+
+class ClinicalReasoningAssessment(StrictContract):
+    evidence_integration: ReasoningJudgment
+    differential_diagnosis: DifferentialJudgment
+    diagnostic_justification: ReasoningJudgment
+    clinical_consistency: ReasoningJudgment
+
+
 class CriterionAssessment(StrictContract):
     """AI assessment of one existing rubric criterion."""
 
@@ -286,6 +375,7 @@ class StructuredClinicalAssessment(StrictContract):
     summary: NonEmptyText
 
     criterion_assessments: list[CriterionAssessment]
+    clinical_reasoning: ClinicalReasoningAssessment
 
     additional_actions: list[
         AdditionalActionAssessment

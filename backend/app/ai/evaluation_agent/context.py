@@ -1,6 +1,7 @@
 
 """Session-scoped data context for clinical evaluation."""
 
+from collections import Counter, defaultdict, deque
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
@@ -111,6 +112,23 @@ def build_evaluation_context(
         }
         for index, event in enumerate(session.events, start=1)
     )
+
+    # The engine writes dialogue to both logs. Message indices include entries
+    # (e.g. order results) that do not correspond one-to-one with events.
+    dialogue_positions = defaultdict(deque)
+    for event in timeline:
+        action = event["event_type"]
+        if action in {"patient_question", "patient_response"}:
+            field = "question" if action == "patient_question" else "response"
+            content = event["details"].get(field)
+            if isinstance(content, str):
+                dialogue_positions[action, content].append(event["sequence_number"])
+    counts = Counter((m["action"], m["content"]) for m in conversation)
+    matched = {key for key, count in counts.items() if len(dialogue_positions[key]) == count}
+    for message in conversation:
+        key = (message["action"], message["content"])
+        if key in matched:
+            message["sequence_number"] = dialogue_positions[key].popleft()
 
     if not any(
         event["event_type"] == "session_completed"

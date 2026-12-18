@@ -2,6 +2,7 @@
 from copy import deepcopy
 
 import pytest
+from reasoning_fixtures import undocumented_reasoning
 
 from app.ai.evaluation_agent.assessment import (
     StructuredAssessmentError,
@@ -49,6 +50,7 @@ def valid_payload():
         "simulation_id": "synthetic-session-1",
         "case_id": "SYN-ASSESSMENT-001",
         "summary": "Synthetic clinical assessment.",
+        "clinical_reasoning": undocumented_reasoning(),
         "criterion_assessments": [
             {
                 "criterion_id": "history_taking:fever",
@@ -142,6 +144,17 @@ def test_markdown_fenced_json_rejected(rubric, valid_payload):
 
     with pytest.raises(StructuredAssessmentError):
         parse(content, rubric)
+
+
+@pytest.mark.parametrize("missing", [None, *undocumented_reasoning()])
+def test_new_assessments_require_complete_reasoning(rubric, valid_payload, missing):
+    if missing is None:
+        del valid_payload["clinical_reasoning"]
+    else:
+        del valid_payload["clinical_reasoning"][missing]
+
+    with pytest.raises(StructuredAssessmentError):
+        parse(json.dumps(valid_payload), rubric)
 
 
 def test_wrong_simulation_id_rejected(rubric, valid_payload):

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
+from reasoning_fixtures import undocumented_reasoning
 
 from app.ai.evaluation_agent import service as module
 from app.ai.evaluation_agent.config import EvaluationAgentSettings
@@ -42,6 +43,7 @@ def service_inputs(monkeypatch):
         "simulation_id": context.simulation_id,
         "case_id": context.case_id,
         "summary": "Synthetic orchestration test.",
+        "clinical_reasoning": undocumented_reasoning(),
         "criterion_assessments": [
             {
                 "criterion_id": item.criterion_id,

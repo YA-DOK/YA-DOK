@@ -1,6 +1,7 @@
 ﻿"""Integration tests for management rubric and scoring."""
 
 import pytest
+from reasoning_fixtures import undocumented_reasoning
 
 from app.ai.evaluation_agent.contracts import (
     AssessmentCategory,
@@ -61,6 +62,7 @@ def make_assessment(rubric, management_status):
         simulation_id="test-session",
         case_id=rubric.case_id,
         summary="Synthetic scoring test.",
+        clinical_reasoning=undocumented_reasoning(),
         criterion_assessments=[
             CriterionAssessment(
                 criterion_id=item.criterion_id,

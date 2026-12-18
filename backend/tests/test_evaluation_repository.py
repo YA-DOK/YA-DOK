@@ -78,6 +78,16 @@ def test_get_missing_report(setup):
     assert setup.repo.get(**setup.args) is None
 
 
+def test_get_legacy_report_without_reasoning(setup):
+    del setup.row.report_json["clinical_reasoning"]
+    setup.db.scalar.side_effect = [setup.session, setup.row, setup.report.case_id]
+
+    report = setup.repo.get(**setup.args)
+
+    assert report.clinical_reasoning is None
+    assert report.overall == setup.report.overall
+
+
 def test_get_existing_report(setup):
     setup.db.scalar.side_effect = [
         setup.session,

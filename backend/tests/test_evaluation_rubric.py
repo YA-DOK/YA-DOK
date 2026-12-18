@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from reasoning_fixtures import undocumented_reasoning
 
 from app.ai.evaluation_agent.contracts import (
     AssessmentCategory,
@@ -399,6 +400,7 @@ def test_duplicate_assessments_rejected():
             simulation_id="synthetic-session",
             case_id="SYN-TEST-001",
             summary="Synthetic assessment",
+            clinical_reasoning=undocumented_reasoning(),
             criterion_assessments=[
                 assessment,
                 assessment,

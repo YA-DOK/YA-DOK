@@ -4,6 +4,7 @@ import json
 
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
+from reasoning_fixtures import undocumented_reasoning
 
 from app.ai.evaluation_agent.contracts import (
     CriterionAssessment,
@@ -52,6 +53,7 @@ def make_assessment(ids=None):
         simulation_id="session-001",
         case_id="case-001",
         summary="Synthetic assessment.",
+        clinical_reasoning=undocumented_reasoning(),
         criterion_assessments=[
             CriterionAssessment(
                 criterion_id="respiratory-rate",

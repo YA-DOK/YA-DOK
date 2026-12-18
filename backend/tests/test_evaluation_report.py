@@ -5,6 +5,7 @@ from dataclasses import replace
 
 import pytest
 from langchain_core.messages import ToolMessage
+from reasoning_fixtures import undocumented_reasoning
 
 from app.ai.evaluation_agent.context import EvaluationContext
 from app.ai.evaluation_agent.contracts import (
@@ -130,6 +131,7 @@ def report_inputs():
         "simulation_id": context.simulation_id,
         "case_id": context.case_id,
         "summary": "Synthetic educational assessment.",
+        "clinical_reasoning": undocumented_reasoning(),
         "criterion_assessments": [
             {
                 "criterion_id": "history:fever",

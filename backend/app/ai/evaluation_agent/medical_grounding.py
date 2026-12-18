@@ -185,6 +185,9 @@ def validate_medical_grounding(
                     )
                 )
 
+    for dimension, item in assessment.clinical_reasoning:
+        check_references(item.verified_evidence_ids, f"clinical_reasoning.{dimension}")
+
     for item in assessment.criterion_assessments:
         check_references(
             item.verified_evidence_ids,
