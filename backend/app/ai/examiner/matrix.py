@@ -73,6 +73,10 @@ COMMUNICATION_ADVICE: dict[str, str] = {
     "greeting": "greet the caregiver and introduce yourself",
     "open_question": "start with an open question (e.g. \"What brings you here today?\")",
     "identity": "confirm the child's name and age",
+    # Judge-only items (judge.JUDGE_COMMUNICATION).
+    "empathy": "acknowledge the caregiver's worry",
+    "plain_language": "use plain words the caregiver understands",
+    "explained_next_steps": "tell the caregiver what happens next",
 }
 _OPEN_WINDOW = 3  # the open question should come among the first student turns
 

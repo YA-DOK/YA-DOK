@@ -34,6 +34,14 @@ def _optional_llm() -> OpenRouterProvider | None:
     return None
 
 
+def _optional_judge() -> OpenRouterProvider | None:
+    """The evaluator's rubric judge; None (rules only) without a key or when disabled."""
+    model = settings.evaluator_judge_model.strip() or settings.llm_model.strip()
+    if settings.evaluator_judge_enabled and settings.openrouter_api_key.strip() and model:
+        return OpenRouterProvider(model=model, timeout=45.0)
+    return None
+
+
 def _load_owned_session_and_blueprint(
     session_id: str, user: dict[str, Any]
 ) -> tuple[Any, dict[str, Any] | None, Any]:
@@ -107,7 +115,7 @@ async def get_simulation_evaluation(
         if cached is not None and cached.evaluator_version == EVALUATOR_VERSION:
             return cached
 
-    evaluator = AIEvaluatorService(llm=_optional_llm())
+    evaluator = AIEvaluatorService(llm=_optional_llm(), judge_llm=_optional_judge())
     report = await evaluator.evaluate_session(session, full_blueprint=full_blueprint)
 
     _LOCAL_EVALUATIONS[session.session_id] = report

@@ -32,6 +32,7 @@ from app.simulation.engine import SimulationEvent, SimulationSession
 
 from .diagnosis_terms import english_diagnosis_terms, matches_synonym
 from .history_topics import items_asked_by_question, topics_in_question
+from .judge import JudgeInput, JudgeResult, run_judge
 from .matrix import (
     COMMUNICATION_ADVICE,
     PASS_MARK,
@@ -161,7 +162,7 @@ def _tokens(value: str) -> set[str]:
 _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|breath", re.IGNORECASE)
 
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
-EVALUATOR_VERSION = "2026.12.18-matrix1"
+EVALUATOR_VERSION = "2026.12.18-judge1"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -538,6 +539,43 @@ def _deterministic_summary(
     return " ".join(parts)
 
 
+def _apply_judge_to_actions(
+    actions: list[EvaluatedAction], judged: JudgeResult
+) -> list[EvaluatedAction]:
+    """Semantic diagnosis and management verdicts replace the token matching."""
+    status_for: dict[str, EvaluationStatus] = {
+        "correct": "approved", "partially_correct": "partially_approved", "incorrect": "not_approved",
+    }
+    out: list[EvaluatedAction] = []
+    for a in actions:
+        if a.action_category == "final_diagnosis" and judged.diagnosis_verdict:
+            status = status_for[judged.diagnosis_verdict]
+            if a.timing_note and status == "approved":
+                status = "partially_approved"
+            a = a.model_copy(update={
+                "evaluation_status": status,
+                "explanation": f"{a.explanation} Semantic check: {judged.diagnosis_verdict.replace('_', ' ')}"
+                + (f" ({judged.diagnosis_reason})" if judged.diagnosis_reason else "") + ".",
+            })
+        elif (
+            a.action_category == "treatments_and_management"
+            and a.actual_status != "not_submitted"
+            and judged.management_steps
+        ):
+            covered = [s for s, ok, _ in judged.management_steps if ok]
+            missing = [s for s, ok, _ in judged.management_steps if not ok]
+            share = len(covered) / len(judged.management_steps)
+            status = "approved" if share >= 0.75 else "partially_approved" if share >= 0.34 else "not_approved"
+            parts = []
+            if covered:
+                parts.append(f"Plan covers: {'; '.join(covered[:3])}.")
+            if missing:
+                parts.append(f"Not covered: {'; '.join(missing[:3])}.")
+            a = a.model_copy(update={"evaluation_status": status, "explanation": " ".join(parts)})
+        out.append(a)
+    return out
+
+
 class AIEvaluatorService:
     """Comprehensive post-simulation clinical evaluator grounded in case config + RAG."""
 
@@ -545,9 +583,12 @@ class AIEvaluatorService:
         self,
         retriever: KnowledgeRetriever | None = None,
         llm: Any | None = None,
+        judge_llm: Any | None = None,
     ) -> None:
         self.retriever = retriever
         self.llm = llm
+        # Optional rubric judge (judge.py); None = rules only.
+        self.judge_llm = judge_llm
         # Per-session state: a service instance evaluates one session at a time.
         self._finder: ReferenceFinder | None = None
 
@@ -600,6 +641,10 @@ class AIEvaluatorService:
         # item id -> the student's question that first covered it (evidence line).
         history_evidence: dict[str, str] = {}
         student_questions: list[str] = []
+        transcript: list[tuple[str, str]] = []
+        # Items credited because the question named them (glossary), not because
+        # the caregiver happened to mention them.
+        keyword_history_ids: dict[str, str] = {}
         attempted_exams: set[str] = set()
         attempted_labs: set[str] = set()
         attempted_imaging: set[str] = set()
@@ -644,11 +689,13 @@ class AIEvaluatorService:
                 if intent not in ("examination_request", "investigation_request",
                                   "diagnosis_attempt", "management_attempt"):
                     for iid in items_asked_by_question(q_text, indexed["history_by_id"]):
+                        keyword_history_ids.setdefault(iid, q_text)
                         if iid not in item_ids:
                             item_ids.append(iid)
                 matched_items = [indexed["history_by_id"][iid] for iid in item_ids]
                 covered_history_ids.update(item_ids)
                 student_questions.append(q_text)
+                transcript.append((q_text, str(resp_details.get("response") or "")))
                 for iid in item_ids:
                     history_evidence.setdefault(iid, q_text)
 
@@ -975,6 +1022,25 @@ class AIEvaluatorService:
                 )
             )
 
+        judged = None
+        if self.judge_llm is not None:
+            judged = await run_judge(self.judge_llm, JudgeInput(
+                turns=transcript,
+                history_items=list(indexed["history_by_id"].values()),
+                expected_diagnosis=gt["final_diagnosis"],
+                diagnosis_synonyms=gt["diagnosis_terms"],
+                differentials=gt["differentials"],
+                submitted_diagnosis=(session.diagnosis or "").strip(),
+                expected_management=gt["expected_management"],
+                submitted_plan=(session.treatment_plan or "").strip(),
+            ))
+        if judged is not None:
+            # With the judge, an item counts only if the student asked it:
+            # judge (quote verified) or the question named it (glossary).
+            covered_history_ids = set(judged.history) | set(keyword_history_ids)
+            history_evidence = {**keyword_history_ids, **judged.history}
+            evaluated_actions = _apply_judge_to_actions(evaluated_actions, judged)
+
         missed = self._collect_missed_actions(
             indexed=indexed,
             covered_history_ids=covered_history_ids,
@@ -991,6 +1057,11 @@ class AIEvaluatorService:
         diag_refs = self._retrieve_for_action(
             f"diagnosis {self._finder.diagnosis_words if self._finder else case_topic}", "final_diagnosis"
         )
+        if judged is not None and judged.diagnosis_verdict:
+            diag_status = {"correct": "approved", "partially_correct": "partially_approved"}.get(
+                judged.diagnosis_verdict, "not_approved")
+            diag_expl = f"{diag_expl} Semantic check: {judged.diagnosis_verdict.replace('_', ' ')}" + (
+                f" ({judged.diagnosis_reason})." if judged.diagnosis_reason else ".")
         diagnosis_eval = DiagnosisEvaluation(
             submitted_diagnosis=session.diagnosis,
             expected_diagnosis=gt["final_diagnosis"],
@@ -1007,7 +1078,7 @@ class AIEvaluatorService:
             raw=raw_scores,
             actions=evaluated_actions,
             missed=missed,
-            communication=communication_items(student_questions),
+            communication=communication_items(student_questions) + (judged.communication if judged else []),
             history_evidence=history_evidence,
         )
         overall_score = weighted_overall(domains)
@@ -1019,6 +1090,12 @@ class AIEvaluatorService:
             emergency_signals=emergency_signals,
             respiratory_case=bool(_RESPIRATORY.search(f"{case_topic} {' '.join(gt.get('diagnosis_terms', []))}")),
         )
+        if judged is not None and judged.unsafe_quote:
+            crit.append(CriticalError(
+                code="unsafe_management",
+                message=f"The management plan contains an unsafe instruction: {judged.unsafe_reason or 'see quote'}.",
+                evidence=judged.unsafe_quote,
+            ))
         passed = not crit and overall_score >= PASS_MARK
         flags = review_flags(gt, full_blueprint or case_data)
         band = (
@@ -1039,10 +1116,10 @@ class AIEvaluatorService:
         ]
         improvements = improvements[:6]
         comm = next(d for d in domains if d.domain == "communication")
-        if comm.items and all(i.done for i in comm.items):
+        if comm.items and all(i.done for i in comm.items if i.method == "deterministic"):
             strengths.append("Opened the encounter well: greeted the caregiver, asked an open question and confirmed the child's identity.")
-        elif comm.items and len(improvements) < 6:
-            missing = [COMMUNICATION_ADVICE[i.item_id] for i in comm.items if not i.done]
+        if any(not i.done for i in comm.items) and len(improvements) < 6:
+            missing = [COMMUNICATION_ADVICE.get(i.item_id, i.label.lower()) for i in comm.items if not i.done]
             improvements.append("Communication: " + "; ".join(missing) + ".")
         summary = _deterministic_summary(
             critical=crit,
@@ -1103,6 +1180,7 @@ class AIEvaluatorService:
             passed=passed,
             pass_mark_percent=PASS_MARK,
             review_flags=flags,
+            scoring_method="rules+judge" if judged is not None else "rules",
         )
 
     def _evaluate_management_action(

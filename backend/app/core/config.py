@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     llm_provider: str = "openrouter"
     openrouter_api_key: str = ""
     llm_model: str = ""
+    # AI Evaluator rubric judge: one call per evaluated session. Empty model =
+    # use llm_model; evaluator_judge_enabled=false = rules only.
+    evaluator_judge_enabled: bool = True
+    evaluator_judge_model: str = ""
 
     # Pediatric RAG knowledge directory
     rag_knowledge_dir: str = ""

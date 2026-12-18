@@ -1,0 +1,142 @@
+"""LLM judge (Phase 3): quotes are verified in code, scores computed in code."""
+from __future__ import annotations
+
+import asyncio
+import json
+
+from app.ai.examiner import AIEvaluatorService
+from app.ai.examiner.judge import JudgeInput, parse_and_verify, quote_in
+from tests.test_examiner_phase1 import NoEvidence, load_session
+
+
+class FakeJudge:
+    def __init__(self, reply: dict | str | Exception):
+        self.reply = reply
+        self.calls = 0
+
+    async def generate(self, messages, **kwargs):
+        self.calls += 1
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply if isinstance(self.reply, str) else json.dumps(self.reply, ensure_ascii=False)
+
+
+FIRST_RUN_VERDICT = {
+    "history": [
+        {"item_id": "chief_complaint", "asked": True, "turn": 1, "quote": "What brings you here today?"},
+        {"item_id": "onset_duration", "asked": True, "turn": 2, "quote": "بدأت إمتى وبتزيد ولا لأ"},
+        {"item_id": "fever", "asked": True, "turn": 3, "quote": "سخونية"},
+        # Fabricated quote: never said by the student -> must be dropped.
+        {"item_id": "cough", "asked": True, "turn": 3, "quote": "how long has she been coughing"},
+        {"item_id": "not_an_item", "asked": True, "turn": 1, "quote": "What brings you"},
+    ],
+    "communication": [
+        {"item_id": "empathy", "done": True, "turn": 1, "quote": "I understand you are worried"},
+        {"item_id": "plain_language", "done": True, "turn": 2, "quote": "بدأت إمتى"},
+    ],
+    "diagnosis": {"verdict": "incorrect", "reason": "Meningitis is not pneumonia."},
+    "management": [],
+    "unsafe_management": {"present": False},
+}
+
+
+def run(judge, *, plan: str | None = None, diagnosis: str | None = None):
+    session, bp = load_session()
+    if plan is not None:
+        session.treatment_plan = plan
+    if diagnosis is not None:
+        session.diagnosis = diagnosis
+    service = AIEvaluatorService(retriever=NoEvidence(), judge_llm=judge)
+    return asyncio.run(service.evaluate_session(session, full_blueprint=bp))
+
+
+def domain(report, name):
+    return next(d for d in report.domain_scores if d.domain == name)
+
+
+def test_quote_matching_ignores_punctuation_and_alef_forms():
+    assert quote_in("بدأت امتى", "بدأت إمتى وبتزيد ولا لأ؟")
+    assert quote_in("what brings you", "What brings you here today?")
+    assert not quote_in("ok", "ok then")  # too short to be evidence
+    assert not quote_in("coughing", "What brings you here today?")
+
+
+def test_judge_credits_only_what_the_student_asked():
+    report = run(FakeJudge(FIRST_RUN_VERDICT))
+    assert report.scoring_method == "rules+judge"
+    history = {i.item_id: i for i in domain(report, "history").items}
+    assert history["onset_duration"].evidence == "بدأت إمتى وبتزيد ولا لأ"
+    # Cough is still credited: turn 3 names it ("كحة"), via the glossary.
+    assert history["cough"].done
+    comm = {i.item_id: i for i in domain(report, "communication").items}
+    assert comm["empathy"].done is False  # fabricated quote dropped
+    assert comm["plain_language"].done and comm["plain_language"].method == "judge"
+
+
+def test_volunteered_fact_is_not_credited_with_the_judge():
+    # Rules alone credit onset because the caregiver's answer cited it.
+    rules = run(None)
+    assert "onset_duration" not in [m.item_id for m in rules.missed_critical_and_high_actions]
+    verdict = {**FIRST_RUN_VERDICT, "history": [
+        {"item_id": "chief_complaint", "asked": True, "turn": 1, "quote": "What brings you here today?"}]}
+    judged = run(FakeJudge(verdict))
+    # Turn 2 does ask about onset, but the judge did not confirm it and no glossary
+    # word names it, so the judged run marks it missed: the judge is authoritative.
+    assert "onset_duration" in [m.item_id for m in judged.missed_critical_and_high_actions]
+
+
+def test_rules_only_when_judge_fails():
+    judge = FakeJudge(RuntimeError("network down"))
+    report = run(judge)
+    assert judge.calls == 2  # json mode, then one plain retry
+    assert report.scoring_method == "rules"
+    assert len(domain(report, "communication").items) == 3
+
+
+def test_unparseable_judge_reply_falls_back():
+    assert run(FakeJudge("Sorry, I cannot help with that.")).scoring_method == "rules"
+
+
+def test_semantic_diagnosis_and_management():
+    plan = "Admit to the ward, give oxygen to keep SpO2 above 92%, start IV ampicillin, monitor breathing."
+    verdict = {
+        **FIRST_RUN_VERDICT,
+        "diagnosis": {"verdict": "correct", "reason": "Lobar pneumonia is community-acquired pneumonia."},
+        "management": [
+            {"step": "Promptly assess breathing effort, oxygenation and overall clinical stability.",
+             "covered": True, "quote": "give oxygen to keep SpO2 above 92%"},
+            {"step": "Determine treatment and disposition according to clinician-approved pediatric guidance.",
+             "covered": True, "quote": "Admit to the ward"},
+            {"step": "Escalate care promptly if respiratory effort or oxygenation worsens.",
+             "covered": True, "quote": "this text is not in the plan"},
+        ],
+    }
+    report = run(FakeJudge(verdict), plan=plan, diagnosis="lobar pneumonia RLL")
+    assert report.diagnosis_evaluation.evaluation_status == "approved"
+    mgmt = next(a for a in report.evaluated_actions if a.action_category == "treatments_and_management")
+    assert mgmt.evaluation_status == "partially_approved"  # 2 of 4 verified
+    assert "Not covered" in mgmt.explanation
+
+
+def test_unsafe_plan_is_a_critical_error_only_with_a_real_quote():
+    plan = "Give aspirin 100 mg for the fever and send home."
+    unsafe = {**FIRST_RUN_VERDICT, "unsafe_management": {
+        "present": True, "quote": "Give aspirin 100 mg", "reason": "aspirin is contraindicated in children"}}
+    report = run(FakeJudge(unsafe), plan=plan)
+    assert "unsafe_management" in [c.code for c in report.critical_errors]
+    assert report.passed is False
+    invented = {**FIRST_RUN_VERDICT, "unsafe_management": {"present": True, "quote": "give codeine"}}
+    report = run(FakeJudge(invented), plan=plan)
+    assert "unsafe_management" not in [c.code for c in report.critical_errors]
+
+
+def test_parse_handles_fenced_json():
+    inp = JudgeInput(turns=[("What brings you here today?", "")], history_items=[{"id": "chief_complaint"}],
+                     expected_diagnosis="x", diagnosis_synonyms=[], differentials=[],
+                     submitted_diagnosis="", expected_management=[], submitted_plan="")
+    raw = "```json\n" + json.dumps({"history": [{"item_id": "chief_complaint", "asked": True, "turn": 1,
+                                                  "quote": "What brings you here today?"}],
+                                     "diagnosis": {"verdict": "correct"}}) + "\n```"
+    result = parse_and_verify(raw, inp)
+    assert result.history == {"chief_complaint": "What brings you here today?"}
+    assert result.diagnosis_verdict is None  # no diagnosis submitted -> no verdict
