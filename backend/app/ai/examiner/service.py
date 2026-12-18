@@ -32,6 +32,7 @@ from app.simulation.engine import SimulationEvent, SimulationSession
 
 from .diagnosis_terms import english_diagnosis_terms, matches_synonym
 from .history_topics import items_asked_by_question, topics_in_question
+from .i18n_ar import localize_report
 from .judge import JudgeInput, JudgeResult, run_judge
 from .matrix import (
     COMMUNICATION_ADVICE,
@@ -162,7 +163,7 @@ def _tokens(value: str) -> set[str]:
 _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|breath", re.IGNORECASE)
 
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
-EVALUATOR_VERSION = "2026.12.18-judge1"
+EVALUATOR_VERSION = "2026.12.18-ar1"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -606,7 +607,9 @@ class AIEvaluatorService:
         session: SimulationSession,
         *,
         full_blueprint: dict[str, Any] | None = None,
+        language: str = "en",
     ) -> SimulationEvaluationReport:
+        """``language`` "ar" returns the report in simple Modern Standard Arabic."""
         if not session.is_completed:
             raise ValueError("AI Evaluation is available only after simulation completion.")
 
@@ -1132,6 +1135,7 @@ class AIEvaluatorService:
                 (a for a in evaluated_actions if a.action_category == "treatments_and_management"), None
             ),
         )
+        llm_summary: str | None = None
         if self.llm is not None:
             llm_summary = await self._summarize_with_llm(
                 case_topic=case_topic,
@@ -1142,9 +1146,8 @@ class AIEvaluatorService:
                 coverage=coverage,
                 critical=[c.message for c in crit],
                 passed=passed,
+                language=language,
             )
-            if llm_summary:
-                summary = llm_summary
 
         sources_used = sorted(
             {
@@ -1159,7 +1162,7 @@ class AIEvaluatorService:
             }
         )
 
-        return SimulationEvaluationReport(
+        report = SimulationEvaluationReport(
             evaluation_id=str(uuid4()),
             simulation_id=session.session_id,
             case_id=case_id,
@@ -1182,6 +1185,12 @@ class AIEvaluatorService:
             review_flags=flags,
             scoring_method="rules+judge" if judged is not None else "rules",
         )
+        if language == "ar":
+            report = localize_report(report)
+        if llm_summary:
+            # Written by the LLM in the requested language from the same facts.
+            report.summary_feedback = llm_summary
+        return report
 
     def _evaluate_management_action(
         self,
@@ -1568,6 +1577,7 @@ class AIEvaluatorService:
         coverage: dict[str, tuple[int, int]] | None = None,
         critical: list[str] | None = None,
         passed: bool | None = None,
+        language: str = "en",
     ) -> str | None:
         messages = [
             {
@@ -1575,7 +1585,13 @@ class AIEvaluatorService:
                 "content": (
                     "Write a concise 2-3 sentence pediatric clinical debrief summary for a medical student "
                     "based strictly on the supplied evaluation facts. Never contradict the counts in essential_items_done_of_total "
-                    "(do not call an area complete unless done equals total). If critical_safety_errors is not empty, mention it first. Do NOT invent book titles, chapters, or page numbers."
+                    "(do not call an area complete unless done equals total). If critical_safety_errors is not empty, mention it first. "
+                    + (
+                        "Write in simple Modern Standard Arabic; keep medical terms and item names in English. "
+                        if language == "ar"
+                        else "Write in English. "
+                    )
+                    + "Do NOT invent book titles, chapters, or page numbers."
                 ),
             },
             {
@@ -1600,8 +1616,10 @@ class AIEvaluatorService:
             },
         ]
         try:
-            text = await self.llm.generate(messages, temperature=0.15, max_tokens=160)
+            text = await self.llm.generate(
+                messages, temperature=0.15, max_tokens=300 if language == "ar" else 160
+            )
             cleaned = " ".join(text.split()).strip()
-            return cleaned[:420] if cleaned else None
+            return cleaned[:700] if cleaned else None
         except Exception:
             return None

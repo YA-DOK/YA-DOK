@@ -7,7 +7,7 @@ Endpoints mounted under ``/api/v1/simulation/sessions/{session_id}``:
 """
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -81,6 +81,7 @@ async def get_simulation_evaluation(
     session_id: str,
     user: CurrentUser,
     refresh: bool = Query(default=False),
+    lang: Literal["en", "ar"] = Query(default="en", description="Report language; follows the UI language."),
 ) -> SimulationEvaluationReport:
     session, full_blueprint, pg = _load_owned_session_and_blueprint(session_id, user)
     if not session.is_completed:
@@ -107,18 +108,19 @@ async def get_simulation_evaluation(
                         existing is not None
                         and isinstance(existing.report_json, dict)
                         and existing.report_json.get("evaluator_version") == EVALUATOR_VERSION
+                        and existing.report_json.get("language", "en") == lang
                     ):
                         return SimulationEvaluationReport.model_validate(existing.report_json)
             except Exception:
                 pass
-        cached = _LOCAL_EVALUATIONS.get(session.session_id)
+        cached = _LOCAL_EVALUATIONS.get(f"{session.session_id}:{lang}")
         if cached is not None and cached.evaluator_version == EVALUATOR_VERSION:
             return cached
 
     evaluator = AIEvaluatorService(llm=_optional_llm(), judge_llm=_optional_judge())
-    report = await evaluator.evaluate_session(session, full_blueprint=full_blueprint)
+    report = await evaluator.evaluate_session(session, full_blueprint=full_blueprint, language=lang)
 
-    _LOCAL_EVALUATIONS[session.session_id] = report
+    _LOCAL_EVALUATIONS[f"{session.session_id}:{lang}"] = report
     if pg is not None:
         try:
             from sqlalchemy import select

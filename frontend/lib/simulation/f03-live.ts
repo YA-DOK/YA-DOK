@@ -188,9 +188,12 @@ export const f03Live = {
       requestId
     );
   },
-  evaluation(sessionId: string, refresh = false) {
+  /** `lang` follows the UI language: "ar" returns the report in Arabic. */
+  evaluation(sessionId: string, refresh = false, lang: "en" | "ar" = "en") {
+    const params = new URLSearchParams({ lang });
+    if (refresh) params.set("refresh", "true");
     return request<SimulationEvaluationReport>(
-      `/sessions/${sessionId}/evaluation${refresh ? "?refresh=true" : ""}`
+      `/sessions/${sessionId}/evaluation?${params.toString()}`
     );
   },
 };
@@ -264,6 +267,35 @@ export type CategoryBreakdown = {
   score_percent: number;
 };
 
+export type EvaluationDomain =
+  | "communication"
+  | "history"
+  | "examination"
+  | "investigations"
+  | "diagnosis"
+  | "management";
+
+export type DomainItem = {
+  item_id: string;
+  label: string;
+  done: boolean;
+  /** The student's own words (or log entry) that show the item; empty when missed. */
+  evidence: string;
+  method: "deterministic" | "judge";
+};
+
+export type DomainScore = {
+  domain: EvaluationDomain;
+  label: string;
+  weight: number;
+  score_percent: number;
+  applicable: boolean;
+  items: DomainItem[];
+};
+
+export type CriticalError = { code: string; message: string; evidence: string };
+export type ReviewFlag = { code: string; message: string };
+
 export type SimulationEvaluationReport = {
   evaluation_id: string;
   simulation_id: string;
@@ -287,4 +319,13 @@ export type SimulationEvaluationReport = {
   evaluated_actions: EvaluatedAction[];
   missed_critical_and_high_actions: MissedExpectedAction[];
   rag_sources_used: string[];
+  evaluator_version?: string;
+  /** Approved matrix: overall_score_percent is the weighted sum of these domains. */
+  domain_scores?: DomainScore[];
+  critical_errors?: CriticalError[];
+  passed?: boolean | null;
+  pass_mark_percent?: number | null;
+  review_flags?: ReviewFlag[];
+  scoring_method?: string;
+  language?: "en" | "ar";
 };

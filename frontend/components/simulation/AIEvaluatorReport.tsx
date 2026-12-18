@@ -158,7 +158,7 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
     setReport(null);
     setError("");
     void f03Live
-      .evaluation(sessionId)
+      .evaluation(sessionId, false, language)
       .then((res) => {
         if (!cancelled) setReport(res);
       })
@@ -170,7 +170,7 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
     return () => {
       cancelled = true;
     };
-  }, [sessionId]);
+  }, [sessionId, language]);
 
   const tr = (en: string, ar: string) => (language === "ar" ? ar : en);
 
@@ -219,6 +219,10 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
   }
 
   const diagMeta = STATUS_META[report.diagnosis_evaluation.evaluation_status];
+  const isArabic = language === "ar";
+  const domains = (report.domain_scores ?? []).filter((d) => d.applicable);
+  const criticalErrors = report.critical_errors ?? [];
+  const reviewFlags = report.review_flags ?? [];
   const filteredActions =
     activeFilter === "all"
       ? report.evaluated_actions
@@ -227,9 +231,11 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
   return (
     <section
       aria-label="AI Clinical Evaluation Report"
+      dir={isArabic ? "rtl" : "ltr"}
+      lang={language}
       style={{
         marginTop: 16,
-        textAlign: "left",
+        textAlign: isArabic ? "right" : "left",
         background: "rgba(15, 40, 34, 0.92)",
         border: "1px solid rgba(140, 191, 169, 0.36)",
         borderRadius: 16,
@@ -277,8 +283,123 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
           <small style={{ fontSize: 10.5, color: "#cde0d4" }}>
             {tr("Clinical Score", "الدرجة الإكلينيكية")}
           </small>
+          {report.passed != null && (
+            <div
+              style={{
+                marginTop: 6,
+                padding: "2px 8px",
+                borderRadius: 999,
+                fontSize: 10.5,
+                fontWeight: 800,
+                background: report.passed ? "rgba(118,226,185,0.22)" : "rgba(255,120,110,0.22)",
+                color: report.passed ? "#9ef5d2" : "#ffb4ac",
+              }}
+            >
+              {report.passed ? tr("PASS", "ناجح") : tr("NOT PASSED", "غير ناجح")}
+              {report.pass_mark_percent != null ? ` · ${tr("pass mark", "درجة النجاح")} ${report.pass_mark_percent.toFixed(0)}%` : ""}
+            </div>
+          )}
         </div>
       </div>
+
+      {/* Critical safety errors: fail the attempt whatever the score */}
+      {criticalErrors.length > 0 && (
+        <div
+          role="alert"
+          style={{
+            marginTop: 14,
+            padding: 12,
+            borderRadius: 12,
+            background: "rgba(140, 30, 25, 0.35)",
+            border: "1px solid rgba(255, 120, 110, 0.6)",
+          }}
+        >
+          <strong style={{ color: "#ffb4ac", fontSize: 12.5 }}>
+            {tr("Critical safety errors (the attempt fails)", "أخطاء حرجة تمس سلامة المريض (المحاولة غير ناجحة)")}
+          </strong>
+          <ul style={{ margin: "6px 0 0", paddingInlineStart: 18, fontSize: 11.5, color: "#ffe1dc" }}>
+            {criticalErrors.map((c) => (
+              <li key={c.code + c.message} style={{ marginBottom: 3 }}>
+                {c.message}
+                {c.evidence ? <em style={{ color: "#ffc9c2" }}> — “{c.evidence}”</em> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Case content a clinician should check before the grade is trusted */}
+      {reviewFlags.length > 0 && (
+        <div
+          style={{
+            marginTop: 10,
+            padding: 10,
+            borderRadius: 12,
+            background: "rgba(245, 200, 115, 0.1)",
+            border: "1px dashed rgba(245, 200, 115, 0.55)",
+            fontSize: 11.5,
+            color: "#ffe9bd",
+          }}
+        >
+          <strong>{tr("Needs doctor review", "يحتاج مراجعة طبيب")}: </strong>
+          {reviewFlags.map((f) => f.message).join(" ")}
+        </div>
+      )}
+
+      {/* Approved evaluation matrix: weighted domains with evidence per item */}
+      {domains.length > 0 && (
+        <div style={{ marginTop: 14 }}>
+          <strong style={{ fontSize: 13 }}>
+            {tr("Evaluation matrix", "مصفوفة التقييم")}
+            {report.scoring_method === "rules+judge" ? (
+              <small style={{ fontWeight: 400, color: "#bfd4c8" }}>
+                {" "}· {tr("rules + AI judge (quotes verified)", "قواعد + مُقيِّم ذكي (الاقتباسات متحقق منها)")}
+              </small>
+            ) : null}
+          </strong>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+              gap: 9,
+              marginTop: 8,
+            }}
+          >
+            {domains.map((d) => (
+              <details
+                key={d.domain}
+                style={{
+                  padding: "9px 11px",
+                  borderRadius: 11,
+                  background: "rgba(255, 255, 255, 0.05)",
+                  border: "1px solid rgba(255, 255, 255, 0.12)",
+                }}
+              >
+                <summary style={{ cursor: "pointer", listStyle: "none" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: 11.5 }}>
+                    <span>{d.label}</span>
+                    <span style={{ color: "#91ead1" }}>{d.score_percent.toFixed(0)}%</span>
+                  </div>
+                  <div style={{ fontSize: 10.5, color: "#bfd4c8", marginTop: 3 }}>
+                    {tr("Weight", "الوزن")} {d.weight.toFixed(0)}% · {d.items.filter((i) => i.done).length} / {d.items.length}{" "}
+                    {tr("items", "بنود")}
+                  </div>
+                </summary>
+                <ul style={{ margin: "6px 0 0", paddingInlineStart: 16, fontSize: 10.8, color: "#dcebe2" }}>
+                  {d.items.map((i) => (
+                    <li key={i.item_id} style={{ marginBottom: 3 }}>
+                      <span style={{ color: i.done ? "#9ef5d2" : "#ffb4ac" }}>{i.done ? "✓" : "✕"}</span> {i.label}
+                      {i.evidence && i.evidence !== i.label ? (
+                        <div style={{ color: "#bfd4c8", fontStyle: "italic" }}>“{i.evidence}”</div>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Category Breakdown */}
       {report.category_breakdown.length > 0 && (
@@ -298,7 +419,7 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                 setActiveFilter((prev) => (prev === cat.category ? "all" : cat.category))
               }
               style={{
-                textAlign: "left",
+                textAlign: "start",
                 padding: "9px 11px",
                 borderRadius: 11,
                 background:
@@ -318,15 +439,15 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
               </div>
               {cat.essential_total != null && cat.essential_done != null ? (
                 <div style={{ fontSize: 10.5, color: "#e3f2ea", marginTop: 4, fontWeight: 600 }}>
-                  Essential items: {cat.essential_done} / {cat.essential_total}
-                  {cat.missed_essential_count > 0 ? ` · Missed: ${cat.missed_essential_count}` : ""}
+                  {tr("Essential items", "البنود الأساسية")}: {cat.essential_done} / {cat.essential_total}
+                  {cat.missed_essential_count > 0 ? ` · ${tr("Missed", "فاتك")}: ${cat.missed_essential_count}` : ""}
                 </div>
               ) : null}
               <div style={{ fontSize: 10.5, color: "#bfd4c8", marginTop: 4 }}>
-                {cat.essential_total != null ? "Actions: " : ""}✓ {cat.approved_count} · ~{" "}
+                {cat.essential_total != null ? `${tr("Actions", "الإجراءات")}: ` : ""}✓ {cat.approved_count} · ~{" "}
                 {cat.partially_approved_count} · ✕ {cat.not_approved_count + cat.unnecessary_count}
                 {cat.essential_total == null && cat.missed_essential_count > 0
-                  ? ` · Missed: ${cat.missed_essential_count}`
+                  ? ` · ${tr("Missed", "فاتك")}: ${cat.missed_essential_count}`
                   : ""}
               </div>
             </button>
@@ -359,13 +480,13 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
               color: PRIORITY_META.critical.color,
             }}
           >
-            PRIORITY: CRITICAL
+            {tr("PRIORITY: CRITICAL", "الأولوية: حرجة")}
           </span>
         </div>
         <div style={{ marginTop: 6, fontSize: 12 }}>
           <span>
             <strong>{tr("Submitted:", "تشخيصك:")}</strong>{" "}
-            {report.diagnosis_evaluation.submitted_diagnosis || "Not submitted"}
+            {report.diagnosis_evaluation.submitted_diagnosis || tr("Not submitted", "لم يُكتب")}
           </span>
           {report.diagnosis_evaluation.expected_diagnosis && (
             <>
@@ -395,7 +516,7 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
           {report.strengths.length > 0 && (
             <div style={{ padding: 11, borderRadius: 11, background: "rgba(255,255,255,0.04)", border: "1px solid rgba(118,226,185,0.25)" }}>
               <strong style={{ color: "#9ef5d2", fontSize: 12 }}>{tr("Clinical Strengths", "نقاط القوة")}</strong>
-              <ul style={{ margin: "6px 0 0", paddingLeft: 18, color: "#dcebe2", fontSize: 11.5 }}>
+              <ul style={{ margin: "6px 0 0", paddingInlineStart: 18, color: "#dcebe2", fontSize: 11.5 }}>
                 {report.strengths.map((s, i) => <li key={i} style={{ marginBottom: 3 }}>{s}</li>)}
               </ul>
             </div>
@@ -403,7 +524,7 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
           {report.areas_for_improvement.length > 0 && (
             <div style={{ padding: 11, borderRadius: 11, background: "rgba(255,255,255,0.04)", border: "1px solid rgba(245,200,115,0.28)" }}>
               <strong style={{ color: "#ffe3a3", fontSize: 12 }}>{tr("Areas for Improvement", "نقاط التحسين")}</strong>
-              <ul style={{ margin: "6px 0 0", paddingLeft: 18, color: "#dcebe2", fontSize: 11.5 }}>
+              <ul style={{ margin: "6px 0 0", paddingInlineStart: 18, color: "#dcebe2", fontSize: 11.5 }}>
                 {report.areas_for_improvement.map((s, i) => <li key={i} style={{ marginBottom: 3 }}>{s}</li>)}
               </ul>
             </div>
