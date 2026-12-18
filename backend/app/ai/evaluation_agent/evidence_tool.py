@@ -184,6 +184,8 @@ def build_medical_evidence_tool(
                     "page_end": chunk.page_end,
                     "quote": item.supporting_quote,
                     "explanation": item.explanation,
+                    "applicability": item.applicability.value,
+                    "source_integrity": item.source_integrity.value,
                 }
 
                 if (
@@ -196,15 +198,7 @@ def build_medical_evidence_tool(
                     item.verdict
                     == EvidenceVerdict.CONTRADICTED
                 ):
-                    contradictions.append({
-                        **evidence,
-                        "applicability": (
-                            item.applicability.value
-                        ),
-                        "source_integrity": (
-                            item.source_integrity.value
-                        ),
-                    })
+                    contradictions.append(evidence)
 
             # Determine the overall evidence status.
             if supported and contradictions:

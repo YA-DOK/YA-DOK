@@ -62,6 +62,7 @@ def assessment(**overrides):
     data = {
         "chunk_id": "synthetic:001",
         "verdict": "supported",
+        "claim_coverage": "full",
         "applicability": "applicable",
         "source_integrity": "readable",
         "supporting_quote": (
@@ -430,3 +431,132 @@ def test_multiple_semantic_errors_preserve_valid_evidence(
     )
 
     assert llm.calls == 1
+
+
+@pytest.mark.parametrize(
+    "coverage",
+    ["partial", "none", "uncertain"],
+)
+def test_incomplete_claim_coverage(
+    request_data, chunk, coverage
+):
+    report = run_verification(
+        request_data,
+        chunk,
+        {
+            "assessments": [
+                assessment(claim_coverage=coverage)
+            ]
+        },
+    )
+
+    item = report.assessments[0]
+
+    assert item.verdict == "insufficient"
+    assert item.supporting_quote == ""
+    assert item.claim_coverage == coverage
+    assert not report.has_supported_evidence
+
+
+def test_missing_claim_coverage_is_not_supported(
+    request_data, chunk
+):
+    payload = assessment()
+    del payload["claim_coverage"]
+
+    report = run_verification(
+        request_data,
+        chunk,
+        {"assessments": [payload]},
+    )
+
+    assert report.assessments[0].claim_coverage == "uncertain"
+    assert not report.has_supported_evidence
+
+
+@pytest.mark.parametrize(
+    "coverage",
+    ["partial", "none", "uncertain"],
+)
+def test_verified_contract_requires_full_support(coverage):
+    payload = assessment(claim_coverage=coverage)
+
+    RawEvidenceAssessment.model_validate(payload)
+
+    with pytest.raises(ValidationError):
+        EvidenceAssessment.model_validate(payload)
+
+
+def test_partial_coverage_can_preserve_direct_contradiction(
+    request_data, chunk
+):
+    contradictory_chunk = chunk.model_copy(
+        update={
+            "text": (
+                "Respiratory rate should be assessed, "
+                "but oxygen saturation should not be assessed."
+            )
+        }
+    )
+
+    report = run_verification(
+        request_data,
+        contradictory_chunk,
+        {
+            "assessments": [
+                assessment(
+                    verdict="contradicted",
+                    claim_coverage="partial",
+                    supporting_quote=contradictory_chunk.text,
+                )
+            ]
+        },
+    )
+
+    assert report.assessments[0].verdict == "contradicted"
+    assert not report.has_supported_evidence
+
+
+def test_source_metadata_reaches_verifier(request_data, chunk):
+    chunk = chunk.model_copy(
+        update={"ocr": True, "section": "Respiratory assessment"}
+    )
+
+    class InspectingLLM(FakeLLM):
+        async def generate(self, messages, **kwargs):
+            payload = json.loads(messages[1]["content"])
+            candidate = payload["candidates"][0]
+
+            assert candidate["ocr"] is True
+            assert candidate["section"] == "Respiratory assessment"
+            assert candidate["text"] == chunk.text
+
+            return await super().generate(messages, **kwargs)
+
+    llm = InspectingLLM({"assessments": [assessment()]})
+
+    report = asyncio.run(
+        ClinicalEvidenceVerifier(llm).verify(request_data, [chunk])
+    )
+
+    assert report.has_supported_evidence
+
+
+def test_full_coverage_does_not_override_source_integrity(
+    request_data, chunk
+):
+    report = run_verification(
+        request_data,
+        chunk,
+        {
+            "assessments": [
+                assessment(
+                    claim_coverage="full",
+                    source_integrity="degraded",
+                )
+            ]
+        },
+    )
+
+    assert not report.has_supported_evidence
+    assert report.assessments[0].verdict == "insufficient"

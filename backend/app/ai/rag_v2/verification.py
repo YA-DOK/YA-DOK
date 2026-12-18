@@ -8,6 +8,7 @@ import json
 from app.ai.llm.base import LLMService
 from app.ai.rag.models import KnowledgeChunk
 from app.ai.rag_v2.contracts import (
+    ClaimCoverage,
     ClinicalEvidenceRequest,
     EvidenceAssessment,
     EvidenceVerdict,
@@ -52,6 +53,33 @@ Rules:
 11. Do not correct or reconstruct damaged quotations.
 12. Do not treat historical guidance as proof that a
     recommendation is currently clinically appropriate.
+
+13. Explicitly assess claim_coverage for each passage:
+    - full: every material component of the claim is supported.
+    - partial: only some components are supported.
+    - none: no component is supported.
+    - uncertain: coverage cannot be reliably established.
+14. Decompose compound claims into their material components.
+    Do not mark a claim supported unless all components,
+    conditions, qualifiers, and relevant thresholds are established
+    by the same passage.
+15. Partial support must be classified as insufficient.
+    Do not combine separate incomplete passages into full support.
+16. A direct contradiction of a material component may justify
+    a contradicted verdict even without full support coverage.
+    Missing information is not a contradiction.
+17. The exact quotation must substantiate the decisive judgment.
+    Do not rely on unstated assumptions or outside medical knowledge.
+18. Always return claim_coverage explicitly.
+19. Inspect the surrounding passage, not only the quotation.
+    Reject mixed-column text, disconnected table cells,
+    or ambiguous links between conditions and recommendations.
+20. Do not reconstruct missing table headers or clinical context.
+21. OCR status and chapter metadata do not establish readability.
+22. If age restrictions or relevant clinical conditions cannot
+    be established, mark applicability as uncertain.
+23. Do not classify historical guidance as current guidance
+    without evidence establishing its current validity.
 
 Return only a JSON object matching the supplied schema.
 Do not include markdown fences or additional text.
@@ -101,6 +129,8 @@ class ClinicalEvidenceVerifier:
                     ),
                     "page_start": chunk.page_start,
                     "page_end": chunk.page_end,
+                    "ocr": chunk.ocr,
+                    "section": chunk.section,
                     "text": chunk.text,
                 }
                 for chunk in candidates
@@ -184,15 +214,24 @@ class ClinicalEvidenceVerifier:
                 )
             )
 
+            incomplete_support = (
+                assessment.verdict == EvidenceVerdict.SUPPORTED
+                and assessment.claim_coverage != ClaimCoverage.FULL
+            )
+
             payload = assessment.model_dump(mode="json")
 
-            if invalid_quote or invalid_decisive_evidence:
+            if (
+                invalid_quote
+                or invalid_decisive_evidence
+                or incomplete_support
+            ):
                 payload.update({
                     "verdict": "insufficient",
                     "supporting_quote": "",
                     "explanation": (
                         "Evidence rejected by deterministic "
-                        "quotation or applicability validation."
+                        "quotation, applicability, integrity or coverage validation."
                     ),
                 })
 

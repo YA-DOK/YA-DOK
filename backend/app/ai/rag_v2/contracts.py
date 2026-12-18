@@ -14,6 +14,13 @@ class EvidenceVerdict(str, Enum):
     CONTRADICTED = "contradicted"
 
 
+class ClaimCoverage(str, Enum):
+    FULL = "full"
+    PARTIAL = "partial"
+    NONE = "none"
+    UNCERTAIN = "uncertain"
+
+
 class PatientApplicability(str, Enum):
     APPLICABLE = "applicable"
     NOT_APPLICABLE = "not_applicable"
@@ -49,6 +56,8 @@ class RawEvidenceAssessment(BaseModel):
     chunk_id: str = Field(min_length=1)
 
     verdict: EvidenceVerdict
+
+    claim_coverage: ClaimCoverage = ClaimCoverage.UNCERTAIN
 
     applicability: PatientApplicability
 
@@ -93,6 +102,14 @@ class EvidenceAssessment(RawEvidenceAssessment):
                 raise ValueError(
                     "Decisive evidence must be readable."
                 )
+
+        if (
+            self.verdict == EvidenceVerdict.SUPPORTED
+            and self.claim_coverage != ClaimCoverage.FULL
+        ):
+            raise ValueError(
+                "Supported evidence requires full claim coverage."
+            )
 
         return self
 

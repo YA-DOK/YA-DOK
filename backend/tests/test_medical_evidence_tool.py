@@ -61,6 +61,7 @@ def verifier(chunk):
                 EvidenceAssessment(
                     chunk_id=chunk.chunk_id,
                     verdict="supported",
+                    claim_coverage="full",
                     applicability="applicable",
                     source_integrity="readable",
                     supporting_quote=chunk.text,
@@ -104,6 +105,8 @@ def test_supported_result(retriever, verifier):
 
         assert evidence["chunk_id"] == "synthetic:001"
         assert evidence["page_start"] == 1
+        assert evidence["applicability"] == "applicable"
+        assert evidence["source_integrity"] == "readable"
 
         request = verifier.verify.call_args.args[0]
 
