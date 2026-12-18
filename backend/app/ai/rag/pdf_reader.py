@@ -24,7 +24,7 @@ _MAC_ROMAN_HIGH = {
 
 
 def _decompress(body: bytes) -> tuple[bytes | None, bytes | None]:
-    match = re.search(rb"<<(.*?)>>\s*stream\r?\n(.*?)\r?\nendstream", body, re.S)
+    match = re.search(rb"<<(.*?)>>\s*stream\r?\n(.*?)\r?\nendstream", body, re.DOTALL)
     if not match:
         return None, None
     header, raw = match.group(1), match.group(2)
@@ -33,14 +33,14 @@ def _decompress(body: bytes) -> tuple[bytes | None, bytes | None]:
     for wbits in (15, -15):
         try:
             return header, zlib.decompress(raw, wbits)
-        except Exception:
+        except zlib.error:
             continue
     return header, None
 
 
 def _load_objects(data: bytes) -> dict[int, bytes]:
     objs: dict[int, bytes] = {}
-    for match in re.finditer(rb"(\d+)\s+\d+\s+obj\b(.*?)endobj", data, re.S):
+    for match in re.finditer(rb"(\d+)\s+\d+\s+obj\b(.*?)endobj", data, re.DOTALL):
         objs[int(match.group(1))] = match.group(2)
     for _, body in list(objs.items()):
         if b"/ObjStm" not in body:
@@ -70,13 +70,13 @@ def _parse_cmap(cmap_bytes: bytes) -> tuple[dict[int, str], int]:
         raw = bytes.fromhex(hex_bytes.decode("ascii"))
         return raw.decode("utf-16-be", errors="ignore") if len(raw) >= 2 else raw.decode("latin1")
 
-    for block in re.findall(rb"beginbfchar(.*?)endbfchar", cmap_bytes, re.S):
+    for block in re.findall(rb"beginbfchar(.*?)endbfchar", cmap_bytes, re.DOTALL):
         for src, dst in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", block):
             if len(src) == 4:
                 width = 2
             mapping[int(src, 16)] = decode_hex(dst)
 
-    for block in re.findall(rb"beginbfrange(.*?)endbfrange", cmap_bytes, re.S):
+    for block in re.findall(rb"beginbfrange(.*?)endbfrange", cmap_bytes, re.DOTALL):
         for line in block.strip().splitlines():
             arr_m = re.search(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*\[(.*)\]", line)
             if arr_m:
@@ -228,7 +228,7 @@ def _page_fonts(page_dict: bytes, objs: dict[int, bytes]) -> dict[bytes, _FontDe
     if rm and int(rm.group(1)) in objs:
         res = objs[int(rm.group(1))]
     fonts: dict[bytes, _FontDecoder] = {}
-    fm = re.search(rb"/Font\s*<<(.*?)>>", res, re.S)
+    fm = re.search(rb"/Font\s*<<(.*?)>>", res, re.DOTALL)
     font_block = fm.group(1) if fm else b""
     if not fm:
         fm_ref = re.search(rb"/Font\s+(\d+)\s+\d+\s+R", res)
@@ -241,7 +241,7 @@ def _page_fonts(page_dict: bytes, objs: dict[int, bytes]) -> dict[bytes, _FontDe
 
 
 def _page_stream(page_dict: bytes, objs: dict[int, bytes]) -> bytes:
-    arr = re.search(rb"/Contents\s*\[(.*?)\]", page_dict, re.S)
+    arr = re.search(rb"/Contents\s*\[(.*?)\]", page_dict, re.DOTALL)
     refs = (
         [int(r) for r in re.findall(rb"(\d+)\s+\d+\s+R", arr.group(1))]
         if arr
@@ -260,7 +260,7 @@ def _extract_page_text(stream: bytes, fonts: dict[bytes, _FontDecoder]) -> str:
     # Collect positioned spans (y, x, text) across BT..ET blocks
     spans: list[tuple[float, float, str]] = []
     default_decoder = _FontDecoder(b"", {})
-    for block_m in re.finditer(rb"\bBT\b(.*?)\bET\b", stream, re.S):
+    for block_m in re.finditer(rb"\bBT\b(.*?)\bET\b", stream, re.DOTALL):
         block = block_m.group(1)
         cur_font = default_decoder
         x, y = 0.0, 0.0
@@ -432,7 +432,7 @@ def extract_pdf_pages(path: str | Path) -> list[dict[str, Any]]:
         body = objs.get(node_num, b"")
         if re.search(rb"/Type\s*/Page\b", body):
             return [node_num]
-        kids_m = re.search(rb"/Kids\s*\[(.*?)\]", body, re.S)
+        kids_m = re.search(rb"/Kids\s*\[(.*?)\]", body, re.DOTALL)
         if not kids_m:
             return []
         result: list[int] = []

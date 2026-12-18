@@ -22,15 +22,15 @@ MAX_CHARS = 900
 MIN_CHARS = 120
 
 _SECTION_PATTERNS = (
-    ("History taking", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?history\s+taking\b", re.I)),
+    ("History taking", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?history\s+taking\b", re.IGNORECASE)),
     ("Physical examination", re.compile(
-        r"^\W*(?:[IVX0-9]+[.,)]\s*)?(?:general\s+|local\s+|clinical\s+|physical\s+)?examination\b", re.I)),
-    ("Investigations", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?investigations?\b", re.I)),
-    ("Differential diagnosis", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?differential\s+diagnosis\b", re.I)),
-    ("Diagnosis", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?(?:diagnosis|criteria)\b", re.I)),
-    ("Complications", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?complications?\b", re.I)),
+        r"^\W*(?:[IVX0-9]+[.,)]\s*)?(?:general\s+|local\s+|clinical\s+|physical\s+)?examination\b", re.IGNORECASE)),
+    ("Investigations", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?investigations?\b", re.IGNORECASE)),
+    ("Differential diagnosis", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?differential\s+diagnosis\b", re.IGNORECASE)),
+    ("Diagnosis", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?(?:diagnosis|criteria)\b", re.IGNORECASE)),
+    ("Complications", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?complications?\b", re.IGNORECASE)),
     ("Treatment and management", re.compile(
-        r"^\W*(?:[IVX0-9]+[.,)]\s*)?(?:treatment|management|prophylaxis|prevention)\b", re.I)),
+        r"^\W*(?:[IVX0-9]+[.,)]\s*)?(?:treatment|management|prophylaxis|prevention)\b", re.IGNORECASE)),
 )
 
 
@@ -69,7 +69,7 @@ def _chapter_for_page(page: int, chapters: list[dict[str, Any]]) -> tuple[str | 
 def _normalize_pages(data: dict[str, Any]) -> list[dict[str, Any]]:
     pages = data.get("pages")
     if not isinstance(pages, list):
-        raise ValueError("Source JSON must contain a 'pages' list.")
+        raise ValueError("Source JSON must contain a 'pages' list.")  # noqa: TRY004 - callers catch ValueError
     result = []
     for entry in pages:
         if not isinstance(entry, dict) or not isinstance(entry.get("page"), int):

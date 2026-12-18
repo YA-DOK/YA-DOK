@@ -143,7 +143,10 @@ _retriever: LocalKnowledgeRetriever | None = None
 
 
 def default_knowledge_dir() -> Path:
-    from app.core.config import PROJECT_ROOT, settings  # lazy: keeps this module dependency-light
+    from app.core.config import (  # lazy: keeps this module dependency-light
+        PROJECT_ROOT,
+        settings,
+    )
     configured = getattr(settings, "rag_knowledge_dir", "")
     return Path(configured) if configured else PROJECT_ROOT / "data" / "knowledge"
 

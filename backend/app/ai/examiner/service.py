@@ -21,6 +21,7 @@ Key guarantees:
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -122,10 +123,12 @@ def detect_emergency_context(
         if num is not None:
             if ("spo2" in label or "oxygen" in label) and num < 90:
                 signals.append(f"hypoxemia (SpO2 {num:g}%)")
-            if ("respiratory rate" in label or label == "rr") and isinstance(age_months, (int, float)):
-                if (age_months < 2 and num >= 60) or (2 <= age_months < 12 and num >= 50) or (age_months >= 12 and num >= 40):
-                    if num >= 65:
-                        signals.append(f"severe tachypnea (RR {num:g}/min)")
+            is_rr = ("respiratory rate" in label or label == "rr") and isinstance(age_months, (int, float))
+            fast = is_rr and (
+                (age_months < 2 and num >= 60) or (2 <= age_months < 12 and num >= 50) or (age_months >= 12 and num >= 40)
+            )
+            if fast and num >= 65:
+                signals.append(f"severe tachypnea (RR {num:g}/min)")
 
     for h in case_data.get("history_items") or []:
         if not isinstance(h, dict) or not h.get("volunteer_on_open_question"):
@@ -175,6 +178,8 @@ def _tokens(value: str) -> set[str]:
 _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|breath", re.IGNORECASE)
 
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
+logger = logging.getLogger(__name__)
+
 EVALUATOR_VERSION = "2026.12.18-ar4"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
@@ -1716,5 +1721,6 @@ class AIEvaluatorService:
             )
             cleaned = " ".join(text.split()).strip()
             return cleaned[:700] if cleaned else None
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - the summary is optional; the rules summary stays
+            logger.warning("evaluator_summary_failed error=%s", type(exc).__name__)
             return None

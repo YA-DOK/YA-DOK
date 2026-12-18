@@ -77,7 +77,8 @@ def _load_owned_session_and_blueprint(
                     ver = db.get(CaseVersion, UUID(str(case_ver_id)))
                     if ver is not None and isinstance(ver.blueprint, dict):
                         full_blueprint = dict(ver.blueprint)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - grade from the session's own case data
+                logger.warning("evaluator_blueprint_load_failed error=%s", type(exc).__name__)
                 full_blueprint = None
         return session, full_blueprint, pg
 
