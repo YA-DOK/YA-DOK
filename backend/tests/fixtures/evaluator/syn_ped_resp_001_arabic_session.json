@@ -1,0 +1,79 @@
+{
+  "_note": "Real event log of a local test run on 2026-12-18 (fully synthetic case SYN-PED-RESP-001, no patient data). Student asked mostly in Arabic and submitted a wrong diagnosis on purpose. Used to regress evaluator history coverage and takeaways.",
+  "blueprint": {
+    "schema_version": "3.2",
+    "case_id": "SYN-PED-RESP-001",
+    "meta": {"title": "Toddler with Fever and Fast Breathing", "setting": "emergency_department", "specialty": "pediatrics", "difficulty": "beginner", "short_brief": "An 18-month-old girl presents with three days of fever and cough, followed by increased breathing effort.", "content_language": "en"},
+    "patient": {"sex": "female", "weight_kg": 10.2, "age_months": 18, "display_name": "Mariam"},
+    "persona": {"verbosity": "short", "speech_style": "Egyptian Arabic, concerned but cooperative", "emotional_state": "worried", "respondent_role": "mother", "speech_language": "ar-EG"},
+    "history_items": [
+      {"id": "chief_complaint", "facts": ["Fever and cough for three days.", "Breathing became faster last night."], "known": true, "category": "chief_complaint", "relevance": "essential", "teaching_point": "Identify the main complaint and respiratory warning symptoms.", "volunteer_on_open_question": true},
+      {"id": "onset_duration", "facts": ["Fever and cough started three days ago.", "Fast breathing began approximately twelve hours ago."], "known": true, "category": "onset_duration", "relevance": "essential", "teaching_point": "Establish the timeline and progression.", "volunteer_on_open_question": false},
+      {"id": "fever", "facts": ["The highest temperature measured at home was 39.0 degrees Celsius.", "Fever improves temporarily after paracetamol."], "known": true, "category": "fever", "relevance": "essential", "teaching_point": "Ask about fever duration, severity and medications.", "volunteer_on_open_question": false},
+      {"id": "cough", "facts": ["Cough is frequent.", "Cough has become more noticeable over the last day."], "known": true, "category": "cough", "relevance": "essential", "teaching_point": "Characterize the respiratory symptoms.", "volunteer_on_open_question": false},
+      {"id": "breathing_difficulty", "facts": ["Mother noticed faster breathing since last night.", "Mother noticed mild pulling below the ribs during breathing."], "known": true, "category": "breathing", "relevance": "essential", "teaching_point": "Assess breathing effort and possible respiratory distress.", "volunteer_on_open_question": false},
+      {"id": "feeding", "facts": ["Child has been drinking less than usual.", "Child still accepts small amounts of fluids."], "known": true, "category": "feeding", "relevance": "helpful", "teaching_point": "Assess oral intake and hydration.", "volunteer_on_open_question": false},
+      {"id": "urine_output", "facts": ["Mother reports three wet diapers during the previous 24 hours."], "known": true, "category": "urine_output", "relevance": "helpful", "teaching_point": "Ask about urine output when evaluating hydration.", "volunteer_on_open_question": false},
+      {"id": "allergies", "facts": ["No known medication allergies reported by the mother."], "known": true, "category": "allergy", "relevance": "essential", "teaching_point": "Check allergies before planning treatment.", "volunteer_on_open_question": false},
+      {"id": "past_medical_history", "facts": ["No known chronic medical conditions.", "No previous hospital admissions reported."], "known": true, "category": "past_history", "relevance": "helpful", "teaching_point": "Review previous medical problems and admissions.", "volunteer_on_open_question": false},
+      {"id": "immunization", "facts": ["Mother reports routine vaccinations are up to date for age."], "known": true, "category": "immunization", "relevance": "helpful", "teaching_point": "Review vaccination history during pediatric respiratory assessment.", "volunteer_on_open_question": false}
+    ],
+    "exam_items": [
+      {"id": "temperature", "type": "vital", "unit": "C", "label": "Body Temperature", "value": 38.7, "system": "vitals", "finding": "Elevated temperature.", "abnormal": true, "relevance": "essential", "teaching_point": "Measure and document temperature."},
+      {"id": "respiratory_rate", "type": "vital", "unit": "breaths/min", "label": "Respiratory Rate", "value": 48, "system": "vitals", "finding": "Tachypnea.", "abnormal": true, "relevance": "essential", "teaching_point": "Assess respiratory rate using age-appropriate ranges."},
+      {"id": "heart_rate", "type": "vital", "unit": "bpm", "label": "Heart Rate", "value": 150, "system": "vitals", "finding": "Elevated heart rate during fever.", "abnormal": true, "relevance": "helpful", "teaching_point": "Assess circulation and vital signs."},
+      {"id": "oxygen_saturation", "type": "vital", "unit": "%", "label": "Oxygen Saturation", "value": 93, "system": "vitals", "finding": "Reduced oxygen saturation on room air.", "abnormal": true, "relevance": "essential", "teaching_point": "Assess oxygenation and need for prompt escalation."},
+      {"id": "chest_auscultation", "type": "auscultation", "unit": null, "label": "Chest Auscultation", "value": null, "system": "chest", "finding": "Focal crackles and reduced air entry over the right lower lung zone.", "abnormal": true, "relevance": "essential", "teaching_point": "Assess breath sounds and identify focal findings."},
+      {"id": "work_of_breathing", "type": "inspection", "unit": null, "label": "Work of Breathing", "value": null, "system": "chest", "finding": "Mild subcostal retractions.", "abnormal": true, "relevance": "essential", "teaching_point": "Look for signs of increased breathing effort."}
+    ],
+    "investigations": [
+      {"id": "cbc", "label": "Complete Blood Count", "results": [{"id": "wbc", "flag": "high", "unit": "10^9/L", "label": "White Blood Cell Count", "value": 18.6, "ref_range": "6.0-17.5"}, {"id": "hemoglobin", "flag": "normal", "unit": "g/dL", "label": "Hemoglobin", "value": 11.5, "ref_range": "10.5-13.5"}, {"id": "platelets", "flag": "normal", "unit": "10^9/L", "label": "Platelet Count", "value": 360, "ref_range": "150-450"}], "relevance": "helpful", "teaching_point": "Interpret laboratory results in the context of the clinical presentation."},
+      {"id": "crp", "label": "C-Reactive Protein", "results": [{"id": "crp_level", "flag": "high", "unit": "mg/L", "label": "CRP", "value": 42, "ref_range": "0-5"}], "relevance": "optional", "teaching_point": "CRP is nonspecific and must not be used alone to establish etiology."}
+    ],
+    "imaging": [
+      {"id": "chest_xray", "label": "Chest X-ray", "modality": "xray", "body_part": "chest", "relevance": "helpful", "report_text": "Focal right lower lobe air-space opacity. No visible pleural effusion.", "teaching_point": "Interpret imaging alongside examination findings and clinical severity."}
+    ],
+    "ground_truth": {
+      "debrief": {"summary": "This synthetic case illustrates assessment of a febrile toddler with cough, tachypnea, increased work of breathing and focal chest findings."},
+      "severity": "low",
+      "distractors": [
+        {"id": "viral_upper_respiratory_infection", "label": "Viral Upper Respiratory Tract Infection"},
+        {"id": "bronchiolitis", "label": "Bronchiolitis"},
+        {"id": "reactive_airway_disease", "label": "Reactive Airway Disease"},
+        {"id": "foreign_body_aspiration", "label": "Foreign Body Aspiration"},
+        {"id": "croup", "label": "Croup"}
+      ],
+      "final_diagnosis": {"id": "community_acquired_pneumonia", "label": "Community-acquired pneumonia", "leak_terms": ["pneumonia", "community-acquired pneumonia", "التهاب رئوي", "التهاب الرئة"]},
+      "expected_management": [
+        "Promptly assess breathing effort, oxygenation and overall clinical stability.",
+        "Assess hydration and ability to tolerate oral fluids.",
+        "Escalate care promptly if respiratory effort or oxygenation worsens.",
+        "Determine treatment and disposition according to clinician-approved pediatric guidance."
+      ]
+    }
+  },
+  "diagnosis": "التهاب سحائي",
+  "treatment_plan": "",
+  "events": [
+    {"type": "session_created", "phase": "introduction", "ts": "2026-12-18T10:44:47+00:00", "details": {"initial_phase": "introduction"}},
+    {"type": "patient_question", "phase": "introduction", "ts": "2026-12-18T10:45:18+00:00", "details": {"question": "What brings you here today?"}},
+    {"type": "patient_response", "phase": "introduction", "ts": "2026-12-18T10:45:18+00:00", "details": {"intent": "history_question", "answerability": "answered", "fact_ids": ["chief_complaint__0", "chief_complaint__1", "onset_duration__0", "onset_duration__1", "fever__0", "cough__0", "cough__1", "breathing_difficulty__0", "breathing_difficulty__1"], "response": "مريم عندها سخونية وكحة بقالهم ٣ أيام، والكحة بقت أوضح آخر يوم."}},
+    {"type": "patient_question", "phase": "introduction", "ts": "2026-12-18T10:46:20+00:00", "details": {"question": "بدأت إمتى وبتزيد ولا لأ؟"}},
+    {"type": "patient_response", "phase": "introduction", "ts": "2026-12-18T10:46:20+00:00", "details": {"intent": "history_question", "answerability": "answered", "fact_ids": ["onset_duration__0", "onset_duration__1", "cough__1"], "response": "السخونية والكحة بدأوا من ٣ أيام، والنفس السريع من حوالي ١٢ ساعة."}},
+    {"type": "patient_question", "phase": "introduction", "ts": "2026-12-18T10:47:12+00:00", "details": {"question": "هل في اي اعراض مصاحبه زي سخونية، ترجيع، إسهال، كحة، صعوبة في التنفس، طفح.؟"}},
+    {"type": "patient_response", "phase": "introduction", "ts": "2026-12-18T10:47:12+00:00", "details": {"intent": "history_question", "answerability": "partial", "fact_ids": ["chief_complaint__0", "cough__0", "breathing_difficulty__0", "breathing_difficulty__1"], "response": "آه، عندها سخونية وكحة، ونفسها بقى أسرع."}},
+    {"type": "patient_question", "phase": "introduction", "ts": "2026-12-18T10:47:32+00:00", "details": {"question": "الأكل والرضاعة، وعدد مرات البول (علامة جفاف).؟"}},
+    {"type": "patient_response", "phase": "introduction", "ts": "2026-12-18T10:47:32+00:00", "details": {"intent": "history_question", "answerability": "answered", "fact_ids": ["feeding__0", "feeding__1", "urine_output__0"], "response": "شربها أقل من المعتاد."}},
+    {"type": "patient_question", "phase": "introduction", "ts": "2026-12-18T10:48:04+00:00", "details": {"question": "التطعيمات، والولادة، والنمو والتطور."}},
+    {"type": "patient_response", "phase": "introduction", "ts": "2026-12-18T10:48:04+00:00", "details": {"intent": "history_question", "answerability": "partial", "fact_ids": ["immunization__0"], "response": "التطعيمات بتاعتها كاملة."}},
+    {"type": "patient_question", "phase": "introduction", "ts": "2026-12-18T10:48:31+00:00", "details": {"question": "أدوية، وحساسية، وأمراض في العيلة.؟"}},
+    {"type": "patient_response", "phase": "introduction", "ts": "2026-12-18T10:48:31+00:00", "details": {"intent": "history_question", "answerability": "partial", "fact_ids": ["fever__1", "allergies__0"], "response": "بتاخد باراسيتامول. على حد علمي مفيش حساسية معروفة من الأدوية."}},
+    {"type": "examination_requested", "phase": "introduction", "ts": "2026-12-18T10:50:03+00:00", "details": {"kind": "examination", "name": "respiratory_rate", "result": {"unit": "breaths/min", "label": "Respiratory Rate", "value": 48, "system": "vitals", "finding": "Tachypnea."}, "status": "completed", "repeated": false, "available": true}},
+    {"type": "investigation_requested", "phase": "introduction", "ts": "2026-12-18T10:50:23+00:00", "details": {"kind": "investigation", "name": "fasting_glucose", "result": null, "status": "unavailable", "repeated": false, "available": false}},
+    {"type": "investigation_requested", "phase": "introduction", "ts": "2026-12-18T10:50:28+00:00", "details": {"kind": "investigation", "name": "cbc", "status": "completed", "repeated": false, "available": true}},
+    {"type": "investigation_requested", "phase": "introduction", "ts": "2026-12-18T10:50:45+00:00", "details": {"kind": "investigation", "name": "crp", "status": "completed", "repeated": false, "available": true}},
+    {"type": "diagnosis_submitted", "phase": "introduction", "ts": "2026-12-18T10:52:34+00:00", "details": {"diagnosis": "التهاب سحائي", "treatment_plan": ""}},
+    {"type": "phase_changed", "phase": "completed", "ts": "2026-12-18T10:52:37+00:00", "details": {"to_phase": "completed", "from_phase": "introduction"}},
+    {"type": "session_completed", "phase": "completed", "ts": "2026-12-18T10:52:37+00:00", "details": {"completed": true}}
+  ]
+}

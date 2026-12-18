@@ -13,6 +13,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.ai.examiner import AIEvaluatorService, SimulationEvaluationReport
+from app.ai.examiner.service import EVALUATOR_VERSION
 from app.ai.llm.openrouter import OpenRouterProvider
 from app.core.config import settings
 from app.core.security import get_current_user
@@ -94,12 +95,17 @@ async def get_simulation_evaluation(
                             SimulationEvaluationModel.user_id == UUID(str(user["id"])),
                         )
                     )
-                    if existing is not None and isinstance(existing.report_json, dict):
+                    if (
+                        existing is not None
+                        and isinstance(existing.report_json, dict)
+                        and existing.report_json.get("evaluator_version") == EVALUATOR_VERSION
+                    ):
                         return SimulationEvaluationReport.model_validate(existing.report_json)
             except Exception:
                 pass
-        if session.session_id in _LOCAL_EVALUATIONS:
-            return _LOCAL_EVALUATIONS[session.session_id]
+        cached = _LOCAL_EVALUATIONS.get(session.session_id)
+        if cached is not None and cached.evaluator_version == EVALUATOR_VERSION:
+            return cached
 
     evaluator = AIEvaluatorService(llm=_optional_llm())
     report = await evaluator.evaluate_session(session, full_blueprint=full_blueprint)

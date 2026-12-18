@@ -118,3 +118,5 @@ class SimulationEvaluationReport(BaseModel):
     evaluated_actions: list[EvaluatedAction] = Field(default_factory=list)
     missed_critical_and_high_actions: list[MissedExpectedAction] = Field(default_factory=list)
     rag_sources_used: list[str] = Field(default_factory=list)
+    # Reports produced by an older evaluator are recomputed instead of served from cache.
+    evaluator_version: str = ""

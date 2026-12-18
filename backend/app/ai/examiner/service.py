@@ -144,6 +144,21 @@ def _tokens(value: str) -> set[str]:
     }}
 
 
+# Bump whenever scoring or feedback logic changes so cached reports are recomputed.
+EVALUATOR_VERSION = "2026.12.18-phase1"
+
+_FACT_SUFFIX = re.compile(r"__\d+$")
+
+
+def history_item_id(fact_id: str) -> str:
+    """Map a patient-chat fact citation (``onset__0``) to its blueprint item (``onset``).
+
+    The patient agent cites individual facts as ``<history_item_id>__<index>``
+    (see ``app.ai.f04.blueprint.project_history``); the evaluator scores items.
+    """
+    return _FACT_SUFFIX.sub("", str(fact_id))
+
+
 def _utc(dt: datetime) -> datetime:
     return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
@@ -411,6 +426,61 @@ def _format_findings(result: Any) -> str | None:
     return None
 
 
+def _essential_coverage(
+    indexed: dict[str, Any],
+    covered_history_ids: set[str],
+    missed: list[MissedExpectedAction],
+) -> dict[str, tuple[int, int]]:
+    """(done, total) essential items per category; consistent with the missed list."""
+    result: dict[str, tuple[int, int]] = {}
+    hist_total = [
+        hid for hid, it in indexed["history_by_id"].items() if it.get("relevance") == "essential"
+    ]
+    if hist_total:
+        done = sum(
+            1 for hid in hist_total
+            if hid in covered_history_ids or indexed["history_by_id"][hid].get("volunteer_on_open_question")
+        )
+        result["history_taking"] = (done, len(hist_total))
+    for bucket, cat in (("exams", "physical_examination"), ("labs", "laboratory_tests"), ("imaging", "imaging")):
+        ids = {
+            str(it.get("id")) for it in indexed[bucket].values()
+            if it.get("id") and it.get("relevance") == "essential"
+        }
+        if ids:
+            missed_n = sum(1 for m in missed if m.action_category == cat and m.item_id in ids)
+            result[cat] = (len(ids) - missed_n, len(ids))
+    return result
+
+
+def _deterministic_summary(
+    *,
+    overall_score: float,
+    band: str,
+    diagnosis_eval: DiagnosisEvaluation,
+    coverage: dict[str, tuple[int, int]],
+    management: EvaluatedAction | None,
+) -> str:
+    diag_text = {
+        "approved": "correct",
+        "partially_approved": "partially correct",
+    }.get(diagnosis_eval.evaluation_status, "incorrect" if diagnosis_eval.submitted_diagnosis else "not submitted")
+    parts = [f"Overall clinical score: {overall_score:.1f}% ({band}).", f"Final diagnosis: {diag_text}."]
+    labels = {"history_taking": "history", "physical_examination": "examination",
+              "laboratory_tests": "laboratory", "imaging": "imaging"}
+    cov = [f"{labels[k]} {d}/{t}" for k, (d, t) in coverage.items() if k in labels]
+    if cov:
+        parts.append("Essential items covered: " + ", ".join(cov) + ".")
+    if management is not None:
+        if management.actual_status == "not_submitted":
+            parts.append("No management plan was submitted.")
+        elif management.evaluation_status == "approved":
+            parts.append("Management plan covers the expected steps.")
+        else:
+            parts.append("Management plan is incomplete.")
+    return " ".join(parts)
+
+
 class AIEvaluatorService:
     """Comprehensive post-simulation clinical evaluator grounded in case config + RAG."""
 
@@ -500,8 +570,12 @@ class AIEvaluatorService:
                 fact_ids = [str(f) for f in (resp_details.get("fact_ids") or []) if f]
                 answerability = str(resp_details.get("answerability") or "answered")
 
-                matched_items = [indexed["history_by_id"][fid] for fid in fact_ids if fid in indexed["history_by_id"]]
-                covered_history_ids.update(fid for fid in fact_ids if fid in indexed["history_by_id"])
+                item_ids = list(dict.fromkeys(
+                    iid for iid in (history_item_id(fid) for fid in fact_ids)
+                    if iid in indexed["history_by_id"]
+                ))
+                matched_items = [indexed["history_by_id"][iid] for iid in item_ids]
+                covered_history_ids.update(item_ids)
 
                 # Determine priority & status for this dialogue turn
                 best_item = matched_items[0] if matched_items else None
@@ -852,10 +926,18 @@ class AIEvaluatorService:
             if overall_score >= 50
             else "Unsatisfactory — Critical Gaps Identified"
         )
-        strengths, improvements = self._build_takeaways(evaluated_actions, missed, diagnosis_eval)
-        summary = gt.get("debrief_summary") or (
-            f"Overall clinical score: {overall_score:.1f}% ({band}). "
-            f"Completed {len(evaluated_actions)} recorded actions with {len(missed)} missed essential case actions."
+        coverage = _essential_coverage(indexed, covered_history_ids, missed)
+        strengths, improvements = self._build_takeaways(
+            evaluated_actions, missed, diagnosis_eval, coverage
+        )
+        summary = _deterministic_summary(
+            overall_score=overall_score,
+            band=band,
+            diagnosis_eval=diagnosis_eval,
+            coverage=coverage,
+            management=next(
+                (a for a in evaluated_actions if a.action_category == "treatments_and_management"), None
+            ),
         )
         if self.llm is not None:
             llm_summary = await self._summarize_with_llm(
@@ -864,6 +946,7 @@ class AIEvaluatorService:
                 diagnosis_eval=diagnosis_eval,
                 strengths=strengths,
                 improvements=improvements,
+                coverage=coverage,
             )
             if llm_summary:
                 summary = llm_summary
@@ -896,6 +979,7 @@ class AIEvaluatorService:
             evaluated_actions=evaluated_actions,
             missed_critical_and_high_actions=missed,
             rag_sources_used=sources_used,
+            evaluator_version=EVALUATOR_VERSION,
         )
 
     def _evaluate_management_action(
@@ -1189,42 +1273,63 @@ class AIEvaluatorService:
         actions: list[EvaluatedAction],
         missed: list[MissedExpectedAction],
         diag: DiagnosisEvaluation,
+        coverage: dict[str, tuple[int, int]] | None = None,
     ) -> tuple[list[str], list[str]]:
+        """Strengths/improvements derived from counts, so they cannot contradict the scores."""
+        coverage = coverage or {}
         strengths: list[str] = []
         improvements: list[str] = []
 
-        approved_high = [
-            a for a in actions if a.evaluation_status == "approved" and a.priority_level in ("critical", "high")
-        ]
         if diag.evaluation_status == "approved":
             strengths.append(f"Accurately established the final diagnosis ({diag.expected_diagnosis or diag.submitted_diagnosis}).")
-        if any(a.action_category == "history_taking" and a.evaluation_status == "approved" for a in actions):
-            strengths.append("Conducted relevant caregiver history taking aligned with the presenting complaint.")
-        if any(a.action_category == "physical_examination" and a.evaluation_status == "approved" for a in approved_high):
-            strengths.append("Completed high-priority physical examination items cleanly and in appropriate sequence.")
-        if any(a.action_category in ("laboratory_tests", "imaging") and a.evaluation_status == "approved" for a in actions):
-            strengths.append("Selected targeted diagnostic investigations justified by clinical findings.")
+        hist_done, hist_total = coverage.get("history_taking", (0, 0))
+        if hist_total and hist_done / hist_total >= 0.8:
+            strengths.append(f"Covered {hist_done} of {hist_total} essential history items.")
+        exam_done, exam_total = coverage.get("physical_examination", (0, 0))
+        if exam_total and exam_done == exam_total:
+            strengths.append(f"Completed all {exam_total} essential examination items.")
+        orders = [a for a in actions if a.action_category in ("laboratory_tests", "imaging")]
+        wasteful_orders = [a for a in orders if a.evaluation_status in ("unnecessary", "not_approved")]
+        if any(a.evaluation_status == "approved" for a in orders) and not wasteful_orders:
+            strengths.append("Ordered targeted investigations without unnecessary tests.")
 
-        timing_issues = [a for a in actions if not a.timing_appropriate]
-        if timing_issues:
-            improvements.append(
-                f"Improve clinical sequencing: {len(timing_issues)} action(s) were performed before completing prerequisite history/examination."
-            )
-        unnecessary = [a for a in actions if a.evaluation_status in ("unnecessary", "not_approved") and a.action_category != "final_diagnosis"]
-        if unnecessary:
-            improvements.append(
-                f"Avoid unnecessary or unindicated orders ({', '.join(a.action_name for a in unnecessary[:3])})."
-            )
-        if missed:
-            improvements.append(
-                f"Complete missed essential case actions: {', '.join(m.action_name for m in missed[:4])}."
-            )
         if diag.evaluation_status != "approved":
             improvements.append(
                 f"Review diagnostic criteria for {diag.expected_diagnosis or 'the primary pediatric condition'} and key differentials."
             )
+        for cat, noun in (
+            ("history_taking", "history"),
+            ("physical_examination", "examination"),
+            ("laboratory_tests", "laboratory"),
+            ("imaging", "imaging"),
+        ):
+            cat_missed = [m for m in missed if m.action_category == cat]
+            if not cat_missed:
+                continue
+            done, total = coverage.get(cat, (0, len(cat_missed)))
+            names = ", ".join(m.action_name for m in cat_missed[:4])
+            improvements.append(f"Missed {total - done} of {total} essential {noun} items: {names}.")
+        mgmt = next((a for a in actions if a.action_category == "treatments_and_management"), None)
+        if mgmt is not None and mgmt.actual_status == "not_submitted":
+            improvements.append("No management plan was submitted; translate the working diagnosis into concrete treatment and follow-up steps.")
+        elif mgmt is not None and mgmt.evaluation_status in ("not_approved", "partially_approved"):
+            improvements.append("Management plan is incomplete compared with the expected case management.")
+        unnecessary = [
+            a for a in actions
+            if a.action_category in ("physical_examination", "laboratory_tests", "imaging", "reassessment")
+            and a.evaluation_status in ("unnecessary", "not_approved")
+        ]
+        if unnecessary:
+            improvements.append(
+                f"Avoid unnecessary or unindicated orders ({', '.join(a.action_name for a in unnecessary[:3])})."
+            )
+        timing_issues = [a for a in actions if not a.timing_appropriate and a.action_category != "treatments_and_management"]
+        if timing_issues:
+            improvements.append(
+                f"Improve clinical sequencing: {len(timing_issues)} action(s) were performed before completing prerequisite history/examination."
+            )
 
-        return strengths[:4], improvements[:4]
+        return strengths[:4], improvements[:6]
 
     async def _summarize_with_llm(
         self,
@@ -1234,13 +1339,15 @@ class AIEvaluatorService:
         diagnosis_eval: DiagnosisEvaluation,
         strengths: list[str],
         improvements: list[str],
+        coverage: dict[str, tuple[int, int]] | None = None,
     ) -> str | None:
         messages = [
             {
                 "role": "system",
                 "content": (
                     "Write a concise 2-3 sentence pediatric clinical debrief summary for a medical student "
-                    "based strictly on the supplied evaluation facts. Do NOT invent book titles, chapters, or page numbers."
+                    "based strictly on the supplied evaluation facts. Never contradict the counts in essential_items_done_of_total "
+                    "(do not call an area complete unless done equals total). Do NOT invent book titles, chapters, or page numbers."
                 ),
             },
             {
@@ -1254,6 +1361,9 @@ class AIEvaluatorService:
                         "submitted_diagnosis": diagnosis_eval.submitted_diagnosis,
                         "strengths": strengths,
                         "areas_for_improvement": improvements,
+                        "essential_items_done_of_total": {
+                            k: f"{d} of {t}" for k, (d, t) in (coverage or {}).items()
+                        },
                     },
                     ensure_ascii=False,
                 ),
