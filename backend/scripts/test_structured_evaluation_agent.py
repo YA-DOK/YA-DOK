@@ -33,13 +33,8 @@ from app.ai.evaluation_agent.graph import (
     build_evaluation_graph,
     completed_tools,
 )
-from app.ai.evaluation_agent.grounding import (
-    EvidenceGroundingError,
-    validate_session_grounding,
-)
 from app.ai.evaluation_agent.medical_grounding import (
     build_medical_evidence_registry,
-    validate_medical_grounding,
 )
 from app.ai.evaluation_agent.prompts import (
     EVALUATION_SYSTEM_PROMPT,
@@ -48,8 +43,14 @@ from app.ai.evaluation_agent.prompts import (
 from app.ai.evaluation_agent.provider import (
     create_evaluation_model,
 )
+from app.ai.evaluation_agent.repair import (
+    validate_or_repair_assessment,
+)
 from app.ai.evaluation_agent.rubric import (
     build_assessment_rubric,
+)
+from app.ai.evaluation_agent.scoring import (
+    calculate_clinical_score,
 )
 from app.ai.evaluation_agent.tools import (
     build_clinical_tools,
@@ -488,34 +489,29 @@ async def main():
     print("\n--- EVIDENCE GROUNDING ---")
     print("Registered medical evidence:", len(registry.records))
 
-    # Validate evidence before accepting the assessment.
-    try:
-        validate_session_grounding(
-            assessment,
-            context=context,
-            rubric=rubric,
-        )
+    # Validate or repair within the existing model budget.
+    repair_result = await validate_or_repair_assessment(
+        assessment,
+        context=context,
+        rubric=rubric,
+        registry=registry,
+        model=model,
+        remaining_model_calls=5 - result["model_calls"],
+    )
 
-        print("Session grounding: PASSED")
+    assessment = repair_result.assessment
 
-        validate_medical_grounding(
-            assessment,
-            registry=registry,
-        )
+    total_model_calls = (
+        result["model_calls"]
+        + repair_result.repair_attempts
+    )
 
-        print("Medical grounding: PASSED")
+    assert repair_result.repair_attempts <= 1
+    assert total_model_calls <= 5
 
-    except EvidenceGroundingError as exc:
-        for issue in exc.issues:
-            print(
-                issue.code,
-                "|",
-                issue.location,
-                "|",
-                issue.message,
-            )
-
-        raise
+    print("Repair attempts:", repair_result.repair_attempts)
+    print("Session grounding: PASSED")
+    print("Medical grounding: PASSED")
 
     cited_ids = {
         evidence_id
@@ -536,6 +532,25 @@ async def main():
         print("Claim:", record.claim)
         print("Verdict:", record.verdict)
         print("Source:", record.source_title)
+
+    # Scoring is allowed only after grounding validation.
+    scoring_result = calculate_clinical_score(
+        assessment,
+        rubric=rubric,
+    )
+
+    # This synthetic case is not clinically approved.
+    assert scoring_result.overall.status == "unavailable"
+    assert scoring_result.overall.score_percent is None
+    assert not scoring_result.official_score_available
+
+    assert all(
+        not item.included
+        for item in scoring_result.criteria
+    )
+
+    print("\n--- DETERMINISTIC SCORING ---")
+    print(scoring_result.model_dump_json(indent=2))
 
     elapsed = time.perf_counter() - started
 
@@ -561,7 +576,12 @@ async def main():
     print("Identity validation: PASSED")
     print("Criterion validation: PASSED")
     print("Evidence reference grounding: PASSED")
-    print("Numeric scoring: DISABLED")
+    print("Scoring engine: PASSED")
+    print("Unapproved case protection: PASSED")
+    print(
+        "Official score available:",
+        scoring_result.official_score_available,
+    )
 
     print("\n--- EXECUTION SUMMARY ---")
     print("Clinical tools completed:", 5)
@@ -570,6 +590,8 @@ async def main():
     print("Successful evidence reviews:", len(reviewed_results))
     print("Supported evidence references:", supported_count)
     print("Agent model calls:", result["model_calls"])
+    print("Repair model calls:", repair_result.repair_attempts)
+    print("Total agent and repair calls:", total_model_calls)
     print(f"Total execution time: {elapsed:.2f}s")
     print("Database writes: 0")
 
