@@ -30,6 +30,8 @@ from app.ai.rag.models import RetrievedEvidence
 from app.ai.rag.retriever import KnowledgeRetriever, get_retriever
 from app.simulation.engine import SimulationEvent, SimulationSession
 
+from .history_topics import items_asked_by_question
+
 _EMERGENCY_KEYWORDS = (
     "lethargic",
     "unconscious",
@@ -145,7 +147,7 @@ def _tokens(value: str) -> set[str]:
 
 
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
-EVALUATOR_VERSION = "2026.12.18-phase1"
+EVALUATOR_VERSION = "2026.12.18-phase1b"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -574,6 +576,14 @@ class AIEvaluatorService:
                     iid for iid in (history_item_id(fid) for fid in fact_ids)
                     if iid in indexed["history_by_id"]
                 ))
+                # The question itself is the skill: credit items whose topic the
+                # student named (Arabic, English or mixed), even if the patient's
+                # answer cited a different fact or none.
+                if intent not in ("examination_request", "investigation_request",
+                                  "diagnosis_attempt", "management_attempt"):
+                    for iid in items_asked_by_question(q_text, indexed["history_by_id"]):
+                        if iid not in item_ids:
+                            item_ids.append(iid)
                 matched_items = [indexed["history_by_id"][iid] for iid in item_ids]
                 covered_history_ids.update(item_ids)
 
@@ -916,7 +926,8 @@ class AIEvaluatorService:
             references=diag_refs,
         )
 
-        breakdown, overall_score = self._compute_scores(evaluated_actions, missed)
+        coverage = _essential_coverage(indexed, covered_history_ids, missed)
+        breakdown, overall_score = self._compute_scores(evaluated_actions, missed, coverage)
         band = (
             "Exemplary Clinical Performance"
             if overall_score >= 85
@@ -926,7 +937,6 @@ class AIEvaluatorService:
             if overall_score >= 50
             else "Unsatisfactory — Critical Gaps Identified"
         )
-        coverage = _essential_coverage(indexed, covered_history_ids, missed)
         strengths, improvements = self._build_takeaways(
             evaluated_actions, missed, diagnosis_eval, coverage
         )
@@ -1211,6 +1221,7 @@ class AIEvaluatorService:
         self,
         actions: list[EvaluatedAction],
         missed: list[MissedExpectedAction],
+        coverage: dict[str, tuple[int, int]] | None = None,
     ) -> tuple[list[CategoryBreakdown], float]:
         weights: dict[PriorityLevel, float] = {
             "critical": 4.0,
@@ -1237,14 +1248,26 @@ class AIEvaluatorService:
                 continue
             cat_earned = 0.0
             cat_possible = 0.0
-            for a in cat_actions:
-                if a.evaluation_status == "not_applicable":
-                    continue
-                w = weights[a.priority_level]
-                cat_earned += w * status_credit[a.evaluation_status]
-                cat_possible += w
-            for m in cat_missed:
-                cat_possible += weights[m.priority_level]
+            hist_cov = (coverage or {}).get("history_taking") if cat == "history_taking" else None
+            if hist_cov is not None:
+                # History is scored per essential item, not per question, so asking
+                # the same thing twice neither inflates nor dilutes the score.
+                # Questions about clearly unindicated topics still cost credit.
+                done, total = hist_cov
+                w = weights["high"]
+                cat_earned = w * done
+                cat_possible = w * total + sum(
+                    weights["low"] for a in cat_actions if a.evaluation_status == "unnecessary"
+                )
+            else:
+                for a in cat_actions:
+                    if a.evaluation_status == "not_applicable":
+                        continue
+                    w = weights[a.priority_level]
+                    cat_earned += w * status_credit[a.evaluation_status]
+                    cat_possible += w
+                for m in cat_missed:
+                    cat_possible += weights[m.priority_level]
 
             earned += cat_earned
             possible += cat_possible
@@ -1261,6 +1284,8 @@ class AIEvaluatorService:
                     not_approved_count=sum(1 for a in cat_actions if a.evaluation_status == "not_approved"),
                     unnecessary_count=sum(1 for a in cat_actions if a.evaluation_status == "unnecessary"),
                     missed_essential_count=len(cat_missed),
+                    essential_done=(coverage or {}).get(cat, (None, None))[0],
+                    essential_total=(coverage or {}).get(cat, (None, None))[1],
                     score_percent=pct,
                 )
             )

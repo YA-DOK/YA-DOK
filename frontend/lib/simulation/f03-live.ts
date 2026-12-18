@@ -258,6 +258,9 @@ export type CategoryBreakdown = {
   not_approved_count: number;
   unnecessary_count: number;
   missed_essential_count: number;
+  /** Essential blueprint items covered / required (same numbers as the summary). */
+  essential_done?: number | null;
+  essential_total?: number | null;
   score_percent: number;
 };
 

@@ -94,3 +94,63 @@ def test_wrong_diagnosis_and_unneeded_test_still_caught(report):
 
 def test_report_carries_evaluator_version(report):
     assert report.evaluator_version == EVALUATOR_VERSION
+
+
+# --- Second local run (after the first patch): mixed Arabic/English history -------
+
+MIXED = Path(__file__).parent / "fixtures" / "evaluator" / "syn_ped_resp_001_mixed_session.json"
+
+
+def load_mixed(extra_events: list[dict] | None = None) -> tuple[SimulationSession, dict]:
+    bp = json.loads(FIXTURE.read_text(encoding="utf-8"))["blueprint"]
+    fx = json.loads(MIXED.read_text(encoding="utf-8"))
+    session = SimulationSession(
+        case_data=bp, diagnosis=fx["diagnosis"], treatment_plan=fx["treatment_plan"], is_completed=True,
+    )
+    events = fx["events"][:7] + (extra_events or []) + fx["events"][7:]
+    for e in events:
+        session.events.append(SimulationEvent(
+            event_type=e["type"], phase=SimulationPhase(e["phase"]),
+            details=e["details"], timestamp=datetime.fromisoformat(e["ts"]),
+        ))
+    return session, bp
+
+
+def evaluate(session, bp):
+    return asyncio.run(AIEvaluatorService(retriever=NoEvidence()).evaluate_session(session, full_blueprint=bp))
+
+
+@pytest.fixture(scope="module")
+def mixed_report():
+    return evaluate(*load_mixed())
+
+
+def test_mixed_language_fever_question_counts_for_fever(mixed_report):
+    missed = sorted(m.item_id for m in mixed_report.missed_critical_and_high_actions)
+    assert "fever" not in missed
+    assert missed == ["allergies", "breathing_difficulty", "cough"]
+
+
+def test_card_and_summary_use_the_same_history_count(mixed_report):
+    history = next(b for b in mixed_report.category_breakdown if b.category == "history_taking")
+    assert (history.essential_done, history.essential_total) == (3, 6)
+    assert history.missed_essential_count == history.essential_total - history.essential_done
+    assert history.score_percent == 50.0
+    assert "history 3/6" in mixed_report.summary_feedback
+    assert any(s.startswith("Missed 3 of 6 essential history items") for s in mixed_report.areas_for_improvement)
+
+
+def test_repeating_a_question_does_not_change_the_history_score(mixed_report):
+    repeat = [
+        {"type": "patient_question", "phase": "introduction", "ts": "2026-12-18T13:22:40+00:00",
+         "details": {"question": "What brings you here today?"}},
+        {"type": "patient_response", "phase": "introduction", "ts": "2026-12-18T13:22:40+00:00",
+         "details": {"intent": "history_question", "answerability": "answered",
+                     "fact_ids": ["chief_complaint__0"], "response": "Fever and cough."}},
+    ] * 3
+    repeated = evaluate(*load_mixed(repeat))
+    def hist(r):
+        return next(b for b in r.category_breakdown if b.category == "history_taking")
+    assert hist(repeated).score_percent == hist(mixed_report).score_percent
+    assert (hist(repeated).essential_done, hist(repeated).essential_total) == (3, 6)
+    assert repeated.overall_score_percent == mixed_report.overall_score_percent

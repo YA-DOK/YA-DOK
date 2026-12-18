@@ -88,6 +88,9 @@ class CategoryBreakdown(BaseModel):
     not_approved_count: int = 0
     unnecessary_count: int = 0
     missed_essential_count: int = 0
+    # Essential blueprint items covered / required; the same numbers the summary uses.
+    essential_done: int | None = None
+    essential_total: int | None = None
     score_percent: float = 0.0
 
 

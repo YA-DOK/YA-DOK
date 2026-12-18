@@ -316,10 +316,18 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                 <span>{cat.label}</span>
                 <span style={{ color: "#91ead1" }}>{cat.score_percent.toFixed(0)}%</span>
               </div>
+              {cat.essential_total != null && cat.essential_done != null ? (
+                <div style={{ fontSize: 10.5, color: "#e3f2ea", marginTop: 4, fontWeight: 600 }}>
+                  Essential items: {cat.essential_done} / {cat.essential_total}
+                  {cat.missed_essential_count > 0 ? ` · Missed: ${cat.missed_essential_count}` : ""}
+                </div>
+              ) : null}
               <div style={{ fontSize: 10.5, color: "#bfd4c8", marginTop: 4 }}>
-                ✓ {cat.approved_count} · ~ {cat.partially_approved_count} · ✕{" "}
-                {cat.not_approved_count + cat.unnecessary_count}
-                {cat.missed_essential_count > 0 ? ` · Missed: ${cat.missed_essential_count}` : ""}
+                {cat.essential_total != null ? "Actions: " : ""}✓ {cat.approved_count} · ~{" "}
+                {cat.partially_approved_count} · ✕ {cat.not_approved_count + cat.unnecessary_count}
+                {cat.essential_total == null && cat.missed_essential_count > 0
+                  ? ` · Missed: ${cat.missed_essential_count}`
+                  : ""}
               </div>
             </button>
           ))}
