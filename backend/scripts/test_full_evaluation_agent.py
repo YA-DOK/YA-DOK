@@ -1,0 +1,362 @@
+
+"""Live integration test for the complete evaluation agent."""
+
+import asyncio
+import json
+import os
+import time
+
+os.environ["LANGSMITH_TRACING"] = "false"
+os.environ["LANGCHAIN_TRACING_V2"] = "false"
+
+from langchain_core.messages import (
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
+
+from app.ai.evaluation_agent.config import (
+    evaluation_agent_settings,
+)
+from app.ai.evaluation_agent.context import (
+    build_evaluation_context,
+)
+from app.ai.evaluation_agent.evidence_tool import (
+    build_medical_evidence_tool,
+)
+from app.ai.evaluation_agent.graph import (
+    REQUIRED_CLINICAL_TOOLS,
+    build_evaluation_graph,
+    completed_tools,
+)
+from app.ai.evaluation_agent.prompts import (
+    EVALUATION_SYSTEM_PROMPT,
+    EVALUATION_USER_PROMPT,
+)
+from app.ai.evaluation_agent.provider import (
+    create_evaluation_model,
+)
+from app.ai.evaluation_agent.tools import (
+    build_clinical_tools,
+)
+from app.ai.llm.openrouter import OpenRouterProvider
+from app.ai.rag_v2.verification import (
+    ClinicalEvidenceVerifier,
+)
+from app.simulation.engine import (
+    ask_patient,
+    complete_session,
+    create_session,
+    submit_diagnosis_and_plan,
+)
+
+
+def make_session():
+    """Create a fictional completed clinical encounter."""
+
+    session = create_session(
+        {
+            "case_id": "INTEGRATION-PED-001",
+            "patient_name": "Synthetic patient",
+        }
+    )
+
+    ask_patient(
+        session,
+        "When did the fever start?",
+        responder=lambda **kwargs: "Three days ago.",
+    )
+
+    session.record_event(
+        "examination_requested",
+        {
+            "name": "Temperature",
+            "available": True,
+            "status": "completed",
+            "result": {
+                "value": 38.7,
+                "unit": "C",
+            },
+            "repeated": False,
+            "kind": "examination",
+        },
+    )
+
+    session.record_event(
+        "investigation_requested",
+        {
+            "name": "Chest X-ray",
+            "available": False,
+            "status": "unavailable",
+            "result": None,
+            "repeated": False,
+            "kind": "imaging",
+        },
+    )
+
+    submit_diagnosis_and_plan(
+        session,
+        diagnosis="Pneumonia",
+        treatment_plan="",
+    )
+
+    complete_session(session)
+
+    return session
+
+
+def make_blueprint():
+    """Create minimal fictional case ground truth."""
+
+    return {
+        "ground_truth": {
+            "final_diagnosis": {
+                "label": "Pneumonia",
+            }
+        },
+        "educational_content": {},
+    }
+
+
+async def main():
+    started = time.perf_counter()
+
+    print("=" * 65)
+    print("YA-DOK FULL EVALUATION AGENT INTEGRATION TEST")
+    print("=" * 65)
+
+    # Build an isolated synthetic evaluation context.
+    session = make_session()
+
+    context = build_evaluation_context(
+        session,
+        make_blueprint(),
+    )
+
+    print("\n--- SESSION CONTEXT ---")
+    print("Simulation ID:", context.simulation_id)
+    print("Case ID:", context.case_id)
+    print("Conversation messages:", len(context.conversation))
+    print("Timeline events:", len(context.timeline))
+    print("Examinations:", len(context.examinations))
+    print("Investigations:", len(context.investigations))
+    print("Submitted diagnosis:", context.diagnosis)
+    print("Management plan:", bool(context.treatment_plan))
+
+    # Create the real clinical tools.
+    clinical_tools = build_clinical_tools(context)
+
+    # Create the real medical evidence verification tool.
+    verifier = ClinicalEvidenceVerifier(
+        OpenRouterProvider()
+    )
+
+    evidence_tool = build_medical_evidence_tool(
+        verifier,
+        patient_age_years=1.5,
+        max_calls=4,
+    )
+
+    tools = [
+        *clinical_tools,
+        evidence_tool,
+    ]
+
+    assert len(tools) == 6
+
+    print("\n--- REGISTERED TOOLS ---")
+
+    for item in tools:
+        print("-", item.name)
+
+    model = create_evaluation_model()
+
+    # Require the evidence tool in this integration test.
+    # Production evaluations will use it when appropriate.
+    required_tools = (
+        REQUIRED_CLINICAL_TOOLS
+        | frozenset({"search_medical_evidence"})
+    )
+
+    graph = build_evaluation_graph(
+        model=model,
+        tools=tools,
+        required_tools=required_tools,
+        max_model_calls=5,
+    )
+
+    print("\n--- AGENT EXECUTION ---")
+    print("Model:", model.model_name)
+    print("Maximum model calls: 5")
+    print("Maximum evidence calls: 4")
+    print("Running evaluation...", flush=True)
+
+    result = await graph.ainvoke(
+        {
+            "simulation_id": context.simulation_id,
+            "case_id": context.case_id,
+            "model_calls": 0,
+            "messages": [
+                SystemMessage(
+                    content=EVALUATION_SYSTEM_PROMPT
+                ),
+                HumanMessage(
+                    content=(
+                        EVALUATION_USER_PROMPT
+                        + "\n\n"
+                        "This is a fictional integration test. "
+                        "The synthetic patient is 1.5 years old. "
+                        "You must use search_medical_evidence "
+                        "at least once to investigate the "
+                        "importance of respiratory assessment "
+                        "in suspected pediatric pneumonia. "
+                        "Do not invent missing findings."
+                    )
+                ),
+            ],
+        },
+        config={
+            "recursion_limit": (
+                evaluation_agent_settings.recursion_limit
+            ),
+        },
+    )
+
+    # Validate graph completion.
+    successful_tools = completed_tools(result)
+
+    missing = required_tools - successful_tools
+
+    assert not missing, (
+        f"Missing mandatory tools: {missing}"
+    )
+
+    assert result["simulation_id"] == context.simulation_id
+    assert result["case_id"] == context.case_id
+    assert 2 <= result["model_calls"] <= 5
+
+    final_message = result["messages"][-1]
+
+    assert final_message.type == "ai"
+    assert not final_message.tool_calls
+    assert final_message.content
+
+    # Inspect actual evidence tool results.
+    evidence_results = []
+
+    print("\n--- TOOL EXECUTION TRACE ---")
+
+    for message in result["messages"]:
+        if not isinstance(message, ToolMessage):
+            continue
+
+        print(
+            f"[TOOL] {message.name} "
+            f"| status={message.status}"
+        )
+
+        if message.name != "search_medical_evidence":
+            continue
+
+        payload = json.loads(message.content)
+
+        evidence_results.append(payload)
+
+        print(
+            "  Evidence status:",
+            payload.get("status"),
+        )
+
+        print(
+            "  Candidates reviewed:",
+            payload.get("candidates_reviewed", 0),
+        )
+
+        print(
+            "  Remaining calls:",
+            payload.get("remaining_calls"),
+        )
+
+        for evidence in payload.get(
+            "supported_evidence", []
+        ):
+            print(
+                "  Verified source:",
+                evidence["source_title"],
+            )
+
+            print(
+                "  Chunk ID:",
+                evidence["chunk_id"],
+            )
+
+            print(
+                "  Pages:",
+                evidence["page_start"],
+                "-",
+                evidence["page_end"],
+            )
+
+            print(
+                "  Quote:",
+                evidence["quote"],
+            )
+
+    assert evidence_results, (
+        "Medical evidence tool was not executed."
+    )
+
+    valid_statuses = {
+        "supported",
+        "insufficient_evidence",
+        "contradicted",
+        "conflicting_evidence",
+    }
+
+    reviewed_results = [
+        item
+        for item in evidence_results
+        if item.get("status") in valid_statuses
+        and item.get("candidates_reviewed", 0) > 0
+    ]
+
+    assert reviewed_results, (
+        "No medical evidence candidates were "
+        "successfully retrieved and verified."
+    )
+
+    evidence_attempts = [
+        item
+        for item in evidence_results
+        if item.get("status") != "budget_exhausted"
+    ]
+
+    assert len(evidence_attempts) <= 4
+
+    supported_count = sum(
+        len(item.get("supported_evidence", []))
+        for item in evidence_results
+    )
+
+    elapsed = time.perf_counter() - started
+
+    print("\n--- FINAL CLINICAL ASSESSMENT ---")
+    print(final_message.content)
+
+    print("\n--- EXECUTION SUMMARY ---")
+    print("Clinical tools completed:", 5)
+    print("Evidence tool invocations:", len(evidence_results))
+    print("Evidence attempts:", len(evidence_attempts))
+    print("Successful evidence reviews:", len(reviewed_results))
+    print("Supported evidence references:", supported_count)
+    print("Agent model calls:", result["model_calls"])
+    print(f"Total execution time: {elapsed:.2f}s")
+    print("Database writes: 0")
+
+    print("\n" + "=" * 65)
+    print("FULL EVALUATION AGENT INTEGRATION TEST PASSED")
+    print("=" * 65)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
