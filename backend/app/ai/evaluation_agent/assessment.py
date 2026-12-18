@@ -1,4 +1,4 @@
-﻿"""Structured output handling for the clinical evaluation agent."""
+"""Structured output handling for the clinical evaluation agent."""
 
 import json
 from typing import Any
@@ -59,6 +59,13 @@ ASSESSMENT RULES:
 14. Use not_applicable only when a criterion genuinely
     does not apply, and explain why.
 15. Do not invent medical references or evidence IDs.
+    Use only evidence_id values returned by the medical
+    evidence tool in verified_evidence_ids.
+    Never use chunk_id as an evidence_id.
+    Cite evidence only for its original verified claim.
+    Preserve the distinction between supporting and
+    contradicting evidence. Do not treat conflicting
+    evidence as conclusive support.
 16. Treat insufficient medical evidence as uncertainty.
 17. Do not calculate numeric scores or competency bands.
 18. Keep explanations specific, concise, and educational.

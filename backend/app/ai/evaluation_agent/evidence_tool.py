@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any
+from uuid import uuid4
 
 from langchain_core.tools import BaseTool, tool
 from pydantic import ValidationError
@@ -169,6 +170,8 @@ def build_medical_evidence_tool(
                 chunk = candidate_map[item.chunk_id]
 
                 evidence = {
+                    "evidence_id": str(uuid4()),
+                    "claim": request.claim,
                     "chunk_id": chunk.chunk_id,
                     "source_title": chunk.source_title,
                     "source_type": chunk.source_type,

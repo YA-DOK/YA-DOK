@@ -33,6 +33,14 @@ from app.ai.evaluation_agent.graph import (
     build_evaluation_graph,
     completed_tools,
 )
+from app.ai.evaluation_agent.grounding import (
+    EvidenceGroundingError,
+    validate_session_grounding,
+)
+from app.ai.evaluation_agent.medical_grounding import (
+    build_medical_evidence_registry,
+    validate_medical_grounding,
+)
 from app.ai.evaluation_agent.prompts import (
     EVALUATION_SYSTEM_PROMPT,
     EVALUATION_USER_PROMPT,
@@ -399,6 +407,16 @@ async def main():
             )
 
             print(
+                "  Evidence ID:",
+                evidence["evidence_id"],
+            )
+
+            print(
+                "  Verified claim:",
+                evidence["claim"],
+            )
+
+            print(
                 "  Chunk ID:",
                 evidence["chunk_id"],
             )
@@ -451,8 +469,6 @@ async def main():
         for item in evidence_results
     )
 
-    elapsed = time.perf_counter() - started
-
     assessment = parse_structured_assessment(
         final_message.content,
         rubric=rubric,
@@ -462,6 +478,66 @@ async def main():
     assert len(assessment.criterion_assessments) == len(
         rubric.criteria
     )
+
+    # Build the registry only from this graph execution.
+    registry = build_medical_evidence_registry(
+        result["messages"],
+        simulation_id=context.simulation_id,
+    )
+
+    print("\n--- EVIDENCE GROUNDING ---")
+    print("Registered medical evidence:", len(registry.records))
+
+    # Validate evidence before accepting the assessment.
+    try:
+        validate_session_grounding(
+            assessment,
+            context=context,
+            rubric=rubric,
+        )
+
+        print("Session grounding: PASSED")
+
+        validate_medical_grounding(
+            assessment,
+            registry=registry,
+        )
+
+        print("Medical grounding: PASSED")
+
+    except EvidenceGroundingError as exc:
+        for issue in exc.issues:
+            print(
+                issue.code,
+                "|",
+                issue.location,
+                "|",
+                issue.message,
+            )
+
+        raise
+
+    cited_ids = {
+        evidence_id
+        for item in (
+            assessment.criterion_assessments
+            + assessment.additional_actions
+            + assessment.safety_concerns
+        )
+        for evidence_id in item.verified_evidence_ids
+    }
+
+    print("Cited medical evidence:", len(cited_ids))
+
+    for evidence_id in sorted(cited_ids):
+        record = registry.records[evidence_id]
+
+        print("Evidence ID:", record.evidence_id)
+        print("Claim:", record.claim)
+        print("Verdict:", record.verdict)
+        print("Source:", record.source_title)
+
+    elapsed = time.perf_counter() - started
 
     print("\n--- STRUCTURED CLINICAL ASSESSMENT ---")
     print(assessment.model_dump_json(indent=2))
@@ -484,7 +560,7 @@ async def main():
     print("Schema validation: PASSED")
     print("Identity validation: PASSED")
     print("Criterion validation: PASSED")
-    print("Evidence grounding validation: NOT IMPLEMENTED")
+    print("Evidence reference grounding: PASSED")
     print("Numeric scoring: DISABLED")
 
     print("\n--- EXECUTION SUMMARY ---")
