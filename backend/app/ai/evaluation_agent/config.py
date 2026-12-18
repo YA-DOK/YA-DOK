@@ -1,7 +1,7 @@
 
 """Configuration for the YA-DOK Clinical Evaluation Agent."""
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -44,6 +44,40 @@ class EvaluationAgentSettings(BaseSettings):
         ge=4,
         le=30,
     )
+
+
+    total_timeout_seconds: float = Field(
+        default=180.0,
+        gt=0,
+        le=600,
+    )
+
+    lease_duration_seconds: int = Field(
+        default=240,
+        gt=0,
+        le=900,
+    )
+
+    retry_after_seconds: int = Field(
+        default=5,
+        ge=1,
+        le=60,
+    )
+
+    @model_validator(mode="after")
+    def validate_execution_limits(self):
+        if self.lease_duration_seconds < self.total_timeout_seconds + 30:
+            raise ValueError(
+                "Lease duration must exceed total timeout "
+                "by at least 30 seconds."
+            )
+
+        if self.timeout_seconds > self.total_timeout_seconds:
+            raise ValueError(
+                "Provider timeout cannot exceed total timeout."
+            )
+
+        return self
 
 
 evaluation_agent_settings = EvaluationAgentSettings()

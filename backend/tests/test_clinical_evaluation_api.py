@@ -1,5 +1,6 @@
-﻿from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from contextlib import contextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, create_autospec
 from uuid import uuid4
 
 import pytest
@@ -7,10 +8,16 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from test_evaluation_report import report_inputs as report_fixture  # noqa: F401
 
+from app.ai.evaluation_agent import execution
 from app.ai.evaluation_agent.case_verification import (
     EvaluationCaseVerificationError,
 )
+from app.ai.evaluation_agent.execution import EvaluationTimeoutError
 from app.ai.evaluation_agent.graph import EvaluationExecutionError
+from app.ai.evaluation_agent.lease_manager import (
+    EvaluationAlreadyRunning,
+    EvaluationLeaseLost,
+)
 from app.ai.evaluation_agent.report_builder import (
     build_final_evaluation_report,
 )
@@ -43,7 +50,27 @@ def sample(monkeypatch, report_fixture):  # noqa: F811
 
     db_factory = MagicMock()
     read_db = db_factory.return_value.__enter__.return_value
-    write_db = db_factory.begin.return_value.__enter__.return_value
+    write_db = MagicMock(name="write_db")
+
+    transactions = []
+
+    @contextmanager
+    def begin_transaction():
+        db = read_db if not transactions else write_db
+
+        transaction = SimpleNamespace(
+            db=db,
+            closed=False,
+        )
+
+        transactions.append(transaction)
+
+        try:
+            yield db
+        finally:
+            transaction.closed = True
+
+    db_factory.begin.side_effect = begin_transaction
 
     repository = MagicMock()
     repository.return_value.get.return_value = None
@@ -65,9 +92,25 @@ def sample(monkeypatch, report_fixture):  # noqa: F811
     )
 
     monkeypatch.setattr(api, "SessionLocal", db_factory)
+
+    monkeypatch.setattr(execution, "SessionLocal", db_factory)
+    monkeypatch.setattr(
+        execution, "EvaluationRepository", repository
+    )
+
+    lease_manager = create_autospec(
+        execution.EvaluationLeaseManager,
+        spec_set=True,
+    )
+
+    monkeypatch.setattr(
+        execution, "EvaluationLeaseManager", lease_manager
+    )
+
+
     monkeypatch.setattr(api, "EvaluationRepository", repository)
-    monkeypatch.setattr(api, "load_evaluation_session", loader)
-    monkeypatch.setattr(api, "ClinicalEvaluationService", service)
+    monkeypatch.setattr(execution, "load_evaluation_session", loader)
+    monkeypatch.setattr(execution, "ClinicalEvaluationService", service)
 
     with TestClient(app) as client:
         yield SimpleNamespace(
@@ -84,6 +127,8 @@ def sample(monkeypatch, report_fixture):  # noqa: F811
             db_factory=db_factory,
             read_db=read_db,
             write_db=write_db,
+            transactions=transactions,
+            lease_manager=lease_manager,
             url=(
                 f"/api/v1/simulation/sessions/"
                 f"{session_id}/evaluation/v2"
@@ -149,13 +194,14 @@ def test_post_generates_and_persists_report(sample):
         report=sample.report,
     )
 
-    sample.db_factory.begin.assert_called_once()
+    assert sample.db_factory.begin.call_count == 2
 
 
 def test_read_transaction_closed_before_ai(sample):
     async def evaluate(*args, **kwargs):
-        sample.db_factory.return_value.__exit__.assert_called_once()
-        sample.db_factory.begin.assert_not_called()
+        assert len(sample.transactions) == 1
+        assert sample.transactions[0].closed is True
+        assert sample.db_factory.begin.call_count == 1
         return sample.report
 
     sample.service.return_value.evaluate.side_effect = evaluate
@@ -209,7 +255,7 @@ def test_agent_failure_does_not_persist(sample):
     assert "Private provider details" not in response.text
 
     sample.repo.save.assert_not_called()
-    sample.db_factory.begin.assert_not_called()
+    assert sample.db_factory.begin.call_count == 2
 
 
 def test_unexpected_error_is_sanitized(sample):
@@ -257,3 +303,81 @@ def test_post_returns_persisted_winner(sample):
 
     assert response.status_code == 200
     assert response.json() == winner.model_dump(mode="json")
+
+
+def test_active_evaluation_returns_retry_after(sample):
+    sample.lease_manager.return_value.acquire.side_effect = (
+        EvaluationAlreadyRunning("Already running")
+    )
+
+    response = sample.client.post(sample.url)
+
+    assert response.status_code == 409
+    assert int(response.headers["Retry-After"]) > 0
+
+    sample.service.assert_not_called()
+    sample.repo.save.assert_not_called()
+
+
+def test_evaluation_timeout_returns_504(sample):
+    sample.service.return_value.evaluate.side_effect = (
+        EvaluationTimeoutError("Private timeout details")
+    )
+
+    response = sample.client.post(sample.url)
+
+    assert response.status_code == 504
+    assert "Private timeout details" not in response.text
+
+    sample.repo.save.assert_not_called()
+    sample.lease_manager.return_value.release.assert_called_once()
+
+
+def test_lost_lease_returns_409(sample):
+    sample.lease_manager.return_value.assert_owned.side_effect = (
+        EvaluationLeaseLost("Private lease details")
+    )
+
+    response = sample.client.post(sample.url)
+
+    assert response.status_code == 409
+    assert "Private lease details" not in response.text
+
+    sample.repo.save.assert_not_called()
+    sample.lease_manager.return_value.release.assert_called_once()
+
+
+def test_report_recheck_prevents_duplicate_ai(sample):
+    sample.repo.get.side_effect = [
+        None,
+        sample.report,
+    ]
+
+    response = sample.client.post(sample.url)
+
+    assert response.status_code == 200
+    assert response.json() == sample.report.model_dump(mode="json")
+
+    sample.service.assert_not_called()
+    sample.repo.save.assert_not_called()
+
+    sample.lease_manager.return_value.release.assert_called_once()
+
+
+def test_successful_execution_releases_lease(sample):
+    response = sample.client.post(sample.url)
+
+    assert response.status_code == 200
+
+    lease = sample.lease_manager.return_value.acquire.return_value
+
+    sample.lease_manager.return_value.assert_owned.assert_called_once_with(
+        lease
+    )
+
+    sample.lease_manager.return_value.release.assert_called_once_with(
+        lease
+    )
+
+    assert len(sample.transactions) == 2
+    assert all(t.closed for t in sample.transactions)

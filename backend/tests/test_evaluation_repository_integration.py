@@ -1,5 +1,6 @@
 """Local PostgreSQL integration tests for evaluation persistence."""
 
+import os
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
@@ -31,6 +32,11 @@ from scripts.bootstrap_evaluation_test_db import validate_local_url
 
 @pytest.fixture
 def local_db():
+    if os.getenv("YA_DOK_RUN_LOCAL_DB_TESTS") != "1":
+        pytest.skip(
+            "Local PostgreSQL tests require explicit opt-in."
+        )
+
     validate_local_url(str(settings.database_url))
     validate_local_url(str(settings.migration_database_url))
 

@@ -25,6 +25,8 @@ if config.config_file_name is not None:
 
 from app.models.simulation_agent_evaluation import SimulationAgentEvaluationModel  # noqa: F401
 
+from app.models.simulation_evaluation_lease import SimulationEvaluationLeaseModel  # noqa: F401
+
 target_metadata = Base.metadata
 
 
