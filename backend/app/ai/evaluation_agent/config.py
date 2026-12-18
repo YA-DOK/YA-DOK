@@ -24,12 +24,12 @@ class EvaluationAgentSettings(BaseSettings):
     )
 
     max_tokens: int = Field(
-        default=2048,
+        default=8192,
         gt=0,
     )
 
     timeout_seconds: float = Field(
-        default=60.0,
+        default=120.0,
         gt=0,
     )
 
