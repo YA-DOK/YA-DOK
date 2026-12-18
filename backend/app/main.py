@@ -115,3 +115,6 @@ from app.api.routes import admin_case_sandbox, tutor_evaluator
 
 app.include_router(admin_case_sandbox.router, prefix="/api/v1")
 app.include_router(tutor_evaluator.router, prefix="/api/v1")
+
+from app.api.routes import clinical_evaluation
+app.include_router(clinical_evaluation.router, prefix="/api/v1")
