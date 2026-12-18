@@ -32,6 +32,15 @@ from app.simulation.engine import SimulationEvent, SimulationSession
 
 from .diagnosis_terms import english_diagnosis_terms, matches_synonym
 from .history_topics import items_asked_by_question, topics_in_question
+from .matrix import (
+    COMMUNICATION_ADVICE,
+    PASS_MARK,
+    communication_items,
+    critical_errors,
+    domain_scores,
+    review_flags,
+    weighted_overall,
+)
 from .references import ReferenceFinder, english_words, item_query
 
 _EMERGENCY_KEYWORDS = (
@@ -117,6 +126,7 @@ def detect_emergency_context(
 from .contracts import (
     ActionCategory,
     CategoryBreakdown,
+    CriticalError,
     DiagnosisEvaluation,
     EvaluatedAction,
     EvaluationStatus,
@@ -148,8 +158,10 @@ def _tokens(value: str) -> set[str]:
     }}
 
 
+_RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|breath", re.IGNORECASE)
+
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
-EVALUATOR_VERSION = "2026.12.18-phase2b"
+EVALUATOR_VERSION = "2026.12.18-matrix1"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -498,12 +510,19 @@ def _deterministic_summary(
     diagnosis_eval: DiagnosisEvaluation,
     coverage: dict[str, tuple[int, int]],
     management: EvaluatedAction | None,
+    critical: list[CriticalError] | None = None,
+    passed: bool | None = None,
 ) -> str:
     diag_text = {
         "approved": "correct",
         "partially_approved": "partially correct",
     }.get(diagnosis_eval.evaluation_status, "incorrect" if diagnosis_eval.submitted_diagnosis else "not submitted")
-    parts = [f"Overall clinical score: {overall_score:.1f}% ({band}).", f"Final diagnosis: {diag_text}."]
+    parts = [f"Overall clinical score: {overall_score:.1f}% ({band})."]
+    if passed is not None:
+        parts.append("Result: pass." if passed else "Result: not passed.")
+    if critical:
+        parts.append("Critical safety error: " + " ".join(c.message for c in critical))
+    parts.append(f"Final diagnosis: {diag_text}.")
     labels = {"history_taking": "history", "physical_examination": "examination",
               "laboratory_tests": "laboratory", "imaging": "imaging"}
     cov = [f"{labels[k]} {d}/{t}" for k, (d, t) in coverage.items() if k in labels]
@@ -559,7 +578,7 @@ class AIEvaluatorService:
         )
         gt = _extract_ground_truth(case_data, full_blueprint)
         indexed = _index_case_items(case_data, full_blueprint)
-        emergency, _ = detect_emergency_context(case_data, gt)
+        emergency, emergency_signals = detect_emergency_context(case_data, gt)
 
         meta = (full_blueprint or case_data).get("meta") or {}
         case_topic = " ".join(
@@ -578,6 +597,9 @@ class AIEvaluatorService:
         history_count_so_far = 0
         exam_count_so_far = 0
         covered_history_ids: set[str] = set()
+        # item id -> the student's question that first covered it (evidence line).
+        history_evidence: dict[str, str] = {}
+        student_questions: list[str] = []
         attempted_exams: set[str] = set()
         attempted_labs: set[str] = set()
         attempted_imaging: set[str] = set()
@@ -626,6 +648,9 @@ class AIEvaluatorService:
                             item_ids.append(iid)
                 matched_items = [indexed["history_by_id"][iid] for iid in item_ids]
                 covered_history_ids.update(item_ids)
+                student_questions.append(q_text)
+                for iid in item_ids:
+                    history_evidence.setdefault(iid, q_text)
 
                 # Determine priority & status for this dialogue turn
                 best_item = matched_items[0] if matched_items else None
@@ -977,7 +1002,25 @@ class AIEvaluatorService:
         )
 
         coverage = _essential_coverage(indexed, covered_history_ids, missed)
-        breakdown, overall_score = self._compute_scores(evaluated_actions, missed, coverage)
+        breakdown, _flat_score, raw_scores = self._compute_scores(evaluated_actions, missed, coverage)
+        domains = domain_scores(
+            raw=raw_scores,
+            actions=evaluated_actions,
+            missed=missed,
+            communication=communication_items(student_questions),
+            history_evidence=history_evidence,
+        )
+        overall_score = weighted_overall(domains)
+        crit = critical_errors(
+            diagnosis=diagnosis_eval,
+            missed=missed,
+            indexed=indexed,
+            emergency=emergency,
+            emergency_signals=emergency_signals,
+            respiratory_case=bool(_RESPIRATORY.search(f"{case_topic} {' '.join(gt.get('diagnosis_terms', []))}")),
+        )
+        passed = not crit and overall_score >= PASS_MARK
+        flags = review_flags(gt, full_blueprint or case_data)
         band = (
             "Exemplary Clinical Performance"
             if overall_score >= 85
@@ -990,7 +1033,20 @@ class AIEvaluatorService:
         strengths, improvements = self._build_takeaways(
             evaluated_actions, missed, diagnosis_eval, coverage
         )
+        # Safety errors come first; the list is capped at 6 like before.
+        improvements = [c.message for c in crit] + [
+            i for i in improvements if not any(i.startswith(c.message[:20]) for c in crit)
+        ]
+        improvements = improvements[:6]
+        comm = next(d for d in domains if d.domain == "communication")
+        if comm.items and all(i.done for i in comm.items):
+            strengths.append("Opened the encounter well: greeted the caregiver, asked an open question and confirmed the child's identity.")
+        elif comm.items and len(improvements) < 6:
+            missing = [COMMUNICATION_ADVICE[i.item_id] for i in comm.items if not i.done]
+            improvements.append("Communication: " + "; ".join(missing) + ".")
         summary = _deterministic_summary(
+            critical=crit,
+            passed=passed,
             overall_score=overall_score,
             band=band,
             diagnosis_eval=diagnosis_eval,
@@ -1007,6 +1063,8 @@ class AIEvaluatorService:
                 strengths=strengths,
                 improvements=improvements,
                 coverage=coverage,
+                critical=[c.message for c in crit],
+                passed=passed,
             )
             if llm_summary:
                 summary = llm_summary
@@ -1040,6 +1098,11 @@ class AIEvaluatorService:
             missed_critical_and_high_actions=missed,
             rag_sources_used=sources_used,
             evaluator_version=EVALUATOR_VERSION,
+            domain_scores=domains,
+            critical_errors=crit,
+            passed=passed,
+            pass_mark_percent=PASS_MARK,
+            review_flags=flags,
         )
 
     def _evaluate_management_action(
@@ -1279,7 +1342,8 @@ class AIEvaluatorService:
         actions: list[EvaluatedAction],
         missed: list[MissedExpectedAction],
         coverage: dict[str, tuple[int, int]] | None = None,
-    ) -> tuple[list[CategoryBreakdown], float]:
+    ) -> tuple[list[CategoryBreakdown], float, dict[str, tuple[float, float]]]:
+        """Per-category breakdown, the legacy flat score, and earned/possible per category."""
         weights: dict[PriorityLevel, float] = {
             "critical": 4.0,
             "high": 3.0,
@@ -1297,6 +1361,7 @@ class AIEvaluatorService:
         earned = 0.0
         possible = 0.0
         breakdown: list[CategoryBreakdown] = []
+        raw: dict[str, tuple[float, float]] = {}
 
         for cat, label in CATEGORY_LABELS.items():
             cat_actions = [a for a in actions if a.action_category == cat]
@@ -1328,6 +1393,7 @@ class AIEvaluatorService:
 
             earned += cat_earned
             possible += cat_possible
+            raw[cat] = (cat_earned, cat_possible)
             pct = round((cat_earned / cat_possible) * 100.0, 1) if cat_possible > 0 else 100.0
             breakdown.append(
                 CategoryBreakdown(
@@ -1348,7 +1414,7 @@ class AIEvaluatorService:
             )
 
         overall = round((earned / possible) * 100.0, 1) if possible > 0 else 0.0
-        return breakdown, overall
+        return breakdown, overall, raw
 
     def _build_takeaways(
         self,
@@ -1422,6 +1488,8 @@ class AIEvaluatorService:
         strengths: list[str],
         improvements: list[str],
         coverage: dict[str, tuple[int, int]] | None = None,
+        critical: list[str] | None = None,
+        passed: bool | None = None,
     ) -> str | None:
         messages = [
             {
@@ -1429,7 +1497,7 @@ class AIEvaluatorService:
                 "content": (
                     "Write a concise 2-3 sentence pediatric clinical debrief summary for a medical student "
                     "based strictly on the supplied evaluation facts. Never contradict the counts in essential_items_done_of_total "
-                    "(do not call an area complete unless done equals total). Do NOT invent book titles, chapters, or page numbers."
+                    "(do not call an area complete unless done equals total). If critical_safety_errors is not empty, mention it first. Do NOT invent book titles, chapters, or page numbers."
                 ),
             },
             {
@@ -1443,6 +1511,8 @@ class AIEvaluatorService:
                         "submitted_diagnosis": diagnosis_eval.submitted_diagnosis,
                         "strengths": strengths,
                         "areas_for_improvement": improvements,
+                        "passed": passed,
+                        "critical_safety_errors": critical or [],
                         "essential_items_done_of_total": {
                             k: f"{d} of {t}" for k, (d, t) in (coverage or {}).items()
                         },
