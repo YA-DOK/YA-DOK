@@ -1,0 +1,234 @@
+"""Repair OCR'd knowledge chunks in place: chapters, sections and broken words.
+
+The textbook "Clinical Cases in Paediatrics" was OCR'd from a scan.  The
+page-range chapter table used at ingestion missed several chapters (pages 12-18
+are Pneumonia, not Bronchial Asthma) and its section labels drift.  The OCR
+also splits words across lines ("pneumo / nia") and keeps scan debris lines.
+
+This module fixes the stored JSONL without the original scan:
+
+* chapters come from a table curated by reading every chunk against the book's
+  table of contents (``chapter_confidence="curated"``);
+* sections are re-derived from the headings found inside the text;
+* a word split across a line break or a space is joined only when the joined
+  word occurs elsewhere in the corpus and at least one half does not stand on
+  its own (vocabulary check, no guessing);
+* debris lines with no recognisable word are dropped;
+* each chunk gets a ``quality`` score (share of recognisable words) that the
+  retriever uses to prefer clean passages.
+
+Run once after (re)building the source:
+    python -m app.ai.rag.repair            # rewrites data/knowledge/*.chunks.jsonl
+Running it again is safe: text, chapters and sections stay the same and only
+the quality scores may move by a point.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+from collections import Counter
+from pathlib import Path
+
+from .models import KnowledgeChunk
+from .retriever import load_chunks, write_chunks
+
+TEXTBOOK_ID = "clinical-cases-paediatrics"
+
+# (first chunk number, chapter).  Read against the table of contents in chunk
+# 0001; a chunk that starts with the previous chapter's one-line diagnosis and
+# then opens the next chapter belongs to the next chapter.
+CURATED_CHAPTERS: dict[str, list[tuple[int, str | None]]] = {
+    TEXTBOOK_ID: [
+        (1, None),  # cover and table of contents
+        (2, "Bronchial Asthma"),
+        (16, "Pneumonia and Empyema"),
+        (25, "Rheumatic Fever and Rheumatic Heart Disease"),
+        (34, "Rheumatic Chorea"),
+        (39, "Congenital Acyanotic Heart Disease (VSD, PDA, ASD)"),
+        (48, "Fallot's Tetralogy"),
+        (52, "Protein Energy Malnutrition"),
+        (63, "Rickets"),
+        (72, "Diarrhoea and Dehydration"),
+        (81, "Acute Glomerulonephritis"),
+        (89, "Nephrotic Syndrome"),
+        (96, "Thalassemia"),
+        (104, "Acute Hemolytic Anemia (G6PD Deficiency)"),
+        (108, "Purpura (ITP, Henoch-Schonlein, Acute Leukemia)"),
+        (119, "Down's Syndrome"),
+        (126, "Cretinism (Congenital Hypothyroidism)"),
+        (130, "Poliomyelitis"),
+        (136, "Cerebral Palsy"),
+    ]
+}
+
+_SECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("Introduction", re.compile(r"^\W*introduct", re.IGNORECASE)),
+    ("History taking", re.compile(r"^\W*(?:[ivxl1]+\W+)?(?:\w{0,4}\W*)?history\s*tak", re.IGNORECASE)),
+    ("Physical examination", re.compile(r"^\W*(?:[ivxl1]+\W+)?(?:clinical\s+)?examination\b", re.IGNORECASE)),
+    ("Investigations", re.compile(r"^\W*(?:[ivxl1]+\W+)?investigations?\b", re.IGNORECASE)),
+    ("Diagnosis", re.compile(r"^\W*diagnosis\W*$", re.IGNORECASE)),
+    ("Complications", re.compile(r"^\W*(?:\d+\W+)?complications?\b", re.IGNORECASE)),
+    ("Treatment and management", re.compile(r"^\W*(?:\d+\W+)?(?:treatment|management)\b", re.IGNORECASE)),
+]
+
+_WORD = re.compile(r"[A-Za-z]+")
+_LINE_BREAK_SPLIT = re.compile(r"([A-Za-z]{2,})(-?)\n([a-z]{2,})")
+_SPACE_SPLIT = re.compile(r"\b([A-Za-z]{2,}) ([a-z]{2,})\b")
+
+
+def build_vocabulary(chunks: list[KnowledgeChunk]) -> Counter[str]:
+    vocab: Counter[str] = Counter()
+    for chunk in chunks:
+        # Born-digital text is trustworthy: weight it so its spellings dominate.
+        weight = 1 if chunk.ocr else 3
+        for word in _WORD.findall(chunk.text):
+            vocab[word.lower()] += weight
+    return vocab
+
+
+def _should_join(left: str, right: str, vocab: Counter[str], *, hyphen: bool = False) -> bool:
+    joined = (left + right).lower()
+    if len(joined) < 6 or vocab[joined] < 2:
+        return False
+    if hyphen:
+        return True
+    weakest = min(vocab[left.lower()], vocab[right.lower()])
+    return weakest * 2 <= vocab[joined]
+
+
+def join_broken_words(text: str, vocab: Counter[str]) -> str:
+    def across_lines(match: re.Match[str]) -> str:
+        left, hyphen, right = match.group(1), match.group(2), match.group(3)
+        if _should_join(left, right, vocab, hyphen=bool(hyphen)):
+            return left + right
+        return match.group(0)
+
+    def within_line(match: re.Match[str]) -> str:
+        left, right = match.group(1), match.group(2)
+        if _should_join(left, right, vocab):
+            return left + right
+        return match.group(0)
+
+    text = _LINE_BREAK_SPLIT.sub(across_lines, text)
+    return _SPACE_SPLIT.sub(within_line, text)
+
+
+def _known(word: str, vocab: Counter[str]) -> bool:
+    return len(word) >= 3 and vocab[word.lower()] >= 3
+
+
+def is_debris(line: str, vocab: Counter[str]) -> bool:
+    """Scan debris such as "a | I!" or "Ul": no number, no word of four letters
+    or more, and no short word that the corpus uses often ("Ask for :" stays)."""
+    stripped = line.strip()
+    if not stripped or re.search(r"[A-Za-z]{4,}|\d", stripped):
+        return False
+    return not any(vocab[w.lower()] >= 5 for w in _WORD.findall(stripped) if len(w) >= 2)
+
+
+def drop_debris_lines(text: str, vocab: Counter[str]) -> str:
+    return "\n".join(line for line in text.split("\n") if not is_debris(line, vocab)).strip()
+
+
+def text_quality(text: str, vocab: Counter[str]) -> float:
+    words = [w for w in _WORD.findall(text) if len(w) >= 3]
+    if not words:
+        return 0.0
+    return round(sum(_known(w, vocab) for w in words) / len(words), 3)
+
+
+def _chunk_number(chunk: KnowledgeChunk) -> int:
+    tail = chunk.chunk_id.rsplit(":", 1)[-1]
+    return int(tail) if tail.isdigit() else 0
+
+
+def curated_chapter(source_id: str, number: int) -> str | None:
+    table = CURATED_CHAPTERS.get(source_id) or []
+    chapter: str | None = None
+    for first, title in table:
+        if number >= first:
+            chapter = title
+    return chapter
+
+
+def _headings(text: str) -> list[str]:
+    found = []
+    for line in text.split("\n")[:400]:
+        for name, pattern in _SECTION_PATTERNS:
+            if pattern.search(line.strip()):
+                found.append(name)
+                break
+    return found
+
+
+def repair_chunks(chunks: list[KnowledgeChunk], *, max_passes: int = 5) -> list[KnowledgeChunk]:
+    """Repair until nothing changes: a join can reveal another ("Examina / tion")."""
+    current = chunks
+    for _ in range(max_passes):
+        repaired = _repair_once(current)
+        if [c.text for c in repaired] == [c.text for c in current]:
+            return repaired
+        current = repaired
+    return current
+
+
+def _repair_once(chunks: list[KnowledgeChunk]) -> list[KnowledgeChunk]:
+    vocab = build_vocabulary(chunks)
+    repaired: list[KnowledgeChunk] = []
+    current: dict[str, tuple[str | None, str | None]] = {}
+    for chunk in chunks:
+        if not chunk.ocr:
+            repaired.append(chunk.model_copy(update={"quality": text_quality(chunk.text, vocab)}))
+            continue
+        text = drop_debris_lines(join_broken_words(chunk.text, vocab), vocab) or chunk.text
+        update: dict[str, object] = {"text": text, "quality": text_quality(text, vocab)}
+        if chunk.source_id in CURATED_CHAPTERS:
+            chapter = curated_chapter(chunk.source_id, _chunk_number(chunk))
+            prev_chapter, prev_section = current.get(chunk.source_id, (None, None))
+            section = prev_section if chapter == prev_chapter else "Introduction"
+            headings = _headings(text)
+            # A chunk that opens with a heading is labelled by it.
+            first_line = text.split("\n", 1)[0].strip()
+            if chapter != prev_chapter:
+                # A chapter's first chunk may still open with the previous
+                # chapter's diagnosis line; label it as the new chapter's start.
+                section = "Introduction"
+            elif headings and any(p.search(first_line) for _, p in _SECTION_PATTERNS):
+                section = headings[0]
+            if chapter is None:
+                section = None
+            current[chunk.source_id] = (chapter, headings[-1] if headings else section)
+            update.update({
+                "chapter": chapter,
+                "chapter_confidence": "curated" if chapter else "unknown",
+                "section": section,
+            })
+        repaired.append(chunk.model_copy(update=update))
+    return repaired
+
+
+def repair_directory(directory: Path) -> list[Path]:
+    chunks = load_chunks(directory)
+    repaired = repair_chunks(chunks)
+    written: list[Path] = []
+    by_source: dict[str, list[KnowledgeChunk]] = {}
+    for chunk in repaired:
+        by_source.setdefault(chunk.source_id, []).append(chunk)
+    for source_id, items in by_source.items():
+        target = directory / f"{source_id}.chunks.jsonl"
+        write_chunks(target, items)
+        written.append(target)
+    return written
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    default_dir = Path(__file__).resolve().parents[4] / "data" / "knowledge"
+    parser.add_argument("--dir", default=str(default_dir))
+    args = parser.parse_args()
+    for path in repair_directory(Path(args.dir)):
+        print(f"repaired {path}")
+
+
+if __name__ == "__main__":
+    main()

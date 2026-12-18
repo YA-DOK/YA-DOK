@@ -91,7 +91,15 @@ class LocalKnowledgeRetriever:
         hits = self.index.search(terms, limit=max(limit * 6, 12))
         evidence: list[RetrievedEvidence] = []
         used_pages: set[tuple[str, int | None]] = set()
+        # Noisy OCR passages lose up to half their score so a clean passage on
+        # the same topic is cited first (quality comes from repair.py).
+        weighted = []
         for position, score, coverage in hits:
+            quality = self.index.chunks[position].quality
+            factor = 1.0 if quality is None else 0.5 + 0.5 * quality
+            weighted.append((position, score * factor, coverage))
+        weighted.sort(key=lambda item: item[1], reverse=True)
+        for position, score, coverage in weighted:
             chunk = self.index.chunks[position]
             if source_types and chunk.source_type not in source_types:
                 continue

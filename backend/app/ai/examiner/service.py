@@ -30,7 +30,8 @@ from app.ai.rag.models import RetrievedEvidence
 from app.ai.rag.retriever import KnowledgeRetriever, get_retriever
 from app.simulation.engine import SimulationEvent, SimulationSession
 
-from .history_topics import items_asked_by_question
+from .history_topics import items_asked_by_question, topics_in_question
+from .references import ReferenceFinder, english_words, item_query
 
 _EMERGENCY_KEYWORDS = (
     "lethargic",
@@ -147,7 +148,7 @@ def _tokens(value: str) -> set[str]:
 
 
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
-EVALUATOR_VERSION = "2026.12.18-phase1b"
+EVALUATOR_VERSION = "2026.12.18-phase2a"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -196,9 +197,11 @@ def _extract_ground_truth(case_data: dict[str, Any], full_blueprint: dict[str, A
 
     # Normalize across v3.2 and v4 blueprints
     diag_label: str | None = None
+    diag_terms: list[str] = []
     fd = gt.get("final_diagnosis")
     if isinstance(fd, dict):
         diag_label = fd.get("label")
+        diag_terms = [str(t) for t in fd.get("leak_terms") or [] if t]
     elif isinstance(fd, str):
         diag_label = fd
 
@@ -232,6 +235,8 @@ def _extract_ground_truth(case_data: dict[str, Any], full_blueprint: dict[str, A
 
     return {
         "final_diagnosis": diag_label,
+        # Accepted synonyms of the diagnosis (English and Arabic), from the blueprint.
+        "diagnosis_terms": list(dict.fromkeys(diag_terms)),
         "differentials": list(dict.fromkeys(x for x in differentials if x)),
         "expected_management": list(dict.fromkeys(x for x in expected_mgmt if x)),
         "severity": (gt.get("severity") or {}).get("text") if isinstance(gt.get("severity"), dict) else gt.get("severity"),
@@ -493,18 +498,17 @@ class AIEvaluatorService:
     ) -> None:
         self.retriever = retriever
         self.llm = llm
+        # Per-session state: a service instance evaluates one session at a time.
+        self._finder: ReferenceFinder | None = None
 
     def _rag(self) -> KnowledgeRetriever:
         return self.retriever if self.retriever is not None else get_retriever()
 
-    def _retrieve_for_action(self, query: str, case_topic: str) -> list[EvidenceReference]:
-        rag = self._rag()
-        hits = rag.retrieve(f"{case_topic} {query}", limit=2, min_coverage=0.30, min_score=2.8)
-        if not hits:
-            hits = rag.retrieve(query, limit=1, min_coverage=0.30, min_score=2.5)
-        if not hits and case_topic:
-            hits = rag.retrieve(case_topic, limit=1, min_coverage=0.25, min_score=2.2)
-        return _to_refs(hits)
+    def _retrieve_for_action(self, query: str, category: str) -> list[EvidenceReference]:
+        """References for one item (see references.py); [] when nothing relevant."""
+        if self._finder is None:
+            return []
+        return _to_refs(self._finder.find(query, category))
 
     async def evaluate_session(
         self,
@@ -530,6 +534,11 @@ class AIEvaluatorService:
         case_topic = " ".join(
             filter(None, [gt.get("final_diagnosis"), meta.get("short_brief"), meta.get("specialty")])
         ).strip() or "pediatric clinical evaluation"
+        self._finder = ReferenceFinder(
+            self._rag(),
+            " ".join(filter(None, [gt.get("final_diagnosis"), *gt.get("diagnosis_terms", [])])) or case_topic,
+            age_months=((full_blueprint or case_data).get("patient") or {}).get("age_months"),
+        )
 
         created_ev = next((e for e in session.events if e.event_type == "session_created"), None)
         start_ts = _utc(created_ev.timestamp) if created_ev else None
@@ -640,7 +649,15 @@ class AIEvaluatorService:
                         explanation = "Relevant clinical history question."
                     importance = "Focused caregiver history guides differential diagnosis and prevents indiscriminate testing."
 
-                refs = self._retrieve_for_action(f"history taking {q_text}", case_topic)
+                if matched_items:
+                    ref_query = " ".join(item_query(it, teaching=True) for it in matched_items[:2])
+                else:
+                    ref_query = " ".join(sorted(topics_in_question(q_text))) or english_words(q_text)
+                refs = (
+                    self._retrieve_for_action(f"history {ref_query}", "history_taking")
+                    if ref_query.strip() and intent != "other"
+                    else []
+                )
                 evaluated_actions.append(
                     EvaluatedAction(
                         action_id=ev.event_id,
@@ -714,7 +731,7 @@ class AIEvaluatorService:
                         else "Supports systematic clinical examination."
                     )
 
-                refs = self._retrieve_for_action(f"physical examination {name}", case_topic)
+                refs = self._retrieve_for_action(item_query(item, name), "physical_examination")
                 evaluated_actions.append(
                     EvaluatedAction(
                         action_id=ev.event_id,
@@ -799,7 +816,7 @@ class AIEvaluatorService:
                     if priority in ("critical", "high")
                     else "Adjunctive investigation; should always follow clinical assessment."
                 )
-                refs = self._retrieve_for_action(f"investigations {name}", case_topic)
+                refs = self._retrieve_for_action(item_query(item, name), category)
                 evaluated_actions.append(
                     EvaluatedAction(
                         action_id=ev.event_id,
@@ -914,7 +931,7 @@ class AIEvaluatorService:
             session.diagnosis, gt["final_diagnosis"], gt["differentials"]
         )
         diag_refs = self._retrieve_for_action(
-            f"diagnosis criteria differential {gt['final_diagnosis'] or case_topic}", case_topic
+            f"diagnosis {self._finder.diagnosis_words if self._finder else case_topic}", "final_diagnosis"
         )
         diagnosis_eval = DiagnosisEvaluation(
             submitted_diagnosis=session.diagnosis,
@@ -1007,7 +1024,8 @@ class AIEvaluatorService:
     ) -> EvaluatedAction:
         priority: PriorityLevel = "critical" if emergency else "high"
         refs = self._retrieve_for_action(
-            f"treatment management {' '.join(expected_management[:2])} {submitted_plan[:80]}", case_topic
+            f"treatment {self._finder.diagnosis_words if self._finder else ''} {submitted_plan[:80]}",
+            "treatments_and_management",
         )
         if not submitted_plan:
             return EvaluatedAction(
@@ -1123,7 +1141,8 @@ class AIEvaluatorService:
                 expl = f"{expl} However, reaching a diagnosis without both history and physical examination risks anchoring bias."
 
         refs = self._retrieve_for_action(
-            f"diagnosis {expected_diagnosis or submitted_diagnosis or case_topic}", case_topic
+            f"diagnosis {self._finder.diagnosis_words if self._finder else expected_diagnosis or case_topic}",
+            "final_diagnosis",
         )
         label = (
             f"Final Diagnosis: {submitted_diagnosis.strip()}"
@@ -1179,7 +1198,9 @@ class AIEvaluatorService:
                     action_category="history_taking",
                     priority_level="high",
                     clinical_rationale=rationale,
-                    references=self._retrieve_for_action(f"history {cat_label}", case_topic),
+                    references=self._retrieve_for_action(
+                        f"history {item_query(item, cat_label, teaching=True)}", "history_taking"
+                    ),
                 )
             )
 
@@ -1208,7 +1229,7 @@ class AIEvaluatorService:
                         action_category=cat,
                         priority_level=prio,
                         clinical_rationale=rationale,
-                        references=self._retrieve_for_action(label, case_topic),
+                        references=self._retrieve_for_action(item_query(item, label), cat),
                     )
                 )
 

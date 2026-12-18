@@ -26,12 +26,15 @@ class KnowledgeChunk(BaseModel):
     edition: str | None = None
     chapter: str | None = None
     # ``approximate`` when the chapter was derived from a page-range table
-    # (e.g. OCR'd books), ``exact`` when the source states it explicitly.
-    chapter_confidence: Literal["exact", "approximate", "unknown"] = "unknown"
+    # (e.g. OCR'd books), ``exact`` when the source states it explicitly,
+    # ``curated`` when a person checked each chunk against the book (see repair.py).
+    chapter_confidence: Literal["exact", "curated", "approximate", "unknown"] = "unknown"
     section: str | None = None
     page_start: int | None = Field(default=None, ge=1)
     page_end: int | None = Field(default=None, ge=1)
     ocr: bool = False
+    # Share of recognisable words (0-1) after OCR repair; ``None`` = not measured.
+    quality: float | None = Field(default=None, ge=0, le=1)
     text: str
 
 
