@@ -1,4 +1,4 @@
-﻿"""Ground medical references in actual evidence tool results."""
+"""Ground medical references in actual evidence tool results."""
 
 import json
 from collections.abc import Mapping
@@ -23,6 +23,18 @@ class MedicalEvidenceRecord:
     source_title: str
     verdict: str
     tool_call_id: str
+
+    source_type: str | None = None
+    edition: str | None = None
+    chapter: str | None = None
+    chapter_confidence: str | float | None = None
+    page_start: int | None = None
+    page_end: int | None = None
+
+    verification_explanation: str | None = None
+    applicability: str | None = None
+    source_integrity: str | None = None
+    search_status: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +123,16 @@ def build_medical_evidence_registry(
                     **fields,
                     verdict=verdict,
                     tool_call_id=message.tool_call_id,
+                    source_type=item.get("source_type"),
+                    edition=item.get("edition"),
+                    chapter=item.get("chapter"),
+                    chapter_confidence=item.get("chapter_confidence"),
+                    page_start=item.get("page_start"),
+                    page_end=item.get("page_end"),
+                    verification_explanation=item.get("explanation"),
+                    applicability=item.get("applicability"),
+                    source_integrity=item.get("source_integrity"),
+                    search_status=status,
                 )
 
     return MedicalEvidenceRegistry(

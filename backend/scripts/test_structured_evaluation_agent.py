@@ -554,6 +554,83 @@ async def main():
 
     elapsed = time.perf_counter() - started
 
+    # Assemble the final report without extra AI calls.
+    from pathlib import Path
+
+    from app.ai.evaluation_agent.report_builder import (
+        build_final_evaluation_report,
+    )
+    from app.ai.evaluation_agent.report_contracts import (
+        FinalEvaluationReport,
+        ReportExecutionMetadata,
+    )
+
+    execution = ReportExecutionMetadata(
+        model_name=model.model_name,
+        agent_model_calls=result["model_calls"],
+        repair_attempts=repair_result.repair_attempts,
+        evidence_tool_invocations=len(evidence_results),
+        execution_seconds=elapsed,
+    )
+
+    report = build_final_evaluation_report(
+        context=context,
+        rubric=rubric,
+        assessment=assessment,
+        scoring=scoring_result,
+        registry=registry,
+        execution=execution,
+    )
+
+    # Validate the assembled report.
+    assert report.simulation_id == context.simulation_id
+    assert report.case_id == context.case_id
+    assert report.case_version_id == context.case_version_id
+
+    assert len(report.criteria) == len(rubric.criteria)
+    assert report.assessment_counts.total == len(rubric.criteria)
+
+    assert report.overall == scoring_result.overall
+    assert report.overall.score_percent is None
+    assert not report.official_score_available
+
+    assert cited_ids.issubset({
+        item.evidence_id
+        for item in report.medical_references
+    })
+
+    # Validate serialization before writing the artifact.
+    report_json = report.model_dump_json(indent=2)
+
+    restored_report = FinalEvaluationReport.model_validate_json(
+        report_json
+    )
+
+    assert restored_report == report
+
+    output_path = Path("evaluation_report.json")
+
+    output_path.write_text(
+        report_json,
+        encoding="utf-8",
+    )
+
+    print("\n--- FINAL EVALUATION REPORT ---")
+    print("Report version:", report.report_version)
+    print("Evaluation ID:", report.evaluation_id)
+    print("Simulation ID:", report.simulation_id)
+    print("Total criteria:", len(report.criteria))
+    print("Missed criteria:", len(report.missed_criteria))
+    print("Diagnosis criteria:", len(report.diagnosis_criteria))
+    print("Session evidence events:", len(report.session_events))
+    print("Conversation evidence:", len(report.conversation_evidence))
+    print("Medical references:", len(report.medical_references))
+    print("Official score:", report.official_score_available)
+    print("Report construction: PASSED")
+    print("Report JSON round-trip: PASSED")
+    print("Report saved:", output_path.resolve())
+    print("Report generation AI calls: 0")
+
     print("\n--- STRUCTURED CLINICAL ASSESSMENT ---")
     print(assessment.model_dump_json(indent=2))
 
