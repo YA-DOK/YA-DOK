@@ -1,4 +1,4 @@
-﻿"""Deterministic rubric extraction from YA-DOK case blueprints."""
+"""Deterministic rubric extraction from YA-DOK case blueprints."""
 
 from app.schemas.case_blueprint import CaseBlueprintV32
 from app.schemas.case_blueprint_v4 import CaseBlueprintV40
@@ -163,7 +163,7 @@ def _build_v32(
                 ),
                 category=AssessmentCategory.MANAGEMENT,
                 mode=AssessmentMode.MANAGEMENT,
-                relevance=None,
+                relevance=case.ground_truth.expected_management_relevance.get(text),
                 title=text,
                 expected=text,
                 approved=approved,

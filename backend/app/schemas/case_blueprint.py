@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 Relevance = Literal["essential", "helpful", "optional", "not_indicated"] | None
 Origin = Literal["record", "authored"]
@@ -148,9 +148,45 @@ class GroundTruth(StrictModel):
     secondary_findings: list[str] = Field(default_factory=list)
     severity: str | None = None
     expected_management: list[str] = Field(default_factory=list)
+    expected_management_relevance: dict[
+        str, Literal["essential", "helpful", "optional", "not_indicated"]
+    ] = Field(default_factory=dict)
     management_in_record: list[str] = Field(default_factory=list)
     outcome_in_record: str | None = None
     debrief: Debrief
+
+
+    @model_validator(mode="after")
+    def validate_management_relevance(self):
+        expected = {
+            item.strip()
+            for item in self.expected_management
+            if item.strip()
+        }
+
+        unknown = (
+            set(self.expected_management_relevance)
+            - expected
+        )
+
+        if unknown:
+            raise ValueError(
+                "Management relevance references "
+                "unknown expected management criteria."
+            )
+
+        return self
+
+
+    @model_serializer(mode="wrap")
+    def serialize_management_relevance(self, handler):
+        payload = handler(self)
+
+        if not self.expected_management_relevance:
+            payload.pop("expected_management_relevance", None)
+
+        return payload
+
 
 
 class CaseBlueprintV32(StrictModel):
