@@ -9,8 +9,12 @@ from app.ai.llm.base import LLMService
 from app.ai.rag.models import KnowledgeChunk
 from app.ai.rag_v2.contracts import (
     ClinicalEvidenceRequest,
+    EvidenceAssessment,
     EvidenceVerdict,
     EvidenceVerificationReport,
+    PatientApplicability,
+    RawEvidenceVerificationReport,
+    SourceIntegrity,
 )
 
 
@@ -39,8 +43,11 @@ Rules:
    not directly establish the claim.
 8. Mark evidence as contradicted only when the passage
    directly conflicts with the claim.
-9. For supported evidence, provide an exact contiguous
-   quotation copied from the original passage.
+9. For supported or contradicted evidence, provide a
+   short, exact contiguous quotation copied from the
+   original passage. Preserve whitespace and punctuation.
+   Contradicted evidence must also be readable and
+   applicable to the patient. Otherwise mark it insufficient.
 10. Assess every supplied chunk exactly once.
 11. Do not correct or reconstruct damaged quotations.
 12. Do not treat historical guidance as proof that a
@@ -99,7 +106,7 @@ class ClinicalEvidenceVerifier:
                 for chunk in candidates
             ],
             "output_schema": (
-                EvidenceVerificationReport
+                RawEvidenceVerificationReport
                 .model_json_schema()
             ),
         }
@@ -129,7 +136,7 @@ class ClinicalEvidenceVerifier:
             )
 
             report = (
-                EvidenceVerificationReport
+                RawEvidenceVerificationReport
                 .model_validate_json(raw)
             )
 
@@ -148,6 +155,8 @@ class ClinicalEvidenceVerifier:
                 "Missing or unknown evidence IDs."
             )
 
+        validated_assessments = []
+
         for assessment in report.assessments:
             original = candidate_map[
                 assessment.chunk_id
@@ -155,19 +164,42 @@ class ClinicalEvidenceVerifier:
 
             quote = assessment.supporting_quote
 
-            if quote and quote not in original.text:
-                raise EvidenceVerificationError(
-                    "Evidence quotation does not exist "
-                    "in the original passage."
-                )
+            decisive = assessment.verdict in {
+                EvidenceVerdict.SUPPORTED,
+                EvidenceVerdict.CONTRADICTED,
+            }
 
-            if (
-                assessment.verdict
-                == EvidenceVerdict.SUPPORTED
-                and not quote.strip()
-            ):
-                raise EvidenceVerificationError(
-                    "Supported evidence has no quotation."
-                )
+            invalid_quote = bool(
+                quote and quote not in original.text
+            )
 
-        return report
+            invalid_decisive_evidence = (
+                decisive
+                and (
+                    not quote.strip()
+                    or assessment.applicability
+                    != PatientApplicability.APPLICABLE
+                    or assessment.source_integrity
+                    != SourceIntegrity.READABLE
+                )
+            )
+
+            payload = assessment.model_dump(mode="json")
+
+            if invalid_quote or invalid_decisive_evidence:
+                payload.update({
+                    "verdict": "insufficient",
+                    "supporting_quote": "",
+                    "explanation": (
+                        "Evidence rejected by deterministic "
+                        "quotation or applicability validation."
+                    ),
+                })
+
+            validated_assessments.append(
+                EvidenceAssessment.model_validate(payload)
+            )
+
+        return EvidenceVerificationReport(
+            assessments=validated_assessments
+        )

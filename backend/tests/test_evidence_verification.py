@@ -5,10 +5,15 @@ import asyncio
 import json
 
 import pytest
+from pydantic import ValidationError
 
 from app.ai.llm.base import LLMService
 from app.ai.rag.models import KnowledgeChunk
-from app.ai.rag_v2.contracts import ClinicalEvidenceRequest
+from app.ai.rag_v2.contracts import (
+    ClinicalEvidenceRequest,
+    EvidenceAssessment,
+    RawEvidenceAssessment,
+)
 from app.ai.rag_v2.verification import (
     ClinicalEvidenceVerifier,
     EvidenceVerificationError,
@@ -111,12 +116,6 @@ def test_insufficient_evidence(request_data, chunk):
     "overrides",
     [
         {"chunk_id": "invented:999"},
-        {"supporting_quote": "Invented medical quotation."},
-        {"supporting_quote": ""},
-        {"applicability": "not_applicable"},
-        {"applicability": "uncertain"},
-        {"source_integrity": "unusable"},
-        {"source_integrity": "degraded"},
         {"verdict": "unknown"},
     ],
 )
@@ -170,3 +169,264 @@ def test_empty_candidates_skip_llm(request_data):
 
     assert not report.has_supported_evidence
     assert llm.calls == 0
+
+
+
+def test_invalid_quote_downgraded(request_data, chunk):
+    report = run_verification(
+        request_data,
+        chunk,
+        {
+            "assessments": [
+                assessment(
+                    supporting_quote="Invented quotation."
+                )
+            ]
+        },
+    )
+
+    assert not report.has_supported_evidence
+
+    item = report.assessments[0]
+
+    assert item.verdict == "insufficient"
+    assert item.supporting_quote == ""
+    assert "rejected" in item.explanation
+
+
+def test_valid_evidence_survives_invalid_quote(
+    request_data,
+    chunk,
+):
+    second = chunk.model_copy(
+        update={"chunk_id": "synthetic:002"}
+    )
+
+    llm = FakeLLM({
+        "assessments": [
+            assessment(),
+            assessment(
+                chunk_id="synthetic:002",
+                supporting_quote="Invented quotation.",
+            ),
+        ]
+    })
+
+    verifier = ClinicalEvidenceVerifier(llm)
+
+    report = asyncio.run(
+        verifier.verify(
+            request_data,
+            [chunk, second],
+        )
+    )
+
+    assert len(report.assessments) == 2
+    assert len(report.supported_evidence) == 1
+
+    assert (
+        report.supported_evidence[0].chunk_id
+        == "synthetic:001"
+    )
+
+    assert report.assessments[1].verdict == "insufficient"
+    assert report.assessments[1].supporting_quote == ""
+
+
+def test_all_invalid_quotes_excluded(request_data, chunk):
+    second = chunk.model_copy(
+        update={"chunk_id": "synthetic:002"}
+    )
+
+    llm = FakeLLM({
+        "assessments": [
+            assessment(
+                supporting_quote="Invalid quote one."
+            ),
+            assessment(
+                chunk_id="synthetic:002",
+                supporting_quote="Invalid quote two.",
+            ),
+        ]
+    })
+
+    report = asyncio.run(
+        ClinicalEvidenceVerifier(llm).verify(
+            request_data,
+            [chunk, second],
+        )
+    )
+
+    assert len(report.assessments) == 2
+    assert not report.has_supported_evidence
+
+    assert all(
+        item.verdict == "insufficient"
+        and item.supporting_quote == ""
+        for item in report.assessments
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"supporting_quote": "Invented contradiction."},
+        {"supporting_quote": ""},
+        {"applicability": "not_applicable"},
+        {"applicability": "uncertain"},
+        {"source_integrity": "degraded"},
+        {"source_integrity": "unusable"},
+    ],
+)
+def test_invalid_contradiction_downgraded(
+    request_data,
+    chunk,
+    overrides,
+):
+    report = run_verification(
+        request_data,
+        chunk,
+        {
+            "assessments": [
+                assessment(
+                    verdict="contradicted",
+                    **overrides,
+                )
+            ]
+        },
+    )
+
+    assert report.assessments[0].verdict == "insufficient"
+    assert report.assessments[0].supporting_quote == ""
+
+
+def test_valid_contradiction_preserved(request_data, chunk):
+    report = run_verification(
+        request_data,
+        chunk,
+        {
+            "assessments": [
+                assessment(verdict="contradicted")
+            ]
+        },
+    )
+
+    assert report.assessments[0].verdict == "contradicted"
+    assert report.assessments[0].supporting_quote == chunk.text
+
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"supporting_quote": ""},
+        {"applicability": "not_applicable"},
+        {"applicability": "uncertain"},
+        {"source_integrity": "unusable"},
+        {"source_integrity": "degraded"},
+    ],
+)
+def test_invalid_supported_evidence_downgraded(
+    request_data,
+    chunk,
+    overrides,
+):
+    report = run_verification(
+        request_data,
+        chunk,
+        {
+            "assessments": [
+                assessment(**overrides)
+            ]
+        },
+    )
+
+    assert not report.has_supported_evidence
+    assert report.assessments[0].verdict == "insufficient"
+    assert report.assessments[0].supporting_quote == ""
+
+
+@pytest.mark.parametrize(
+    "verdict",
+    ["supported", "contradicted"],
+)
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"supporting_quote": ""},
+        {"applicability": "not_applicable"},
+        {"applicability": "uncertain"},
+        {"source_integrity": "unusable"},
+        {"source_integrity": "degraded"},
+    ],
+)
+def test_raw_and_verified_contract_separation(
+    verdict,
+    overrides,
+):
+    payload = assessment(
+        verdict=verdict,
+        **overrides,
+    )
+
+    raw = RawEvidenceAssessment.model_validate(payload)
+
+    assert raw.verdict == verdict
+
+    with pytest.raises(ValidationError):
+        EvidenceAssessment.model_validate(payload)
+
+
+def test_multiple_semantic_errors_preserve_valid_evidence(
+    request_data,
+    chunk,
+):
+    second = chunk.model_copy(
+        update={"chunk_id": "synthetic:002"}
+    )
+
+    third = chunk.model_copy(
+        update={"chunk_id": "synthetic:003"}
+    )
+
+    llm = FakeLLM({
+        "assessments": [
+            assessment(
+                applicability="not_applicable"
+            ),
+            assessment(
+                chunk_id="synthetic:002",
+                source_integrity="degraded",
+                supporting_quote="",
+            ),
+            assessment(
+                chunk_id="synthetic:003"
+            ),
+        ]
+    })
+
+    report = asyncio.run(
+        ClinicalEvidenceVerifier(llm).verify(
+            request_data,
+            [chunk, second, third],
+        )
+    )
+
+    assert len(report.assessments) == 3
+
+    assert [
+        item.verdict for item in report.assessments
+    ] == [
+        "insufficient",
+        "insufficient",
+        "supported",
+    ]
+
+    assert len(report.supported_evidence) == 1
+
+    assert (
+        report.supported_evidence[0].chunk_id
+        == "synthetic:003"
+    )
+
+    assert llm.calls == 1

@@ -43,7 +43,7 @@ class ClinicalEvidenceRequest(BaseModel):
     )
 
 
-class EvidenceAssessment(BaseModel):
+class RawEvidenceAssessment(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     chunk_id: str = Field(min_length=1)
@@ -64,12 +64,18 @@ class EvidenceAssessment(BaseModel):
         max_length=2000,
     )
 
+class EvidenceAssessment(RawEvidenceAssessment):
+    """Evidence assessment after deterministic validation."""
+
     @model_validator(mode="after")
     def validate_supported_evidence(self):
-        if self.verdict == EvidenceVerdict.SUPPORTED:
+        if self.verdict in {
+            EvidenceVerdict.SUPPORTED,
+            EvidenceVerdict.CONTRADICTED,
+        }:
             if not self.supporting_quote.strip():
                 raise ValueError(
-                    "Supported evidence requires a quote."
+                    "Decisive evidence requires a quote."
                 )
 
             if (
@@ -77,7 +83,7 @@ class EvidenceAssessment(BaseModel):
                 != PatientApplicability.APPLICABLE
             ):
                 raise ValueError(
-                    "Supported evidence must be applicable."
+                    "Decisive evidence must be applicable."
                 )
 
             if (
@@ -85,7 +91,7 @@ class EvidenceAssessment(BaseModel):
                 != SourceIntegrity.READABLE
             ):
                 raise ValueError(
-                    "Supported evidence must be readable."
+                    "Decisive evidence must be readable."
                 )
 
         return self
@@ -120,3 +126,25 @@ class EvidenceVerificationReport(BaseModel):
     @property
     def has_supported_evidence(self) -> bool:
         return bool(self.supported_evidence)
+
+
+
+class RawEvidenceVerificationReport(BaseModel):
+    """Untrusted model output before semantic validation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    assessments: list[RawEvidenceAssessment] = Field(
+        max_length=10,
+    )
+
+    @model_validator(mode="after")
+    def validate_unique_chunks(self):
+        chunk_ids = [
+            item.chunk_id for item in self.assessments
+        ]
+
+        if len(chunk_ids) != len(set(chunk_ids)):
+            raise ValueError("Duplicate chunk assessments.")
+
+        return self

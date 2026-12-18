@@ -128,10 +128,27 @@ def build_medical_evidence_tool(
                     candidates,
                 )
 
-            except EvidenceVerificationError:
+            except EvidenceVerificationError as exc:
+                cause = exc.__cause__
+
                 logger.warning(
-                    "Medical evidence verification failed."
+                    "Medical evidence verification failed: %s "
+                    "| cause_type=%s",
+                    str(exc),
+                    type(cause).__name__ if cause else "none",
                 )
+
+                if isinstance(cause, ValidationError):
+                    for error in cause.errors(
+                        include_input=False,
+                        include_context=False,
+                        include_url=False,
+                    ):
+                        logger.warning(
+                            "Validation issue: location=%s | type=%s",
+                            error["loc"],
+                            error["type"],
+                        )
 
                 return {
                     "status": "verification_failed",
