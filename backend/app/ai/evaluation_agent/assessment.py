@@ -72,6 +72,23 @@ ASSESSMENT RULES:
 19. Evaluate non-scoring criteria for feedback only.
 20. Do not describe unverified safety concerns as
     established clinical facts.
+21. Assess safety severity consistently:
+    - Low: limited educational safety concern.
+    - Moderate: important omission that may affect
+      clinical decision-making or patient assessment.
+    - High: substantial potential clinical risk supported
+      by the case context and applicable evidence.
+    - Critical: severe and immediate potential risk
+      supported by explicit clinical evidence.
+22. Missing observations do not prove patient harm,
+    but their absence must not automatically reduce
+    the severity of an important assessment omission.
+23. Do not infer safety severity solely from rubric
+    relevance, numeric scores, or the number of omissions.
+24. Link safety concerns to the relevant rubric criteria
+    and actual recorded session evidence.
+25. Safety judgments are provisional educational feedback,
+    not clinically approved patient-risk classifications.
 
 Return exactly one JSON object matching the supplied
 output schema. Do not include markdown fences or

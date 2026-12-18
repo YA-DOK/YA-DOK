@@ -1,4 +1,4 @@
-﻿"""Orchestrate the post-simulation clinical evaluation pipeline."""
+"""Orchestrate the post-simulation clinical evaluation pipeline."""
 
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ from .report_contracts import (
     ReportExecutionMetadata,
 )
 from .rubric import build_assessment_rubric
+from .safety_policy import apply_safety_policy
 from .scoring import calculate_clinical_score
 from .tools import build_clinical_tools
 
@@ -227,7 +228,10 @@ class ClinicalEvaluationService:
             ),
         )
 
-        assessment = repair_result.assessment
+        assessment = apply_safety_policy(
+            repair_result.assessment,
+            rubric=rubric,
+        )
 
         # 9. Calculate scores deterministically.
         scoring = calculate_clinical_score(
