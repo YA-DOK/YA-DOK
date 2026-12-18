@@ -65,12 +65,12 @@ const STATUS_META: Record<
 
 const PRIORITY_META: Record<
   EvaluatedAction["priority_level"],
-  { label: string; bg: string; color: string }
+  { label: string; labelAr: string; bg: string; color: string }
 > = {
-  critical: { label: "CRITICAL", bg: "rgba(190, 48, 44, 0.45)", color: "#ffd4cf" },
-  high: { label: "HIGH", bg: "rgba(184, 115, 32, 0.40)", color: "#ffe4b5" },
-  medium: { label: "MEDIUM", bg: "rgba(44, 118, 104, 0.40)", color: "#bdf2df" },
-  low: { label: "LOW", bg: "rgba(80, 98, 92, 0.38)", color: "#d5e4dc" },
+  critical: { label: "CRITICAL", labelAr: "حرجة", bg: "rgba(190, 48, 44, 0.45)", color: "#ffd4cf" },
+  high: { label: "HIGH", labelAr: "عالية", bg: "rgba(184, 115, 32, 0.40)", color: "#ffe4b5" },
+  medium: { label: "MEDIUM", labelAr: "متوسطة", bg: "rgba(44, 118, 104, 0.40)", color: "#bdf2df" },
+  low: { label: "LOW", labelAr: "منخفضة", bg: "rgba(80, 98, 92, 0.38)", color: "#d5e4dc" },
 };
 
 function StatusIcon({ status }: { status: EvaluatedAction["evaluation_status"] }) {
@@ -80,7 +80,8 @@ function StatusIcon({ status }: { status: EvaluatedAction["evaluation_status"] }
   return <MinusCircle size={15} color="#d6cab8" />;
 }
 
-function ReferenceCard({ reference }: { reference: EvidenceReference }) {
+function ReferenceCard({ reference, ar = false }: { reference: EvidenceReference; ar?: boolean }) {
+  const t = (en: string, arText: string) => (ar ? arText : en);
   const isGuideline = reference.source_type === "guideline";
   return (
     <div
@@ -108,24 +109,25 @@ function ReferenceCard({ reference }: { reference: EvidenceReference }) {
           }}
         >
           {isGuideline ? <FileText size={11} /> : <BookOpen size={11} />}
-          {isGuideline ? "Clinical Guideline" : "Pediatric Textbook"}
+          {isGuideline ? t("Clinical Guideline", "دليل إكلينيكي") : t("Pediatric Textbook", "كتاب أطفال")}
         </span>
         <strong style={{ color: "#f2f7f2" }}>{reference.source_title}</strong>
         {reference.edition && <span style={{ color: "#b7cec2" }}>({reference.edition})</span>}
       </div>
       <div style={{ color: "#cde0d4", fontSize: 11, marginBottom: 5 }}>
         <span>
-          <strong>Chapter / Section:</strong>{" "}
+          <strong>{t("Chapter / Section:", "الفصل / القسم:")}</strong>{" "}
           {reference.chapter
             ? `${reference.chapter}${reference.section ? ` — ${reference.section}` : ""}`
             : reference.section || "Section unavailable"}
         </span>
         {" · "}
         <span>
-          <strong>Page:</strong> {reference.page_label || "page unavailable"}
+          <strong>{t("Page:", "الصفحة:")}</strong> <span dir="ltr">{reference.page_label || "page unavailable"}</span>
         </span>
       </div>
       <blockquote
+        dir="ltr"
         style={{
           margin: 0,
           paddingLeft: 9,
@@ -468,7 +470,7 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
         <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8 }}>
           <strong>
             {tr("Final Diagnosis Evaluation", "تقييم التشخيص النهائي")}:{" "}
-            <span style={{ color: diagMeta.text }}>{diagMeta.label}</span>
+            <span style={{ color: diagMeta.text }}>{language === "ar" ? diagMeta.labelAr : diagMeta.label}</span>
           </strong>
           <span
             style={{
@@ -585,7 +587,7 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                       color: pr.color,
                     }}
                   >
-                    {pr.label} PRIORITY
+                    {language === "ar" ? `الأولوية: ${pr.labelAr}` : `${pr.label} PRIORITY`}
                   </span>
                   <span
                     style={{
@@ -609,12 +611,12 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                 <div style={{ marginTop: 5, fontSize: 11, color: "#b7cec2" }}>
                   <span>{act.clinical_context}</span>
                   {" · "}
-                  <span><strong>Expected:</strong> {act.expected_status}</span>
+                  <span><strong>{tr("Expected:", "المتوقع:")}</strong> {act.expected_status}</span>
                 </div>
 
                 {!act.timing_appropriate && act.timing_note && (
                   <p style={{ margin: "6px 0 0", color: "#ffd996", fontSize: 11.5 }}>
-                    ⚠ <strong>Timing / Sequence:</strong> {act.timing_note}
+                    ⚠ <strong>{tr("Timing / Sequence:", "التوقيت / الترتيب:")}</strong> {act.timing_note}
                   </p>
                 )}
 
@@ -622,17 +624,17 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                   {act.explanation}
                 </p>
                 <p style={{ margin: 0, fontSize: 11, color: "#c2d8cc" }}>
-                  <strong>Clinical Importance:</strong> {act.clinical_importance}
+                  <strong>{tr("Clinical Importance:", "الأهمية الإكلينيكية:")}</strong> {act.clinical_importance}
                 </p>
 
                 {act.related_findings && (
                   <p style={{ margin: "4px 0 0", fontSize: 11, color: "#9ee5ca" }}>
-                    <strong>Recorded Result / Response:</strong> {act.related_findings}
+                    <strong>{tr("Recorded Result / Response:", "النتيجة / الرد المسجل:")}</strong> {act.related_findings}
                   </p>
                 )}
 
                 {act.references.map((ref) => (
-                  <ReferenceCard key={`${act.action_id}-${ref.chunk_id}`} reference={ref} />
+                  <ReferenceCard key={`${act.action_id}-${ref.chunk_id}`} reference={ref} ar={language === "ar"} />
                 ))}
               </article>
             );
@@ -671,14 +673,14 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                         color: pr.color,
                       }}
                     >
-                      {pr.label} PRIORITY
+                      {language === "ar" ? `الأولوية: ${pr.labelAr}` : `${pr.label} PRIORITY`}
                     </span>
                   </div>
                   <p style={{ margin: "5px 0 0", fontSize: 11.5, color: "#f0dfd9" }}>
                     {m.clinical_rationale}
                   </p>
                   {m.references.slice(0, 1).map((ref) => (
-                    <ReferenceCard key={`${m.item_id}-${ref.chunk_id}`} reference={ref} />
+                    <ReferenceCard key={`${m.item_id}-${ref.chunk_id}`} reference={ref} ar={language === "ar"} />
                   ))}
                 </div>
               );
