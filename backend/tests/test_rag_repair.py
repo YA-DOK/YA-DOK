@@ -73,3 +73,12 @@ def test_running_page_headers_and_page_numbers_are_dropped():
                  "See Basic Clinical Pediatrics (pages 87-89).", "2. Lobar pneumonia :",
                  "- Average peak flow rate (liters/min) = 5 x height in cm - 400."):
         assert not is_running_header(line), line
+
+
+def test_garbled_investigations_heading_is_a_section():
+    from app.ai.rag.repair import section_spans
+
+    text = "Abdomen :\nFor organomegaly.\nWT nvestigations .\n1. Chest X-ray :\n2. Complete blood picture :"
+    spans = section_spans(text)
+    assert [name for name, _, _ in spans] == ["Investigations"]
+    assert text[spans[0][1]:].startswith("WT nvestigations")

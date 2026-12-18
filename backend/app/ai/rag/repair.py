@@ -65,7 +65,8 @@ _SECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Introduction", re.compile(r"^\W*introduct", re.IGNORECASE)),
     ("History taking", re.compile(r"^\W*(?:[ivxl1]+\W+)?(?:\w{0,4}\W*)?history\s*tak", re.IGNORECASE)),
     ("Physical examination", re.compile(r"^\W*(?:[ivxl1]+\W+)?(?:clinical\s+)?examination\b", re.IGNORECASE)),
-    ("Investigations", re.compile(r"^\W*(?:[ivxl1]+\W+)?investigations?\b", re.IGNORECASE)),
+    # OCR often eats the "I" or prefixes noise: "WT nvestigations ."
+    ("Investigations", re.compile(r"^\W*(?:[ivxl1]+\W+|[A-Za-z]{1,3}\W+)?i?nvestigations?\b", re.IGNORECASE)),
     ("Diagnosis", re.compile(r"^\W*diagnosis\W*$", re.IGNORECASE)),
     ("Complications", re.compile(r"^\W*(?:\d+\W+)?complications?\b", re.IGNORECASE)),
     ("Treatment and management", re.compile(r"^\W*(?:\d+\W+)?(?:treatment|management)\b", re.IGNORECASE)),
@@ -142,9 +143,20 @@ def is_running_header(line: str) -> bool:
     return bool(_RUNNING_TITLE.search(stripped) or _PAGE_NUMBER.search(stripped))
 
 
+def _clean_heading(line: str) -> str:
+    """A short OCR-garbled section heading ("WT nvestigations .") becomes its name."""
+    stripped = line.strip()
+    if len(stripped) <= 30:
+        for name, pattern in _SECTION_PATTERNS:
+            if name in ("Investigations", "Physical examination", "History taking") and pattern.search(stripped):
+                return f"{name}:"
+    return line
+
+
 def drop_debris_lines(text: str, vocab: Counter[str]) -> str:
     return "\n".join(
-        line for line in text.split("\n") if not is_debris(line, vocab) and not is_running_header(line)
+        _clean_heading(line) for line in text.split("\n")
+        if not is_debris(line, vocab) and not is_running_header(line)
     ).strip()
 
 
@@ -177,6 +189,20 @@ def _headings(text: str) -> list[str]:
                 found.append(name)
                 break
     return found
+
+
+def section_spans(text: str) -> list[tuple[str, int, int]]:
+    """(section, start, end) for each heading found inside a chunk's text."""
+    marks: list[tuple[str, int]] = []
+    offset = 0
+    for line in text.split("\n"):
+        for name, pattern in _SECTION_PATTERNS:
+            if pattern.search(line.strip()):
+                marks.append((name, offset))
+                break
+        offset += len(line) + 1
+    return [(name, start, marks[i + 1][1] if i + 1 < len(marks) else len(text))
+            for i, (name, start) in enumerate(marks)]
 
 
 def repair_chunks(chunks: list[KnowledgeChunk], *, max_passes: int = 5) -> list[KnowledgeChunk]:

@@ -206,8 +206,8 @@ def test_history_turns_name_only_what_they_were_credited_with():
     addressed = " ".join(
         a.explanation.split(".")[0] for a in report.evaluated_actions if a.action_category == "history_taking"
     )
-    assert "chief_complaint" in addressed
-    assert "onset" not in addressed
+    assert "Chief complaint" in addressed
+    assert "onset" not in addressed.lower()
 
 
 def test_judge_timeout_is_not_retried():
@@ -232,3 +232,10 @@ def test_judge_has_one_total_time_budget():
     report = run(judge)
     assert report.scoring_method == "rules"
     assert time.monotonic() - started < 3  # budget = timeout x 1.2 + 1 s
+
+
+def test_arabic_plan_gets_credit_without_the_judge():
+    report = run(None, plan="حجز، أوكسجين، أموكسيسيلين")
+    plan = next(a for a in report.evaluated_actions if a.action_category == "treatments_and_management")
+    assert plan.evaluation_status in ("approved", "partially_approved")
+    assert domain(report, "management").score_percent > 0

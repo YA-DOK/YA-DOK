@@ -81,14 +81,14 @@ def test_takeaways_do_not_contradict_the_counts(report):
 
 def test_missing_plan_is_not_called_an_unnecessary_order(report):
     unnecessary = next(s for s in report.areas_for_improvement if s.startswith("Avoid unnecessary"))
-    assert "fasting_glucose" in unnecessary
+    assert "Fasting glucose" in unnecessary
     assert "Management" not in unnecessary
     assert any(s.startswith("No management plan was submitted") for s in report.areas_for_improvement)
 
 
 def test_wrong_diagnosis_and_unneeded_test_still_caught(report):
     assert report.diagnosis_evaluation.evaluation_status == "not_approved"
-    glucose = next(a for a in report.evaluated_actions if a.action_name == "fasting_glucose")
+    glucose = next(a for a in report.evaluated_actions if a.action_name == "Fasting glucose")
     assert glucose.evaluation_status == "unnecessary"
 
 

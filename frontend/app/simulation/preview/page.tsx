@@ -2,6 +2,7 @@
 
 import AIEvaluatorReport from "@/components/simulation/AIEvaluatorReport";
 import F05ClinicalReview from "@/components/simulation/F05ClinicalReview";
+import { readUiLanguage, saveUiLanguage } from "@/lib/ui-language";
 import F05ClinicalWorkspace from "@/components/simulation/F05ClinicalWorkspace";
 import type { F03Session } from "@/lib/simulation/f03-live";
 import { f03Live, type F05PatientSummary } from "@/lib/simulation/f03-live";
@@ -212,6 +213,9 @@ export default function SimulationPreview() {
   const [seenActivity, setSeenActivity] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
   const [language, setLanguage] = useState<"en" | "ar">("en");
+  // The evaluation report waits for the saved language, so it is not first
+  // requested in English and then again in Arabic.
+  const [languageReady, setLanguageReady] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [patientInfo, setPatientInfo] = useState<F05PatientSummary | null>(null);
@@ -447,18 +451,19 @@ export default function SimulationPreview() {
   // Theme/language/audio settings are local UI preferences, not part of the clinical session.
   useEffect(() => {
     try {
-      const savedLanguage = localStorage.getItem("yadok:simulation:lang");
+      const savedLanguage = readUiLanguage();
       const savedTheme = localStorage.getItem("yadok:simulation:theme");
       const savedSound = localStorage.getItem("yadok:simulation:sound");
       if (savedLanguage === "ar" || savedLanguage === "en") setLanguage(savedLanguage);
       if (savedTheme === "light" || savedTheme === "dark") setTheme(savedTheme);
       if (savedSound === "off") setSoundEnabled(false);
     } catch { /* Storage can be disabled by user settings. */ }
+    setLanguageReady(true);
   }, []);
 
   function chooseLanguage(value: "en" | "ar") {
     setLanguage(value);
-    try { localStorage.setItem("yadok:simulation:lang", value); } catch { /* optional */ }
+    saveUiLanguage(value);
   }
   function chooseTheme(value: "dark" | "light") {
     setTheme(value);
@@ -965,8 +970,8 @@ export default function SimulationPreview() {
             <CheckCircle2 size={36} className={styles.successIcon} />
             <h2>{tr("Session completed", "انتهت الجلسة")}</h2>
             <p>{tr("This simulation session was completed and saved.", "تم إنهاء الجلسة وحفظها بنجاح.")}</p>
-            {liveSession && <F05ClinicalReview sessionId={liveSession.session_id} />}
-            {liveSession && <AIEvaluatorReport sessionId={liveSession.session_id} language={language} />}
+            {liveSession && <F05ClinicalReview sessionId={liveSession.session_id} language={language} />}
+            {liveSession && languageReady && <AIEvaluatorReport sessionId={liveSession.session_id} language={language} />}
             <div className={styles.modalActions}>
               <a className={styles.dockButton} href="/dashboard">Dashboard</a>
               <button className={styles.endButton} onClick={resetPreview}>{tr("Try Again", "محاولة جديدة")}</button>

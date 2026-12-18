@@ -33,6 +33,8 @@ logger = logging.getLogger(__name__)
 
 _LOCAL_EVALUATIONS: dict[str, SimulationEvaluationReport] = {}
 _IN_FLIGHT: dict[str, asyncio.Future[SimulationEvaluationReport]] = {}
+# Rules-only reports already sent while the judged one is still running.
+_QUICK_REPORTS: dict[str, SimulationEvaluationReport] = {}
 
 
 def _optional_llm() -> OpenRouterProvider | None:
@@ -98,9 +100,8 @@ async def get_simulation_evaluation(
     started = time.monotonic()
     # Database work is blocking: keep it off the event loop so the rest of the
     # simulation API stays responsive while a report is being built.
-    session, full_blueprint, pg = await run_in_threadpool(
-        _load_owned_session_and_blueprint, session_id, user
-    )
+    session, full_blueprint, pg = await _load_for_evaluation(session_id, user)
+    loaded = time.monotonic()
     if not session.is_completed:
         raise HTTPException(
             409,
@@ -110,21 +111,15 @@ async def get_simulation_evaluation(
 
     # The finished (judged) report, when there is one, is always the answer.
     if not refresh:
-        stored = await run_in_threadpool(_stored_report, pg, session.session_id, user, lang)
-        if stored is not None:
-            return stored
         cached = _LOCAL_EVALUATIONS.get(key)
         if cached is not None and cached.evaluator_version == EVALUATOR_VERSION:
             return cached
+        stored = await run_in_threadpool(_stored_report, pg, session.session_id, user, lang)
+        if stored is not None:
+            _LOCAL_EVALUATIONS[key] = stored
+            return stored
 
     judge_llm = _optional_judge()
-    if not judge and judge_llm is not None:
-        evaluator = AIEvaluatorService(llm=None, judge_llm=None)
-        quick = await evaluator.evaluate_session(session, full_blueprint=full_blueprint, language=lang)
-        logger.info("evaluator_quick_report session=%s seconds=%.1f", session.session_id,
-                    time.monotonic() - started)
-        return quick.model_copy(update={"ai_review_pending": True})
-
     # One evaluation per session and language at a time: a second request
     # (React dev double effect, a language toggle back and forth) waits for
     # the first instead of paying for another LLM call.
@@ -135,10 +130,54 @@ async def get_simulation_evaluation(
         )
         _IN_FLIGHT[key] = task
         task.add_done_callback(lambda _t: _IN_FLIGHT.pop(key, None))
+
+    if not judge and judge_llm is not None and not task.done():
+        # The judged run has already started in the background; meanwhile the
+        # rules-only report (no LLM, well under a second) is shown at once.
+        quick_key = f"{key}:quick"
+        quick_task = _IN_FLIGHT.get(quick_key)
+        ready = _QUICK_REPORTS.get(key)
+        if ready is not None:
+            return ready
+        if quick_task is None:
+            quick_task = asyncio.ensure_future(
+                AIEvaluatorService(llm=None, judge_llm=None).evaluate_session(
+                    session, full_blueprint=full_blueprint, language=lang)
+            )
+            _IN_FLIGHT[quick_key] = quick_task
+            quick_task.add_done_callback(lambda _t: _IN_FLIGHT.pop(quick_key, None))
+        quick = (await asyncio.shield(quick_task)).model_copy(update={"ai_review_pending": True})
+        if not task.done():
+            _QUICK_REPORTS[key] = quick  # until the judged report replaces it
+        logger.info("evaluator_quick_report session=%s load=%.1fs total=%.1fs", session.session_id,
+                    loaded - started, time.monotonic() - started)
+        return quick
+
     report = await asyncio.shield(task)
-    logger.info("evaluator_report session=%s method=%s seconds=%.1f", session.session_id,
-                report.scoring_method, time.monotonic() - started)
+    logger.info("evaluator_report session=%s method=%s load=%.1fs total=%.1fs", session.session_id,
+                report.scoring_method, loaded - started, time.monotonic() - started)
     return report
+
+
+# A completed session never changes, so it is loaded from the database once
+# per process (the quick report and the judged report both need it).
+_COMPLETED_SESSIONS: dict[tuple[str, str], tuple[Any, dict[str, Any] | None, Any]] = {}
+_COMPLETED_SESSIONS_MAX = 256
+
+
+async def _load_for_evaluation(
+    session_id: str, user: dict[str, Any]
+) -> tuple[Any, dict[str, Any] | None, Any]:
+    cache_key = (str(user.get("id")), str(session_id))
+    hit = _COMPLETED_SESSIONS.get(cache_key)
+    if hit is not None:
+        return hit
+    loaded = await run_in_threadpool(_load_owned_session_and_blueprint, session_id, user)
+    if getattr(loaded[0], "is_completed", False):
+        if len(_COMPLETED_SESSIONS) >= _COMPLETED_SESSIONS_MAX:
+            _COMPLETED_SESSIONS.pop(next(iter(_COMPLETED_SESSIONS)))
+        _COMPLETED_SESSIONS[cache_key] = loaded
+    return loaded
 
 
 def _stored_report(
@@ -213,5 +252,6 @@ async def _evaluate_and_store(
     evaluator = AIEvaluatorService(llm=None if judge_llm else _optional_llm(), judge_llm=judge_llm)
     report = await evaluator.evaluate_session(session, full_blueprint=full_blueprint, language=lang)
     _LOCAL_EVALUATIONS[f"{session.session_id}:{lang}"] = report
+    _QUICK_REPORTS.pop(f"{session.session_id}:{lang}", None)
     await run_in_threadpool(_persist_report, pg, session.session_id, user, report)
     return report

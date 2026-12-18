@@ -44,6 +44,8 @@ from .judge import (
     translate_teaching_points,
     verdict_key,
 )
+from .labels import display_name, item_label
+from .management_terms import management_concepts
 from .matrix import (
     COMMUNICATION_ADVICE,
     PASS_MARK,
@@ -173,7 +175,7 @@ def _tokens(value: str) -> set[str]:
 _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|breath", re.IGNORECASE)
 
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
-EVALUATOR_VERSION = "2026.12.18-ar3"
+EVALUATOR_VERSION = "2026.12.18-ar4"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -568,7 +570,7 @@ _HISTORY_GENERAL = "Focused history question exploring the presenting illness."
 def _history_explanation(items: list[dict[str, Any]], best_item: dict[str, Any] | None) -> str:
     """Explanation of a history turn, naming only the items it is credited with."""
     if items:
-        topics = ", ".join(dict.fromkeys(str(it.get("category", "clinical history")) for it in items))
+        topics = ", ".join(dict.fromkeys(item_label(str(it.get("id") or ""), it) for it in items))
         text = f"{_HISTORY_ADDRESSING}{topics}."
     else:
         text = _HISTORY_GENERAL
@@ -842,7 +844,7 @@ class AIEvaluatorService:
                         priority_level=priority,
                         expected_status=expected_st,
                         actual_status=answerability,
-                        clinical_context=f"Phase: {ev.phase.value} | History turn #{history_count_so_far}",
+                        clinical_context=f"Phase: history_taking | History turn #{history_count_so_far}",
                         related_findings=str(resp_details.get("response") or "")[:200] or None,
                         evaluation_status=status,
                         timing_appropriate=True,
@@ -857,6 +859,7 @@ class AIEvaluatorService:
                 norm_name = _norm(name)
                 repeated = bool(details.get("repeated")) or details.get("status") == "already_requested"
                 item = indexed["exams"].get(norm_name)
+                display = display_name(item, name)
 
                 if repeated:
                     category: ActionCategory = "reassessment"
@@ -865,7 +868,7 @@ class AIEvaluatorService:
                     timing_ok = True
                     timing_note = None
                     expected_st = "Already performed (saved in chart)"
-                    explanation = f"Repeated '{name}' even though its baseline finding was already recorded in this encounter."
+                    explanation = f"Repeated '{display}' even though its baseline finding was already recorded in this encounter."
                     importance = "Avoid redundant bedside steps unless reassessing after an acute intervention."
                 else:
                     category = "physical_examination"
@@ -882,18 +885,18 @@ class AIEvaluatorService:
                     if rel == "not_indicated" or (item is None and details.get("status") == "unavailable"):
                         status = "unnecessary"
                         expected_st = "Not indicated"
-                        explanation = f"'{name}' is not indicated for this child's presenting problem and did not contribute diagnostic value."
+                        explanation = f"'{display}' is not indicated for this child's presenting problem and did not contribute diagnostic value."
                     elif not timing_ok:
                         status = "partially_approved"
                         expected_st = f"{(rel or 'relevant').title()} — after initial history"
                         explanation = (
-                            f"'{name}' is clinically relevant, but it was performed before obtaining any history from the caregiver in a non-emergency presentation."
+                            f"'{display}' is clinically relevant, but it was performed before obtaining any history from the caregiver in a non-emergency presentation."
                         )
                     else:
                         status = "approved"
                         expected_st = f"{(rel or 'relevant').title()} examination"
                         tp = (item or {}).get("teaching_point")
-                        explanation = f"Appropriate pediatric examination ('{name}') aligned with the patient's presentation."
+                        explanation = f"Appropriate pediatric examination ('{display}') aligned with the patient's presentation."
                         if tp:
                             explanation = f"{explanation} {tp}"
                     importance = (
@@ -909,14 +912,14 @@ class AIEvaluatorService:
                         simulation_id=session.session_id,
                         case_id=case_id,
                         sequence_index=len(evaluated_actions) + 1,
-                        action_name=name,
+                        action_name=display,
                         action_category=category,
                         timestamp=_utc(ev.timestamp).isoformat(),
                         elapsed_seconds=elapsed,
                         priority_level=priority,
                         expected_status=expected_st,
                         actual_status=str(details.get("status") or "completed"),
-                        clinical_context=f"Phase: {ev.phase.value} | Prior history turns: {history_count_so_far}",
+                        clinical_context=f"Phase: examination | Prior history turns: {history_count_so_far}",
                         related_findings=_format_findings(details.get("result")),
                         evaluation_status=status,
                         timing_appropriate=timing_ok,
@@ -933,6 +936,7 @@ class AIEvaluatorService:
                 repeated = bool(details.get("repeated")) or details.get("status") == "already_requested"
                 is_imaging = details.get("kind") == "imaging" or norm_name in indexed["imaging"]
                 item = indexed["imaging"].get(norm_name) if is_imaging else indexed["labs"].get(norm_name)
+                display = display_name(item, name)
                 category = "imaging" if is_imaging else "laboratory_tests"
 
                 if not repeated:
@@ -948,37 +952,37 @@ class AIEvaluatorService:
                         if history_count_so_far == 0 and exam_count_so_far == 0
                         else ("history taking" if history_count_so_far == 0 else "physical examination")
                     )
-                    timing_note = f"Ordered '{name}' prematurely before completing {missing_prereq}."
+                    timing_note = f"Ordered '{display}' prematurely before completing {missing_prereq}."
 
                 rel = (item or {}).get("relevance")
                 if repeated:
                     status = "unnecessary"
                     priority = "low"
                     expected_st = "Duplicate order"
-                    explanation = f"'{name}' was ordered more than once without clinical justification."
+                    explanation = f"'{display}' was ordered more than once without clinical justification."
                 elif rel == "not_indicated":
                     status = "not_approved" if not timing_ok else "unnecessary"
                     expected_st = "Not indicated for this case"
                     explanation = (
-                        f"'{name}' is not indicated for this child's condition and exposes the patient to unnecessary testing."
+                        f"'{display}' is not indicated for this child's condition and exposes the patient to unnecessary testing."
                     )
                 elif item is None and details.get("status") == "unavailable":
                     status = "not_approved" if not timing_ok else "unnecessary"
                     expected_st = "Not indicated / unavailable in case workup"
                     explanation = (
-                        f"'{name}' is not part of the targeted diagnostic workup for this pediatric presentation."
+                        f"'{display}' is not part of the targeted diagnostic workup for this pediatric presentation."
                     )
                 elif not timing_ok:
                     status = "partially_approved" if rel in ("essential", "helpful") else "not_approved"
                     expected_st = f"{(rel or 'targeted').title()} — after clinical assessment"
                     explanation = (
-                        f"While '{name}' can provide diagnostic information, ordering it before completing initial clinical assessment violates diagnostic stewardship."
+                        f"While '{display}' can provide diagnostic information, ordering it before completing initial clinical assessment violates diagnostic stewardship."
                     )
                 else:
                     status = "approved"
                     expected_st = f"{(rel or 'helpful').title()} diagnostic order"
                     tp = (item or {}).get("teaching_point")
-                    explanation = f"Appropriate order ('{name}') justified by the history and physical examination findings."
+                    explanation = f"Appropriate order ('{display}') justified by the history and physical examination findings."
                     if tp:
                         explanation = f"{explanation} {tp}"
 
@@ -994,14 +998,14 @@ class AIEvaluatorService:
                         simulation_id=session.session_id,
                         case_id=case_id,
                         sequence_index=len(evaluated_actions) + 1,
-                        action_name=name,
+                        action_name=display,
                         action_category=category,
                         timestamp=_utc(ev.timestamp).isoformat(),
                         elapsed_seconds=elapsed,
                         priority_level=priority,
                         expected_status=expected_st,
                         actual_status=str(details.get("status") or "completed"),
-                        clinical_context=f"Phase: {ev.phase.value} | Prior history: {history_count_so_far}, exams: {exam_count_so_far}",
+                        clinical_context=f"Phase: investigations | Prior history: {history_count_so_far}, exams: {exam_count_so_far}",
                         related_findings=_format_findings(details.get("result")),
                         evaluation_status=status,
                         timing_appropriate=timing_ok,
@@ -1167,9 +1171,7 @@ class AIEvaluatorService:
             communication=communication_items(student_questions) + (judged.communication if judged else []),
             history_evidence=history_evidence,
             coverage=coverage,
-            history_labels={
-                iid: str(it.get("label") or "") for iid, it in indexed["history_by_id"].items()
-            },
+            history_labels={iid: item_label(iid, it) for iid, it in indexed["history_by_id"].items()},
         )
         overall_score = weighted_overall(domains)
         crit = critical_errors(
@@ -1346,9 +1348,12 @@ class AIEvaluatorService:
             )
 
         plan_tokens = _tokens(submitted_plan)
+        plan_concepts = management_concepts(submitted_plan)
         matched_steps = [
             step for step in expected_management
-            if _tokens(step) and len(plan_tokens & _tokens(step)) / max(1, min(3, len(_tokens(step)))) >= 0.34
+            if (_tokens(step) and len(plan_tokens & _tokens(step)) / max(1, min(3, len(_tokens(step)))) >= 0.34)
+            # Same intervention in other words or in Arabic ("أوكسجين" ~ "oxygenation").
+            or plan_concepts & management_concepts(step)
         ]
         ratio = len(matched_steps) / len(expected_management)
         if ratio >= 0.6:
@@ -1470,7 +1475,7 @@ class AIEvaluatorService:
             missed.append(
                 MissedExpectedAction(
                     item_id=hid,
-                    action_name=f"Ask about {cat_label} ({hid})",
+                    action_name=item_label(hid, item),
                     action_category="history_taking",
                     priority_level="high",
                     clinical_rationale=rationale,
@@ -1492,7 +1497,7 @@ class AIEvaluatorService:
                 if _norm(iid) in attempted or _norm(item.get("label")) in attempted:
                     continue
                 seen_ids.add(iid)
-                label = str(item.get("label") or iid)
+                label = item_label(iid, item)
                 prio = _priority_for_item(item, category=cat, emergency=emergency)
                 rationale = (
                     item.get("teaching_point")

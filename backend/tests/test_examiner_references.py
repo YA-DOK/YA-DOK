@@ -73,3 +73,18 @@ def test_session_references_stay_in_case_chapters():
         assert ref.chapter in finder.topic_chapters[ref.source_id], (ref.chapter, ref.page_label)
         assert "Asthma" not in (ref.chapter or "")
     assert len({r.chunk_id for r in refs}) >= 5
+
+
+def test_cbc_is_quoted_from_investigations_and_no_passage_repeats():
+    session, bp = load_session()
+    report = asyncio.run(AIEvaluatorService().evaluate_session(session, full_blueprint=bp))
+    actions = report.evaluated_actions + report.missed_critical_and_high_actions
+    cbc = next(a for a in report.evaluated_actions if "CBC" in a.action_name)
+    textbook = [r for r in cbc.references if r.source_type == "textbook"]
+    assert all(r.section == "Investigations" for r in textbook)
+    passages = [r.supporting_passage.strip() for a in actions for r in a.references]
+    assert len(passages) == len(set(passages))
+    for a in actions:
+        for r in a.references:
+            if r.source_type == "guideline":
+                assert len(r.supporting_passage) <= 400  # chart tables: best lines only

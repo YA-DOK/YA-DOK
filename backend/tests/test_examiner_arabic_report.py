@@ -82,3 +82,21 @@ def test_translate_keeps_case_text():
     assert out.endswith("Ask about fever duration, severity and medications.")
     assert translate("Overall clinical score: 45.4% (Unsatisfactory — Critical Gaps Identified).") == (
         "الدرجة الإكلينيكية الكلية: 45.4% (أداء غير مُرضٍ، توجد ثغرات مهمة).")
+
+
+def test_item_names_are_labels_not_ids_and_arabic_in_arabic():
+    import asyncio
+
+    from app.ai.examiner import AIEvaluatorService
+    from tests.test_examiner_phase1 import NoEvidence, load_session
+
+    session, bp = load_session()
+    en = asyncio.run(AIEvaluatorService(retriever=NoEvidence()).evaluate_session(session, full_blueprint=bp))
+    ar = asyncio.run(AIEvaluatorService(retriever=NoEvidence()).evaluate_session(
+        session, full_blueprint=bp, language="ar"))
+    names = [i.label for d in en.domain_scores for i in d.items] + [m.action_name for m in en.missed_critical_and_high_actions]
+    assert not [n for n in names if "_" in n], names
+    assert "Respiratory rate" in names
+    ar_names = [i.label for d in ar.domain_scores for i in d.items]
+    assert "معدل التنفس" in ar_names and "الشكوى الرئيسية" in ar_names
+    assert all("introduction" not in a.clinical_context for a in en.evaluated_actions)

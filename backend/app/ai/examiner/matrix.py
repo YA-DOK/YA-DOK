@@ -123,11 +123,11 @@ def _items_for(domain: str, actions: list[EvaluatedAction], missed: list[MissedE
             if a.action_category not in cats or a.evaluation_status in ("unnecessary", "not_applicable"):
                 continue
             done = a.evaluation_status in ("approved", "partially_approved")
-            label = a.action_name
-            if "_" in label and " " not in label:  # raw id such as "respiratory_rate"
-                label = label.replace("_", " ").capitalize()
-            items.append(DomainItem(item_id=a.action_id, label=label, done=done,
-                                    evidence=a.action_name[:160] if done else ""))
+            evidence = ""
+            if done:
+                evidence = (a.related_findings or a.action_name)[:160]
+            items.append(DomainItem(item_id=a.action_id, label=a.action_name, done=done,
+                                    evidence=evidence))
     for m in missed:
         if m.action_category in cats:
             items.append(DomainItem(item_id=m.item_id, label=m.action_name, done=False))

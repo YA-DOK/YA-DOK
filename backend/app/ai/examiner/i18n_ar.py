@@ -14,6 +14,7 @@ import re
 from collections.abc import Callable
 
 from .contracts import SimulationEvaluationReport
+from .labels import ITEM_LABELS, arabic_label
 
 _Rep = str | Callable[[re.Match[str]], str]
 
@@ -297,6 +298,23 @@ def _with_teaching_points(text: str | None, table: dict[str, str]) -> str | None
     return text
 
 
+_LABEL_RE = re.compile(
+    r"(?<![\w])(" + "|".join(re.escape(en) for en, _ in sorted(
+        ((en, ar) for en, ar in ITEM_LABELS.values()), key=lambda p: -len(p[0]))) + r")(?![\w])"
+)
+
+
+def _labels_ar(text: str | None) -> str | None:
+    """Replace the item names we produced (e.g. "Respiratory rate") by their Arabic names."""
+    if not text:
+        return text
+    return _LABEL_RE.sub(lambda m: arabic_label(m[1]) or m[1], text)
+
+
+def _name(text: str) -> str:
+    return arabic_label(text) or _labels_ar(translate(text)) or text
+
+
 def localize_report(
     report: SimulationEvaluationReport, *, teaching_points: dict[str, str] | None = None
 ) -> SimulationEvaluationReport:
@@ -306,29 +324,30 @@ def localize_report(
     r = report.model_copy(deep=True)
     r.language = "ar"
     r.clinical_competency_band = translate(r.clinical_competency_band) or ""
-    r.summary_feedback = translate(r.summary_feedback) or ""
-    r.strengths = [translate(s) or "" for s in r.strengths]
-    r.areas_for_improvement = [translate(s) or "" for s in r.areas_for_improvement]
+    r.summary_feedback = _labels_ar(translate(r.summary_feedback)) or ""
+    r.strengths = [_labels_ar(translate(s)) or "" for s in r.strengths]
+    r.areas_for_improvement = [_labels_ar(translate(s)) or "" for s in r.areas_for_improvement]
     r.diagnosis_evaluation.explanation = translate(r.diagnosis_evaluation.explanation) or ""
     for b in r.category_breakdown:
         b.label = translate(b.label) or b.label
     for a in r.evaluated_actions:
-        a.action_name = translate(a.action_name) or a.action_name
+        a.action_name = _name(a.action_name)
         a.expected_status = translate(a.expected_status) or a.expected_status
         a.clinical_context = translate(a.clinical_context) or a.clinical_context
         a.related_findings = translate(a.related_findings) if a.related_findings and a.related_findings.startswith("Expected:") else a.related_findings
-        a.explanation = _with_teaching_points(translate(a.explanation), tp) or a.explanation
+        a.explanation = _labels_ar(_with_teaching_points(translate(a.explanation), tp)) or a.explanation
         a.clinical_importance = translate(a.clinical_importance) or a.clinical_importance
         a.timing_note = translate(a.timing_note)
     for m in r.missed_critical_and_high_actions:
-        m.action_name = translate(m.action_name) or m.action_name
+        m.action_name = _name(m.action_name)
         m.clinical_rationale = _with_teaching_points(translate(m.clinical_rationale), tp) or m.clinical_rationale
     for d in r.domain_scores:
         d.label = translate(d.label) or d.label
         for item in d.items:
-            item.label = translate(item.label) or item.label
+            item.evidence = arabic_label(item.evidence) or item.evidence
+            item.label = _name(item.label)
     for c in r.critical_errors:
-        c.message = translate(c.message) or c.message
+        c.message = _labels_ar(translate(c.message)) or c.message
     for f in r.review_flags:
         f.message = translate(f.message) or f.message
     return r

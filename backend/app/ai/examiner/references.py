@@ -22,7 +22,8 @@ from collections import Counter
 from typing import Any
 
 from app.ai.rag.models import RetrievedEvidence
-from app.ai.rag.retriever import KnowledgeRetriever
+from app.ai.rag.repair import section_spans
+from app.ai.rag.retriever import KnowledgeRetriever, best_passage
 from app.ai.rag.text import tokenize
 
 _SECTION_FOR_CATEGORY: dict[str, str] = {
@@ -34,6 +35,7 @@ _SECTION_FOR_CATEGORY: dict[str, str] = {
     "treatments_and_management": "Treatment and management",
 }
 _SECTION_BONUS = 1.3
+_GUIDELINE_CHARS = 200
 _MIN_COVERAGE = 0.25
 _MIN_SCORE = 2.0
 _UNSCOPED_MIN_COVERAGE = 0.7
@@ -69,6 +71,7 @@ class ReferenceFinder:
     ) -> None:
         self.rag = rag
         self.used: Counter[str] = Counter()
+        self.quoted: set[str] = set()
         self.topic_chapters = topic_chapters(rag, english_words(diagnosis_query))
         # The diagnosis words that name a chapter ("pneumonia"), for short
         # treatment/diagnosis queries; generic words ("community acquired")
@@ -109,6 +112,9 @@ class ReferenceFinder:
         needed = min(2, len(terms))
         ranked: list[tuple[float, RetrievedEvidence]] = []
         for hit in hits:
+            hit = self._focus(hit, wanted_section, query)
+            if hit.passage.strip() in self.quoted:
+                continue  # the report never quotes the same passage twice
             if not self._eligible(hit, category):
                 continue
             # One shared word is chance ("fasting" vs "fast breathing").
@@ -124,7 +130,33 @@ class ReferenceFinder:
         chosen = [hit for _, hit in ranked[:limit]]
         for hit in chosen:
             self.used[hit.chunk.chunk_id] += 1
+            self.quoted.add(hit.passage.strip())
         return chosen
+
+    @staticmethod
+    def _focus(hit: RetrievedEvidence, wanted_section: str | None, query: str) -> RetrievedEvidence:
+        """Quote from the part of the chunk that answers the action.
+
+        A textbook chunk can span two sections (the end of the examination and
+        the start of the investigations); a CBC is then quoted from, and
+        labelled with, the investigations part.  Guideline chart pages are
+        tables whose columns the text extraction interleaves, so only their
+        best one or two lines are quoted.
+        """
+        chunk = hit.chunk
+        terms = tokenize(query)
+        if chunk.source_type == "guideline":
+            return hit.model_copy(update={"passage": best_passage(chunk.text, terms, max_chars=_GUIDELINE_CHARS)})
+        spans = section_spans(chunk.text)
+        if wanted_section and chunk.section != wanted_section:
+            part = next(((a, b) for name, a, b in spans if name == wanted_section), None)
+            if part is not None:
+                passage = best_passage(chunk.text[part[0]:part[1]], terms)
+                return hit.model_copy(update={
+                    "passage": passage,
+                    "chunk": chunk.model_copy(update={"section": wanted_section}),
+                })
+        return hit
 
 
 # IMCI is organised by symptom, so no chapter title names a diagnosis.  This

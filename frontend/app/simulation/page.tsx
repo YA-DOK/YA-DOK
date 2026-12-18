@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import AIEvaluatorReport from "@/components/simulation/AIEvaluatorReport";
+import { readUiLanguage } from "@/lib/ui-language";
 import { createClient } from "@/lib/supabase/client";
 
 type Phase =
@@ -124,16 +125,10 @@ function getResponseText(data: unknown): string {
 }
 
 export default function SimulationPage() {
-  // The report follows the language chosen in the simulation UI (saved by the
-  // simulation workspace under this key); English until one is chosen.
-  const [reportLanguage, setReportLanguage] = useState<"en" | "ar">("en");
+  // The report follows the app's UI language (see lib/ui-language).
+  const [reportLanguage, setReportLanguage] = useState<"en" | "ar" | null>(null);
   useEffect(() => {
-    const read = () => {
-      try {
-        const saved = localStorage.getItem("yadok:simulation:lang");
-        if (saved === "ar" || saved === "en") setReportLanguage(saved);
-      } catch { /* storage may be disabled */ }
-    };
+    const read = () => setReportLanguage(readUiLanguage());
     read();
     window.addEventListener("storage", read);
     return () => window.removeEventListener("storage", read);
@@ -1052,7 +1047,7 @@ export default function SimulationPage() {
               </div>
             </div>
 
-            {isCompleted && session && (
+            {isCompleted && session && reportLanguage && (
               <AIEvaluatorReport sessionId={session.session_id} language={reportLanguage} />
             )}
           </>

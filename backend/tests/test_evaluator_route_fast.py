@@ -18,7 +18,7 @@ class CountingJudge:
 
     async def generate(self, messages, **kwargs):
         self.calls += 1
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.3)
         return json.dumps(FIRST_RUN_VERDICT, ensure_ascii=False)
 
 
@@ -30,6 +30,8 @@ def _setup(monkeypatch, judge):
     monkeypatch.setattr(route, "_optional_llm", lambda: None)
     monkeypatch.setattr(route, "_LOCAL_EVALUATIONS", {})
     route._IN_FLIGHT.clear()
+    route._COMPLETED_SESSIONS.clear()
+    route._QUICK_REPORTS.clear()
     judge_module._VERDICT_CACHE.clear()  # each test pays for its own judge call
     return session
 
@@ -39,16 +41,56 @@ def _get(**kw):
     return route.get_simulation_evaluation("route-fast-test", {"id": "u"}, **params)
 
 
-def test_quick_report_needs_no_llm_and_says_the_judge_follows(monkeypatch):
+def test_quick_report_comes_first_and_the_judged_run_starts_with_it(monkeypatch):
     judge = CountingJudge()
     _setup(monkeypatch, judge)
-    quick = asyncio.run(_get(judge=False))
-    assert judge.calls == 0
-    assert quick.ai_review_pending and quick.scoring_method == "rules"
-    full = asyncio.run(_get())
+
+    async def flow():
+        quick = await _get(judge=False)
+        # The quick answer does not wait for the judge (it sleeps 300 ms).
+        assert quick.ai_review_pending and quick.scoring_method == "rules"
+        full = await _get()
+        again = await _get(judge=False)
+        return full, again
+
+    full, again = asyncio.run(flow())
+    assert judge.calls == 1  # started by the quick request, awaited by the full one
     assert full.scoring_method == "rules+judge" and not full.ai_review_pending
     # Once the judged report exists, even the quick request returns it.
-    assert asyncio.run(_get(judge=False)).scoring_method == "rules+judge"
+    assert again.scoring_method == "rules+judge"
+
+
+def test_completed_session_is_loaded_once(monkeypatch):
+    _setup(monkeypatch, CountingJudge())
+    loads = []
+    real = route._load_owned_session_and_blueprint
+    monkeypatch.setattr(route, "_load_owned_session_and_blueprint",
+                        lambda sid, user: loads.append(sid) or real(sid, user))
+
+    async def flow():
+        await _get(judge=False)
+        await _get()
+
+    asyncio.run(flow())
+    assert len(loads) == 1
+
+
+def test_duplicate_quick_requests_share_one_computation(monkeypatch):
+    _setup(monkeypatch, CountingJudge())
+    runs = []
+    real = route.AIEvaluatorService.evaluate_session
+
+    async def counting(self, *a, **kw):
+        runs.append(self.judge_llm is None)
+        return await real(self, *a, **kw)
+
+    monkeypatch.setattr(route.AIEvaluatorService, "evaluate_session", counting)
+
+    async def both():
+        return await asyncio.gather(_get(judge=False), _get(judge=False))
+
+    asyncio.run(both())
+    assert runs.count(True) == 1  # one quick (rules-only) computation
 
 
 def test_concurrent_requests_share_one_judged_run(monkeypatch):
