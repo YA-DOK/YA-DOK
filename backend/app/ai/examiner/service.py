@@ -30,6 +30,7 @@ from app.ai.rag.models import RetrievedEvidence
 from app.ai.rag.retriever import KnowledgeRetriever, get_retriever
 from app.simulation.engine import SimulationEvent, SimulationSession
 
+from .diagnosis_terms import english_diagnosis_terms, matches_synonym
 from .history_topics import items_asked_by_question, topics_in_question
 from .references import ReferenceFinder, english_words, item_query
 
@@ -148,7 +149,7 @@ def _tokens(value: str) -> set[str]:
 
 
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
-EVALUATOR_VERSION = "2026.12.18-phase2a"
+EVALUATOR_VERSION = "2026.12.18-phase2b"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -366,17 +367,47 @@ def _priority_for_item(
     return "medium"
 
 
-def _match_diagnosis(submitted: str | None, expected: str | None, differentials: list[str]) -> tuple[EvaluationStatus, str]:
+def _match_diagnosis(
+    submitted: str | None,
+    expected: str | None,
+    differentials: list[str],
+    synonyms: list[str] | tuple[str, ...] = (),
+) -> tuple[EvaluationStatus, str]:
     if not submitted or not submitted.strip():
         return (
             "not_approved",
             "No final diagnosis was submitted before the simulation ended.",
         )
+    english_terms = english_diagnosis_terms(submitted)
+    if expected and (
+        matches_synonym(submitted, list(synonyms))
+        or matches_synonym(" ".join(english_terms), list(synonyms))
+    ):
+        return (
+            "approved",
+            f"Correctly identified the primary diagnosis ({expected}), matching the patient's presentation, examination signs, and diagnostic workup.",
+        )
+    # Arabic diagnosis names are matched through their English terms; the
+    # better of the two readings counts.
+    shown = submitted.strip()
+    if english_terms:
+        rank = {"approved": 0, "partially_approved": 1, "not_approved": 2}
+        readings = [
+            _match_english(submitted, shown, expected, differentials),
+            _match_english(" ".join(english_terms), shown, expected, differentials),
+        ]
+        return min(readings, key=lambda r: rank.get(r[0], 3))
+    return _match_english(submitted, shown, expected, differentials)
+
+
+def _match_english(
+    submitted: str, shown: str, expected: str | None, differentials: list[str]
+) -> tuple[EvaluationStatus, str]:
     sub_norm = _norm(submitted)
     if not expected:
         return (
             "partially_approved",
-            f"Recorded diagnosis '{submitted.strip()}'. Case blueprint has no structured reference diagnosis label, so clinical reasoning was reviewed against case findings and pediatric guidelines.",
+            f"Recorded diagnosis '{shown}'. Case blueprint has no structured reference diagnosis label, so clinical reasoning was reviewed against case findings and pediatric guidelines.",
         )
     exp_norm = _norm(expected)
     if exp_norm in sub_norm or sub_norm in exp_norm:
@@ -389,23 +420,23 @@ def _match_diagnosis(submitted: str | None, expected: str | None, differentials:
     if exp_tokens and len(sub_tokens & exp_tokens) / len(exp_tokens) >= 0.6:
         return (
             "approved",
-            f"Submitted diagnosis ('{submitted.strip()}') accurately captures the expected clinical diagnosis ({expected}).",
+            f"Submitted diagnosis ('{shown}') accurately captures the expected clinical diagnosis ({expected}).",
         )
     for diff in differentials:
         diff_tokens = _tokens(diff)
         if _norm(diff) in sub_norm or (diff_tokens and len(sub_tokens & diff_tokens) / len(diff_tokens) >= 0.6):
             return (
                 "partially_approved",
-                f"Submitted '{submitted.strip()}', which is a plausible differential diagnosis ({diff}), whereas the primary case diagnosis is {expected}.",
+                f"Submitted '{shown}', which is a plausible differential diagnosis ({diff}), whereas the primary case diagnosis is {expected}.",
             )
     if exp_tokens and (sub_tokens & exp_tokens):
         return (
             "partially_approved",
-            f"Submitted '{submitted.strip()}', which overlaps partially with the clinical picture but misses the specific diagnosis ({expected}).",
+            f"Submitted '{shown}', which overlaps partially with the clinical picture but misses the specific diagnosis ({expected}).",
         )
     return (
         "not_approved",
-        f"Submitted '{submitted.strip()}', which does not match the case diagnosis ({expected}) supported by the history, physical signs, and investigations.",
+        f"Submitted '{shown}', which does not match the case diagnosis ({expected}) supported by the history, physical signs, and investigations.",
     )
 
 
@@ -872,6 +903,7 @@ class AIEvaluatorService:
                     submitted_diagnosis=sub_diag,
                     expected_diagnosis=gt["final_diagnosis"],
                     differentials=gt["differentials"],
+                    diagnosis_synonyms=gt["diagnosis_terms"],
                     history_count=history_count_so_far,
                     exam_count=exam_count_so_far,
                     case_topic=case_topic,
@@ -911,6 +943,7 @@ class AIEvaluatorService:
                     submitted_diagnosis=session.diagnosis,
                     expected_diagnosis=gt["final_diagnosis"],
                     differentials=gt["differentials"],
+                    diagnosis_synonyms=gt["diagnosis_terms"],
                     history_count=history_count_so_far,
                     exam_count=exam_count_so_far,
                     case_topic=case_topic,
@@ -928,7 +961,7 @@ class AIEvaluatorService:
         )
 
         diag_status, diag_expl = _match_diagnosis(
-            session.diagnosis, gt["final_diagnosis"], gt["differentials"]
+            session.diagnosis, gt["final_diagnosis"], gt["differentials"], gt["diagnosis_terms"]
         )
         diag_refs = self._retrieve_for_action(
             f"diagnosis {self._finder.diagnosis_words if self._finder else case_topic}", "final_diagnosis"
@@ -1130,8 +1163,11 @@ class AIEvaluatorService:
         history_count: int,
         exam_count: int,
         case_topic: str,
+        diagnosis_synonyms: list[str] | None = None,
     ) -> EvaluatedAction:
-        status, expl = _match_diagnosis(submitted_diagnosis, expected_diagnosis, differentials)
+        status, expl = _match_diagnosis(
+            submitted_diagnosis, expected_diagnosis, differentials, diagnosis_synonyms or []
+        )
         timing_ok = history_count > 0 and exam_count > 0
         timing_note = None
         if submitted_diagnosis and not timing_ok:
