@@ -32,10 +32,13 @@ class Settings(BaseSettings):
     llm_provider: str = "openrouter"
     openrouter_api_key: str = ""
     llm_model: str = ""
-    # AI Evaluator rubric judge: one call per evaluated session. Empty model =
-    # use llm_model; evaluator_judge_enabled=false = rules only.
+    # AI Evaluator rubric judge: the only LLM call per evaluation (it also
+    # writes the coaching note). Its own model, never the patient's LLM_MODEL by
+    # accident; gpt-6-luna was among the cheapest OpenRouter models in Dec 2026.
+    # evaluator_judge_enabled=false = rules only (no LLM call at all).
     evaluator_judge_enabled: bool = True
-    evaluator_judge_model: str = ""
+    evaluator_judge_model: str = "openai/gpt-6-luna"
+    evaluator_judge_timeout_seconds: float = 30.0
 
     # Pediatric RAG knowledge directory
     rag_knowledge_dir: str = ""

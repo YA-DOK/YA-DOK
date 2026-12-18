@@ -140,3 +140,57 @@ def test_parse_handles_fenced_json():
     result = parse_and_verify(raw, inp)
     assert result.history == {"chief_complaint": "What brings you here today?"}
     assert result.diagnosis_verdict is None  # no diagnosis submitted -> no verdict
+
+
+class RecordingLLM(FakeJudge):
+    def __init__(self, replies):
+        super().__init__({})
+        self.replies = list(replies)
+        self.systems: list[str] = []
+
+    async def generate(self, messages, **kwargs):
+        self.calls += 1
+        self.systems.append(messages[0]["content"])
+        reply = self.replies.pop(0)
+        return reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False)
+
+
+def test_one_llm_call_per_evaluation_with_coaching():
+    summary_llm = FakeJudge("should not be called")
+    judge = FakeJudge({**FIRST_RUN_VERDICT, "coaching": "Ask about danger signs before ordering tests."})
+    session, bp = load_session()
+    report = asyncio.run(AIEvaluatorService(retriever=NoEvidence(), llm=summary_llm, judge_llm=judge)
+                         .evaluate_session(session, full_blueprint=bp))
+    assert (judge.calls, summary_llm.calls) == (1, 0)
+    assert report.summary_feedback.endswith("Ask about danger signs before ordering tests.")
+    assert report.summary_feedback.startswith("Overall clinical score")  # deterministic facts kept
+
+
+def test_coaching_with_numbers_is_dropped():
+    report = run(FakeJudge({**FIRST_RUN_VERDICT, "coaching": "You scored 45%, try harder."}))
+    assert "try harder" not in report.summary_feedback
+
+
+def test_teaching_points_follow_the_ui_language_and_switch_reuses_verdicts():
+    from app.ai.examiner import judge as judge_module
+
+    judge_module.TEACHING_POINTS_AR.clear()
+    session, bp = load_session()
+    service = AIEvaluatorService(retriever=NoEvidence())
+    points = []
+    for item in bp["history_items"] + bp["exam_items"] + bp.get("investigations", []) + bp.get("imaging", []):
+        tp = item.get("teaching_point")
+        if tp and tp not in points:
+            points.append(tp)
+    llm = RecordingLLM([
+        {**FIRST_RUN_VERDICT, "coaching": "Good structure."},           # English run: full judge
+        {"teaching_points_ar": [f"نقطة تعليمية {i}" for i in range(len(points))]},  # Arabic: translate only
+    ])
+    service.judge_llm = llm
+    en = asyncio.run(service.evaluate_session(session, full_blueprint=bp, language="en"))
+    ar = asyncio.run(service.evaluate_session(session, full_blueprint=bp, language="ar"))
+    assert llm.calls == 2 and llm.systems[1].startswith("Translate")
+    assert en.overall_score_percent == ar.overall_score_percent
+    rationales = [m.clinical_rationale for m in ar.missed_critical_and_high_actions]
+    assert rationales and all("نقطة تعليمية" in r for r in rationales)
+    assert not any("Measure and document temperature" in r for r in rationales)

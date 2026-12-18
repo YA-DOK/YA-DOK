@@ -36,9 +36,9 @@ def _optional_llm() -> OpenRouterProvider | None:
 
 def _optional_judge() -> OpenRouterProvider | None:
     """The evaluator's rubric judge; None (rules only) without a key or when disabled."""
-    model = settings.evaluator_judge_model.strip() or settings.llm_model.strip()
+    model = settings.evaluator_judge_model.strip()
     if settings.evaluator_judge_enabled and settings.openrouter_api_key.strip() and model:
-        return OpenRouterProvider(model=model, timeout=45.0)
+        return OpenRouterProvider(model=model, timeout=settings.evaluator_judge_timeout_seconds)
     return None
 
 

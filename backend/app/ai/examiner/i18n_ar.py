@@ -288,7 +288,21 @@ def translate(text: str | None) -> str | None:
     return " ".join(out)
 
 
-def localize_report(report: SimulationEvaluationReport) -> SimulationEvaluationReport:
+def _with_teaching_points(text: str | None, table: dict[str, str]) -> str | None:
+    if not text or not table:
+        return text
+    for en in sorted(table, key=len, reverse=True):
+        if en in text:
+            text = text.replace(en, table[en])
+    return text
+
+
+def localize_report(
+    report: SimulationEvaluationReport, *, teaching_points: dict[str, str] | None = None
+) -> SimulationEvaluationReport:
+    """Arabic report.  ``teaching_points`` maps case teaching points (English) to
+    Arabic translations made by the judge; untranslated ones stay English."""
+    tp = teaching_points or {}
     r = report.model_copy(deep=True)
     r.language = "ar"
     r.clinical_competency_band = translate(r.clinical_competency_band) or ""
@@ -303,12 +317,12 @@ def localize_report(report: SimulationEvaluationReport) -> SimulationEvaluationR
         a.expected_status = translate(a.expected_status) or a.expected_status
         a.clinical_context = translate(a.clinical_context) or a.clinical_context
         a.related_findings = translate(a.related_findings) if a.related_findings and a.related_findings.startswith("Expected:") else a.related_findings
-        a.explanation = translate(a.explanation) or a.explanation
+        a.explanation = _with_teaching_points(translate(a.explanation), tp) or a.explanation
         a.clinical_importance = translate(a.clinical_importance) or a.clinical_importance
         a.timing_note = translate(a.timing_note)
     for m in r.missed_critical_and_high_actions:
         m.action_name = translate(m.action_name) or m.action_name
-        m.clinical_rationale = translate(m.clinical_rationale) or m.clinical_rationale
+        m.clinical_rationale = _with_teaching_points(translate(m.clinical_rationale), tp) or m.clinical_rationale
     for d in r.domain_scores:
         d.label = translate(d.label) or d.label
         for item in d.items:

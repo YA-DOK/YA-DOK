@@ -15,9 +15,16 @@ What it judges:
   in any language or wording;
 * management: which expected steps the submitted plan covers, and whether it
   contains anything unsafe.
+
+The same call also writes a short coaching note in the report language (this
+replaces the separate summary call: one LLM call per evaluation) and, for an
+Arabic report, translates the case's teaching points.  Translations are cached
+per text and verdicts per session, so switching the report language does not
+re-run the judge.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -35,6 +42,11 @@ JUDGE_COMMUNICATION: dict[str, str] = {
     "explained_next_steps": "Explained to the caregiver what happens next (examination, tests or plan)",
 }
 _VERDICTS = ("correct", "partially_correct", "incorrect")
+# Process-wide caches.  Teaching points are fixed per case, so each is
+# translated once; verdicts are kept per session so a language switch reuses them.
+TEACHING_POINTS_AR: dict[str, str] = {}
+_VERDICT_CACHE: dict[str, JudgeResult] = {}
+_VERDICT_CACHE_SIZE = 256
 _MAX_TURNS = 60
 
 
@@ -48,6 +60,9 @@ class JudgeInput:
     submitted_diagnosis: str
     expected_management: list[str]
     submitted_plan: str
+    language: str = "en"
+    # English teaching points still needing an Arabic translation (Arabic report only).
+    teaching_points: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -60,6 +75,7 @@ class JudgeResult:
     unsafe_quote: str = ""
     unsafe_reason: str = ""
     dropped_quotes: int = 0
+    coaching: dict[str, str] = field(default_factory=dict)  # language -> note
 
 
 def _squash(text: str) -> str:
@@ -90,14 +106,20 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
             "submitted": inp.submitted_diagnosis,
         },
         "management": {"expected_steps": inp.expected_management, "submitted_plan": inp.submitted_plan},
+        "report_language": "Arabic (simple Modern Standard Arabic)" if inp.language == "ar" else "English",
     }
+    if inp.teaching_points:
+        payload["teaching_points_to_translate"] = inp.teaching_points
     schema = {
         "history": [{"item_id": "str", "asked": "bool", "turn": "int", "quote": "student's exact words"}],
         "communication": [{"item_id": "str", "done": "bool", "turn": "int", "quote": "student's exact words"}],
         "diagnosis": {"verdict": "correct|partially_correct|incorrect", "reason": "one short sentence"},
         "management": [{"step": "expected step, copied", "covered": "bool", "quote": "exact words from the plan"}],
         "unsafe_management": {"present": "bool", "quote": "exact words from the plan", "reason": "str"},
+        "coaching": "1-2 sentences of feedback for the student, in report_language, no numbers or scores",
     }
+    if inp.teaching_points:
+        schema["teaching_points_ar"] = ["Arabic translation of each teaching_points_to_translate, same order"]
     system = (
         "You grade a medical student's simulated paediatric encounter. The student may write English, "
         "Arabic, Egyptian Arabic, Arabizi or a mix; judge meaning, not language.\n"
@@ -112,6 +134,11 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
         "narrower form; otherwise 'incorrect'. Empty submission is 'incorrect'.\n"
         "- management: for each expected step, covered=true only if the plan contains it; quote the plan. "
         "unsafe_management.present=true only for a clearly harmful or contraindicated instruction.\n"
+        "- coaching: the single most useful advice about how the student talked to the caregiver and "
+        "reasoned, written in report_language; never mention scores, percentages or counts. Write "
+        "reasons in report_language too.\n"
+        "- teaching_points_ar (only if teaching_points_to_translate is given): simple Modern Standard "
+        "Arabic, keep drug names, units and medical abbreviations in English.\n"
         "- Do not grade anything else and do not give scores. Reply with JSON only, matching this shape: "
         + json.dumps(schema)
     )
@@ -199,6 +226,16 @@ def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
     for step in inp.expected_management:
         if step not in seen:
             result.management_steps.append((step, False, ""))
+    coaching = re.sub(r"\s+", " ", str(data.get("coaching") or "")).strip()
+    # The score comes from code: drop a note that quotes numbers.
+    if coaching and not re.search(r"\d|٪|%", coaching):
+        result.coaching[inp.language] = coaching[:400]
+    translated = data.get("teaching_points_ar")
+    if isinstance(translated, list) and len(translated) == len(inp.teaching_points):
+        for en, ar in zip(inp.teaching_points, translated, strict=True):
+            ar = str(ar or "").strip()
+            if ar and re.search(r"[\u0600-\u06FF]", ar):
+                TEACHING_POINTS_AR[en] = ar[:400]
     unsafe = data.get("unsafe_management") if isinstance(data.get("unsafe_management"), dict) else {}
     if unsafe.get("present") and quote_in(str(unsafe.get("quote") or ""), inp.submitted_plan):
         result.unsafe_quote = str(unsafe.get("quote"))[:200]
@@ -206,10 +243,51 @@ def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
     return result
 
 
+def verdict_key(session_id: str, version: str, inp: JudgeInput) -> str:
+    blob = json.dumps([inp.turns, inp.submitted_diagnosis, inp.submitted_plan], ensure_ascii=False)
+    return f"{session_id}:{version}:{hashlib.sha256(blob.encode()).hexdigest()[:16]}"
+
+
+def cached_verdict(key: str) -> JudgeResult | None:
+    return _VERDICT_CACHE.get(key)
+
+
+def remember_verdict(key: str, result: JudgeResult) -> None:
+    if len(_VERDICT_CACHE) >= _VERDICT_CACHE_SIZE:
+        _VERDICT_CACHE.pop(next(iter(_VERDICT_CACHE)))
+    _VERDICT_CACHE[key] = result
+
+
+async def translate_teaching_points(llm: Any, texts: list[str]) -> None:
+    """Translation-only call, used when a cached verdict is reused for Arabic."""
+    if llm is None or not texts:
+        return
+    messages = [
+        {"role": "system", "content": (
+            "Translate each paediatric teaching point into simple Modern Standard Arabic. Keep drug "
+            "names, units and medical abbreviations in English. Reply with JSON only: "
+            '{"teaching_points_ar": ["...", ...]} in the same order.')},
+        {"role": "user", "content": json.dumps(texts, ensure_ascii=False)},
+    ]
+    try:
+        raw = await llm.generate(messages, temperature=0, max_tokens=60 * len(texts) + 100)
+    except Exception as exc:  # noqa: BLE001 - optional: English teaching points remain
+        logger.warning("evaluator_translation_failed error=%s", type(exc).__name__)
+        return
+    data = _extract_json(raw) or {}
+    translated = data.get("teaching_points_ar")
+    if isinstance(translated, list) and len(translated) == len(texts):
+        for en, ar in zip(texts, translated, strict=True):
+            ar = str(ar or "").strip()
+            if ar and re.search(r"[\u0600-\u06FF]", ar):
+                TEACHING_POINTS_AR[en] = ar[:400]
+
+
 async def run_judge(llm: Any, inp: JudgeInput, *, max_tokens: int = 1400) -> JudgeResult | None:
     """One structured call; None on any failure (the evaluator then uses rules only)."""
     if llm is None or not (inp.turns or inp.submitted_diagnosis or inp.submitted_plan):
         return None
+    max_tokens += 60 * len(inp.teaching_points)
     messages = build_messages(inp)
     try:
         try:

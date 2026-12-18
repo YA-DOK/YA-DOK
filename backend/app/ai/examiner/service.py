@@ -33,7 +33,16 @@ from app.simulation.engine import SimulationEvent, SimulationSession
 from .diagnosis_terms import english_diagnosis_terms, matches_synonym
 from .history_topics import items_asked_by_question, topics_in_question
 from .i18n_ar import localize_report
-from .judge import JudgeInput, JudgeResult, run_judge
+from .judge import (
+    TEACHING_POINTS_AR,
+    JudgeInput,
+    JudgeResult,
+    cached_verdict,
+    remember_verdict,
+    run_judge,
+    translate_teaching_points,
+    verdict_key,
+)
 from .matrix import (
     COMMUNICATION_ADVICE,
     PASS_MARK,
@@ -163,7 +172,7 @@ def _tokens(value: str) -> set[str]:
 _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|breath", re.IGNORECASE)
 
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
-EVALUATOR_VERSION = "2026.12.18-ar1"
+EVALUATOR_VERSION = "2026.12.18-ar2"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -538,6 +547,17 @@ def _deterministic_summary(
         else:
             parts.append("Management plan is incomplete.")
     return " ".join(parts)
+
+
+def _case_teaching_points(indexed: dict[str, Any]) -> list[str]:
+    """Distinct teaching points of the case, in a stable order."""
+    seen: dict[str, None] = {}
+    for key in ("history_by_id", "exams", "labs", "imaging"):
+        for item in (indexed.get(key) or {}).values():
+            tp = str(item.get("teaching_point") or "").strip()
+            if tp:
+                seen.setdefault(tp, None)
+    return list(seen)
 
 
 def _apply_judge_to_actions(
@@ -1026,8 +1046,12 @@ class AIEvaluatorService:
             )
 
         judged = None
+        teaching_points = _case_teaching_points(indexed)
         if self.judge_llm is not None:
-            judged = await run_judge(self.judge_llm, JudgeInput(
+            untranslated = (
+                [t for t in teaching_points if t not in TEACHING_POINTS_AR] if language == "ar" else []
+            )
+            judge_input = JudgeInput(
                 turns=transcript,
                 history_items=list(indexed["history_by_id"].values()),
                 expected_diagnosis=gt["final_diagnosis"],
@@ -1036,7 +1060,18 @@ class AIEvaluatorService:
                 submitted_diagnosis=(session.diagnosis or "").strip(),
                 expected_management=gt["expected_management"],
                 submitted_plan=(session.treatment_plan or "").strip(),
-            ))
+                language=language,
+                teaching_points=untranslated,
+            )
+            key = verdict_key(session.session_id, EVALUATOR_VERSION, judge_input)
+            judged = cached_verdict(key)
+            if judged is None:
+                judged = await run_judge(self.judge_llm, judge_input)
+                if judged is not None:
+                    remember_verdict(key, judged)
+            elif untranslated:
+                # Same session, other language: reuse the verdicts, translate only.
+                await translate_teaching_points(self.judge_llm, untranslated)
         if judged is not None:
             # With the judge, an item counts only if the student asked it:
             # judge (quote verified) or the question named it (glossary).
@@ -1136,7 +1171,8 @@ class AIEvaluatorService:
             ),
         )
         llm_summary: str | None = None
-        if self.llm is not None:
+        # With the judge, its coaching note replaces the separate summary call.
+        if self.llm is not None and judged is None:
             llm_summary = await self._summarize_with_llm(
                 case_topic=case_topic,
                 overall_score=overall_score,
@@ -1186,7 +1222,9 @@ class AIEvaluatorService:
             scoring_method="rules+judge" if judged is not None else "rules",
         )
         if language == "ar":
-            report = localize_report(report)
+            report = localize_report(report, teaching_points=TEACHING_POINTS_AR)
+        if judged is not None and judged.coaching.get(language):
+            report.summary_feedback = f"{report.summary_feedback} {judged.coaching[language]}"
         if llm_summary:
             # Written by the LLM in the requested language from the same facts.
             report.summary_feedback = llm_summary
