@@ -219,6 +219,15 @@ CURATED_TEXT_FIXES: dict[str, list[tuple[str, str]]] = {
         ("* 2m-ly ===> >50 cycles/min.", "* 2 months - 1 year: > 50 cycles/min."),
         ("* >Lly= _-=-==> >40 cycles/min.", "* > 1 year: > 40 cycles/min."),
     ],
+    # Two columns of the X-ray text ran into the CBC heading; the CBC finding
+    # opens the next page (chunk 0023) and is repeated here so the heading has it.
+    "clinical-cases-paediatrics:0022": [
+        (("Empyema : white homogenous Opacity with c\nobliteration of costo-phrenic angle in the affec\n"
+          "2. Complete blood picture :\nOncave upper border and\nted side."),
+         ("Empyema : white homogenous opacity with concave upper border and\n"
+          "obliteration of costo-phrenic angle in the affected side.\n"
+          "2. Complete blood picture :\nLeucocytosis occurs more in bacterial Pneumonia.")),
+    ],
 }
 # Table rules left at the end of a line ("Decreased in septic shock. | |").
 _TRAILING_RULES = re.compile(r"(?:\s*\|)+[ \t]*$", re.MULTILINE)

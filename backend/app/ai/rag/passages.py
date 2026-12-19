@@ -8,6 +8,7 @@ an exact excerpt of the stored chunk.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from .models import KnowledgeChunk
@@ -107,9 +108,25 @@ _TOKEN = re.compile(r"[A-Za-z][A-Za-z'’-]*|\d+(?:\.\d+)?")
 _CELL_LABEL = re.compile(r"\w\*?:\s+\S")
 
 
-def line_is_clean(line: str, *, chart: bool = False) -> bool:
+def _cut_word(word: str, vocab: Mapping[str, int] | None, *, end: bool) -> bool:
+    """A word the scan cut at a line edge: unknown to the corpus, but the start
+    ("havin", "cou") or the end ("ted") of a word it knows.  A rare whole word
+    ("coryza") is kept."""
+    w = word.lower()
+    if vocab is None or len(w) < 2 or not w.isalpha() or vocab.get(w, 0) >= 2:
+        return False
+    if end:
+        return any(len(k) > len(w) and k.startswith(w) and n >= 2 for k, n in vocab.items())
+    return any(len(k) > len(w) and k.endswith(w) and n >= 2 for k, n in vocab.items())
+
+
+def line_is_clean(line: str, *, chart: bool = False, vocab: Mapping[str, int] | None = None) -> bool:
     """A line a reader can follow: several words, few stray symbols or word fragments."""
     if chart and len(_CELL_LABEL.findall(line)) >= 2:
+        return False
+    edge = re.findall(r"[A-Za-z]+", line)
+    if edge and (_cut_word(edge[-1], vocab, end=True) and not re.search(r"[.:?)]\s*$", line)
+                 or edge[0][0].islower() and _cut_word(edge[0], vocab, end=False)):
         return False
     stripped = line.strip().lstrip("-•*‘' \t").strip()
     if not stripped.strip(".:;,"):
@@ -130,15 +147,15 @@ def line_is_clean(line: str, *, chart: bool = False) -> bool:
     return len(words) >= 4 or bool(re.search(r"[.:?)]\s*$", stripped)) and len(words) >= 2
 
 
-def readability(text: str, *, chart: bool = False) -> float:
+def readability(text: str, *, chart: bool = False, vocab: Mapping[str, int] | None = None) -> float:
     """Share of the passage's characters that sit on clean lines (0-1)."""
     lines = [ln for ln in text.split("\n") if ln.strip()]
     total = sum(len(ln) for ln in lines)
     if not total:
         return 0.0
-    return round(sum(len(ln) for ln in lines if line_is_clean(ln, chart=chart)) / total, 3)
+    return round(sum(len(ln) for ln in lines if line_is_clean(ln, chart=chart, vocab=vocab)) / total, 3)
 
 
-def readable_lines(text: str, *, chart: bool = False) -> str:
+def readable_lines(text: str, *, chart: bool = False, vocab: Mapping[str, int] | None = None) -> str:
     """The passage without its debris lines (each kept line is verbatim)."""
-    return "\n".join(ln for ln in text.split("\n") if line_is_clean(ln, chart=chart)).strip()
+    return "\n".join(ln for ln in text.split("\n") if line_is_clean(ln, chart=chart, vocab=vocab)).strip()

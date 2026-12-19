@@ -188,7 +188,7 @@ _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|bre
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
 logger = logging.getLogger(__name__)
 
-EVALUATOR_VERSION = "2026.12.19-ar6"
+EVALUATOR_VERSION = "2026.12.19-ar7"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -1434,20 +1434,21 @@ class AIEvaluatorService:
             or plan_concepts & management_concepts(step)
         ]
         ratio = len(matched_steps) / len(expected_management)
-        if ratio >= 0.6:
+        # Same thresholds as the judged path (_apply_judge_to_actions).
+        if ratio >= 0.75:
             status: EvaluationStatus = "approved"
-            expl = f"Management plan covers the key expected interventions ({'; '.join(matched_steps[:3])})."
-        elif ratio > 0:
+            expl = f"Management plan covers the key expected interventions ({'; '.join(x.rstrip('.') for x in matched_steps[:3])})."
+        elif ratio >= 0.34:
             status = "partially_approved"
             missing = [s for s in expected_management if s not in matched_steps][:3]
             expl = (
-                f"Management plan includes appropriate elements ({'; '.join(matched_steps[:2])}) "
-                f"but omits expected steps: {'; '.join(missing)}."
+                f"Management plan includes appropriate elements ({'; '.join(x.rstrip('.') for x in matched_steps[:2])}) "
+                f"but omits expected steps: {'; '.join(x.rstrip('.') for x in missing)}."
             )
         else:
             status = "not_approved"
             expl = (
-                f"Submitted plan ('{submitted_plan[:120]}') does not address the expected case management ({'; '.join(expected_management[:3])})."
+                f"Submitted plan ('{submitted_plan[:120]}') does not address the expected case management ({'; '.join(x.rstrip('.') for x in expected_management[:3])})."
             )
 
         return EvaluatedAction(

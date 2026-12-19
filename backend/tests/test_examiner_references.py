@@ -55,10 +55,12 @@ def test_treatment_never_cites_a_history_page(finder):
 
 def test_reused_passage_loses_rank():
     f = ReferenceFinder(get_retriever(), PNEUMONIA, age_months=18)
-    first = f.find("history fever cough breathing", "history_taking")[0].chunk.chunk_id
-    assert f.used[first] == 1
-    f.find("history fever cough breathing", "history_taking")
-    assert sum(f.used.values()) == 2
+    hit = f.find("history fever cough breathing", "history_taking")[0]
+    assert f.used[hit.chunk.chunk_id] == 1
+    # The same query again never repeats the passage: another one, or none
+    # (unreadable passages are not quoted, so there may be no second one).
+    again = f.find("history fever cough breathing", "history_taking")
+    assert not again or again[0].passage != hit.passage
 
 
 def test_session_references_stay_in_case_chapters():

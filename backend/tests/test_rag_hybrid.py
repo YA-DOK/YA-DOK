@@ -428,3 +428,24 @@ def test_curated_ocr_fix_for_respiratory_rate_cut_offs():
                  if c.chunk_id == "clinical-cases-paediatrics:0019")
     assert "* 2 months - 1 year: > 50 cycles/min." in chunk.text
     assert "1s considered" not in chunk.text and "===" not in chunk.text
+
+
+def test_lines_cut_by_the_scan_are_not_quoted():
+    from collections import Counter
+
+    from app.ai.rag.passages import readable_lines
+
+    vocab = Counter({"history": 9, "of": 9, "contact": 9, "with": 9, "anyone": 9, "having": 9,
+                     "side": 9, "the": 9, "affected": 9})
+    text = "History of contact with anyone havin\nted side.\nHistory of contact with anyone having the affected side."
+    assert readable_lines(text, vocab=vocab) == "History of contact with anyone having the affected side."
+    assert readable_lines(text) == text  # no vocabulary: shape rules only
+
+
+def test_cbc_heading_carries_its_finding():
+    from app.ai.rag.retriever import default_knowledge_dir, load_chunks
+
+    chunk = next(c for c in load_chunks(default_knowledge_dir())
+                 if c.chunk_id == "clinical-cases-paediatrics:0022")
+    assert "2. Complete blood picture :\nLeucocytosis occurs more in bacterial Pneumonia." in chunk.text
+    assert "Oncave" not in chunk.text

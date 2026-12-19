@@ -142,15 +142,22 @@ async def get_simulation_evaluation(
         if ready is not None:
             return ready
         if quick_task is None:
-            quick_task = asyncio.ensure_future(
-                AIEvaluatorService(llm=None, judge_llm=None).evaluate_session(
+            judged_task = task
+
+            async def build_quick() -> SimulationEvaluationReport:
+                report = await AIEvaluatorService(llm=None, judge_llm=None).evaluate_session(
                     session, full_blueprint=full_blueprint, language=lang)
-            )
+                quick = report.model_copy(update={"ai_review_pending": True})
+                # Cached before the task completes, so a request arriving between
+                # its completion and its waiter resuming reuses it.
+                if not judged_task.done():
+                    _QUICK_REPORTS[key] = quick  # until the judged report replaces it
+                return quick
+
+            quick_task = asyncio.ensure_future(build_quick())
             _IN_FLIGHT[quick_key] = quick_task
             quick_task.add_done_callback(lambda _t: _IN_FLIGHT.pop(quick_key, None))
-        quick = (await asyncio.shield(quick_task)).model_copy(update={"ai_review_pending": True})
-        if not task.done():
-            _QUICK_REPORTS[key] = quick  # until the judged report replaces it
+        quick = await asyncio.shield(quick_task)
         logger.info("evaluator_quick_report session=%s load=%.1fs total=%.1fs", session.session_id,
                     loaded - started, time.monotonic() - started)
         return quick

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Mapping
 from typing import Any
 
 from app.ai.rag.models import RetrievedEvidence
@@ -40,6 +41,9 @@ _GUIDELINE_CHARS = 200
 _MIN_COVERAGE = 0.25
 _MIN_SCORE = 2.0
 _UNSCOPED_MIN_COVERAGE = 0.7
+# Candidates per lookup before the chapter filter: other chapters (thalassaemia,
+# rheumatic fever) also say "complete blood picture", so look past them.
+_CANDIDATES = 25
 # For these items a textbook passage must come from the matching section: a
 # history page is no reference for a treatment plan.
 _STRICT_SECTION = frozenset({"treatments_and_management", "final_diagnosis"})
@@ -112,6 +116,24 @@ GUIDELINE_RANK = 0.8
 READABLE_MIN = {"textbook": 0.8, "guideline": 0.9}
 
 
+_VOCABULARIES: dict[int, Counter[str]] = {}
+
+
+def corpus_vocabulary(rag: KnowledgeRetriever) -> Counter[str] | None:
+    """Word counts of the whole knowledge base (once per retriever), to spot cut words."""
+    index = getattr(rag, "index", None)
+    chunks = getattr(index, "chunks", None)
+    if not chunks:
+        return None
+    key = id(rag)
+    if key not in _VOCABULARIES:
+        from app.ai.rag.repair import build_vocabulary
+
+        _VOCABULARIES.clear()  # one live retriever at a time
+        _VOCABULARIES[key] = build_vocabulary(chunks)
+    return _VOCABULARIES[key]
+
+
 class ReferenceFinder:
     def __init__(
         self, rag: KnowledgeRetriever, diagnosis_query: str, *, age_months: float | None = None
@@ -121,6 +143,7 @@ class ReferenceFinder:
         self.used: Counter[str] = Counter()
         self.quoted: set[str] = set()
         self.semantic_ready = False
+        self.vocab = corpus_vocabulary(rag)
         self.topic_chapters = topic_chapters(rag, english_words(diagnosis_query))
         # The diagnosis words that name a chapter ("pneumonia"), for short
         # treatment/diagnosis queries; generic words ("community acquired")
@@ -173,11 +196,11 @@ class ReferenceFinder:
         wanted_section = _SECTION_FOR_CATEGORY.get(category)
         if query_vector is not None:
             hits = self.rag.retrieve(
-                query, limit=10, min_coverage=_MIN_COVERAGE, min_score=_MIN_SCORE,
+                query, limit=_CANDIDATES, min_coverage=_MIN_COVERAGE, min_score=_MIN_SCORE,
                 query_vector=query_vector, prefer_section=wanted_section,
             )
         else:
-            hits = self.rag.retrieve(query, limit=10, min_coverage=_MIN_COVERAGE, min_score=_MIN_SCORE)
+            hits = self.rag.retrieve(query, limit=_CANDIDATES, min_coverage=_MIN_COVERAGE, min_score=_MIN_SCORE)
         terms = set(tokenize(query))
         needed = min(2, len(terms))
         ranked: list[tuple[float, RetrievedEvidence]] = []
@@ -187,12 +210,12 @@ class ReferenceFinder:
             elif hit.passage_section and hit.passage_section != hit.chunk.section:
                 hit = hit.model_copy(update={
                     "chunk": hit.chunk.model_copy(update={"section": hit.passage_section})})
-            if (readable_lines(hit.passage, chart=hit.chunk.source_type == "guideline")
+            if (readable_lines(hit.passage, chart=hit.chunk.source_type == "guideline", vocab=self.vocab)
                     or hit.passage).strip() in self.quoted:
                 continue  # the report never quotes the same passage twice
             if not self._eligible(hit, category):
                 continue
-            if not self._supports(hit, terms, needed):
+            if not self._supports(hit, terms, needed, self.vocab):
                 continue
             rank = hit.score
             if wanted_section and hit.chunk.section == wanted_section:
@@ -210,7 +233,7 @@ class ReferenceFinder:
         ranked.sort(key=lambda pair: pair[0], reverse=True)
         chosen = [
             hit.model_copy(update={"passage": readable_lines(
-                hit.passage, chart=hit.chunk.source_type == "guideline") or hit.passage})
+                hit.passage, chart=hit.chunk.source_type == "guideline", vocab=self.vocab) or hit.passage})
             for _, hit in ranked[:limit]
         ]
         for hit in chosen:
@@ -219,9 +242,12 @@ class ReferenceFinder:
         return chosen
 
     @staticmethod
-    def _supports(hit: RetrievedEvidence, terms: set[str], needed: int) -> bool:
+    def _supports(hit: RetrievedEvidence, terms: set[str], needed: int,
+                  vocab: Mapping[str, int] | None = None) -> bool:
         """Does the quoted passage actually support the item (and can it be read)?"""
         chart = hit.chunk.source_type == "guideline"
+        # Shape decides whether a passage is quotable; the vocabulary only trims
+        # cut lines from the quote (readable_lines), so one cut word does not veto it.
         if readability(hit.passage, chart=chart) < READABLE_MIN.get(hit.chunk.source_type, 0.8):
             return False
         if hit.semantic is not None:
