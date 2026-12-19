@@ -23,7 +23,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.ai.rag.models import RetrievedEvidence
-from app.ai.rag.passages import readability, readable_lines
+from app.ai.rag.passages import is_chart, readability, readable_lines
 from app.ai.rag.repair import section_spans
 from app.ai.rag.retriever import KnowledgeRetriever, best_passage
 from app.ai.rag.text import tokenize
@@ -123,7 +123,7 @@ GUIDELINE_RANK = 0.8
 # Share of a quote that must sit on readable lines (passages.readability): a
 # scanned table or a chart whose columns ran together is never quoted.  Chart
 # rows are judged more strictly, since their cross-column garble reads as text.
-READABLE_MIN = {"textbook": 0.8, "guideline": 0.9}
+READABLE_MIN = {"prose": 0.8, "chart": 0.9}
 
 
 _VOCABULARIES: dict[int, Counter[str]] = {}
@@ -222,7 +222,7 @@ class ReferenceFinder:
             elif hit.passage_section and hit.passage_section != hit.chunk.section:
                 hit = hit.model_copy(update={
                     "chunk": hit.chunk.model_copy(update={"section": hit.passage_section})})
-            if (readable_lines(hit.passage, chart=hit.chunk.source_type == "guideline", vocab=self.vocab)
+            if (readable_lines(hit.passage, chart=is_chart(hit.chunk), vocab=self.vocab)
                     or hit.passage).strip() in self.quoted:
                 continue  # the report never quotes the same passage twice
             if not self._eligible(hit, category):
@@ -239,7 +239,7 @@ class ReferenceFinder:
                 # cited chunk (respiratory rate, then work of breathing) is only
                 # mildly penalised.
                 rank /= 1 + 0.1 * self.used[hit.chunk.chunk_id]
-                if hit.chunk.source_type == "guideline":
+                if is_chart(hit.chunk):
                     rank *= GUIDELINE_RANK
             else:
                 rank /= 1 + self.used[hit.chunk.chunk_id]
@@ -247,7 +247,7 @@ class ReferenceFinder:
         ranked.sort(key=lambda pair: pair[0], reverse=True)
         chosen = [
             hit.model_copy(update={"passage": readable_lines(
-                hit.passage, chart=hit.chunk.source_type == "guideline", vocab=self.vocab) or hit.passage})
+                hit.passage, chart=is_chart(hit.chunk), vocab=self.vocab) or hit.passage})
             for _, hit in ranked[:limit]
         ]
         for hit in chosen:
@@ -259,10 +259,10 @@ class ReferenceFinder:
     def _supports(hit: RetrievedEvidence, terms: set[str], needed: int,
                   vocab: Mapping[str, int] | None = None, *, specific: set[str] | None = None) -> bool:
         """Does the quoted passage actually support the item (and can it be read)?"""
-        chart = hit.chunk.source_type == "guideline"
+        chart = is_chart(hit.chunk)
         # Shape decides whether a passage is quotable; the vocabulary only trims
         # cut lines from the quote (readable_lines), so one cut word does not veto it.
-        if readability(hit.passage, chart=chart) < READABLE_MIN.get(hit.chunk.source_type, 0.8):
+        if readability(hit.passage, chart=chart) < READABLE_MIN["chart" if chart else "prose"]:
             return False
         if hit.semantic is not None:
             words = set(tokenize(f"{hit.chunk.chapter or ''} {hit.passage}"))
@@ -272,7 +272,7 @@ class ReferenceFinder:
             # action words ("check", "treatment") is about something else.  The
             # quoted passage itself must name the item.
             names_item = bool(specific & set(tokenize(hit.passage))) if specific else shared >= needed
-            if hit.chunk.source_type == "guideline":
+            if chart:
                 return hit.semantic >= SUPPORT_SEMANTIC_GUIDELINE and shared >= needed and names_item
             return hit.semantic >= SUPPORT_SEMANTIC_WITH_TERMS and names_item
         # Keyword-only mode: one shared word is chance ("fasting" vs "fast breathing").
@@ -291,7 +291,7 @@ class ReferenceFinder:
         """
         chunk = hit.chunk
         terms = tokenize(query)
-        if chunk.source_type == "guideline":
+        if is_chart(chunk):
             return hit.model_copy(update={"passage": best_passage(chunk.text, terms, max_chars=_GUIDELINE_CHARS)})
         spans = section_spans(chunk.text)
         if wanted_section and chunk.section != wanted_section:
@@ -326,6 +326,9 @@ GUIDELINE_TOPICS: dict[str, tuple[str, ...]] = {
 }
 
 
+_SECTION_NUMBER = re.compile(r"^((?:\d+|A\d+)(?:\.\d+)*)\s")
+
+
 def topic_chapters(rag: KnowledgeRetriever, diagnosis_query: str) -> dict[str, set[str]]:
     """Per source, the chapters whose title names the diagnosis.
 
@@ -345,7 +348,17 @@ def topic_chapters(rag: KnowledgeRetriever, diagnosis_query: str) -> dict[str, s
         words = {title: set(tokenize(title)) for title in chapter_titles}
         spread = Counter(word for ws in words.values() for word in ws)
         for title, ws in words.items():
-            if any(spread[w] == 1 for w in ws & wanted):
+            # A title that is only the diagnosis ("4.2 Pneumonia") names it even
+            # when another title repeats the word ("4.3 Complications of pneumonia").
+            content = {w for w in ws if not w.isdigit()}
+            if any(spread[w] == 1 for w in ws & wanted) or (content and content <= wanted):
+                found.setdefault(source_id, set()).add(title)
+        # Sub-sections of a found section belong to it ("4.2.1 Severe pneumonia"
+        # under "4.2 Pneumonia").
+        numbers = [m.group(1) for t in found.get(source_id, ()) if (m := _SECTION_NUMBER.match(t))]
+        for title in chapter_titles:
+            m = _SECTION_NUMBER.match(title)
+            if m and any(m.group(1).startswith(n + ".") for n in numbers):
                 found.setdefault(source_id, set()).add(title)
         if source_id not in found and phrases:
             for title in chapter_titles:

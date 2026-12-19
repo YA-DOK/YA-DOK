@@ -460,10 +460,24 @@ def search_candidates(blueprint: Mapping[str, Any], retriever: Any, *, per_item:
     out: list[Candidate] = []
     for key, category, desc, query, sem in queries:
         finder.quoted.clear()  # candidates of different items may overlap
-        hits = finder.find(query, category, limit=per_item, semantic_text=sem)
+        # Diagnosis and management span several pages of each book: more candidates.
+        wanted = per_item + 2 if key in (DIAGNOSIS_KEY, MANAGEMENT_KEY) else per_item
+        hits = _spread_sources(finder.find(query, category, limit=wanted * 3, semantic_text=sem), wanted)
         out.append(Candidate(key, category, desc, [
             (h.chunk, clean_lines(h.passage.split("\n"))) for h in hits]))
     return out
+
+
+def _spread_sources(hits: list[Any], limit: int) -> list[Any]:
+    """Best hits, taking each source's best first, so the selector (and the
+    agreement count) sees what every book says, not four pages of one book."""
+    first: list[Any] = []
+    rest: list[Any] = []
+    seen: set[str] = set()
+    for hit in hits:  # already best first
+        (rest if hit.chunk.source_id in seen else first).append(hit)
+        seen.add(hit.chunk.source_id)
+    return (first + rest)[:limit]
 
 
 SELECTOR_SYSTEM = (

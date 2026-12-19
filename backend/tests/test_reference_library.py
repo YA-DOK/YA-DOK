@@ -270,3 +270,15 @@ def test_auto_approve_needs_enough_agreeing_sources(pg_db):
     assert by_item["respiratory_rate"].status == "approved"
     assert by_item["respiratory_rate"].reviewer_name.startswith("automatic")
     assert by_item["cough"].status == "proposed"
+
+
+def test_candidates_take_each_source_best_first():
+    from types import SimpleNamespace
+
+    from app.ai.examiner.reference_library import _spread_sources
+
+    def hit(source: str, n: int):
+        return SimpleNamespace(chunk=SimpleNamespace(source_id=source), n=n)
+
+    hits = [hit("book", 1), hit("book", 2), hit("book", 3), hit("pocket", 4), hit("imci", 5)]
+    assert [h.n for h in _spread_sources(hits, 4)] == [1, 4, 5, 2]

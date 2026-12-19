@@ -44,16 +44,11 @@ async function request<T>(path: string, method = "GET", body?: unknown): Promise
   return res.json() as Promise<T>;
 }
 
-function pages(q: { page_start: number | null; page_end: number | null }): string {
-  if (q.page_start == null) return "";
-  return q.page_end == null || q.page_end === q.page_start ? `p. ${q.page_start}` : `pp. ${q.page_start}-${q.page_end}`;
-}
-
 const STATUS_TEXT: Record<Status, [string, string]> = {
-  proposed: ["مقترح", "Proposed"],
-  approved: ["متوافق عليه", "Approved"],
+  proposed: ["مستني رأيك", "Waiting for you"],
+  approved: ["✓ متوافق عليه", "✓ Approved"],
   rejected: ["مرفوض", "Rejected"],
-  stale: ["محتاج مراجعة تاني", "Needs review again"],
+  stale: ["محتاج نظرة تانية", "Needs another look"],
 };
 
 function LinePicker({ lines, picked, onToggle, name }: {
@@ -74,41 +69,53 @@ function Agreement({ sources, t }: { sources: string[]; t: (ar: string, en: stri
   </span>;
 }
 
-function QuoteCard({ quote, busy, onReview, onReplace, t }: {
-  quote: Quote; busy: boolean; t: (ar: string, en: string) => string;
+function Where({ q, t }: { q: { source_title: string; chapter: string | null; page_start: number | null; page_end: number | null }; t: (ar: string, en: string) => string }) {
+  const page = q.page_start == null ? "" : q.page_end == null || q.page_end === q.page_start
+    ? t(`صفحة ${q.page_start}`, `page ${q.page_start}`) : t(`صفحة ${q.page_start}–${q.page_end}`, `pages ${q.page_start}–${q.page_end}`);
+  return <><bdi dir="ltr">{[q.source_title, q.chapter].filter(Boolean).join(" · ")}</bdi>{page && <> · <bdi>{page}</bdi></>}</>;
+}
+
+function QuoteCard({ quote, itemName, busy, onReview, onReplace, t }: {
+  quote: Quote; itemName: string; busy: boolean; t: (ar: string, en: string) => string;
   onReview: (q: Quote, action: "approve" | "reject" | "reopen", lines?: string[], generic?: boolean) => void;
   onReplace: (q: Quote) => void;
 }) {
   const [picked, setPicked] = useState<boolean[]>(() => quote.lines.map(() => true));
+  const [editing, setEditing] = useState(false);
   const [generic, setGeneric] = useState(quote.generic);
   const chosen = quote.lines.filter((_, i) => picked[i]);
-  const where = [quote.source_title, quote.chapter, quote.section, pages(quote)].filter(Boolean).join(" · ");
+  const open = quote.status === "proposed" || quote.status === "stale";
   return <article className={`yd-ref-quote yd-ref-${quote.status}`}>
     <header>
       <strong className={`yd-admin-pill yd-ref-pill-${quote.status}`}>{t(...STATUS_TEXT[quote.status])}</strong>
-      <span dir="ltr">{where}</span>
-      {quote.generic && <em>{t("عام لكل التشخيصات", "All diagnoses")}</em>}
       <Agreement sources={quote.agreeing_sources ?? []} t={t} />
+      {quote.generic && <em>{t("نفس المرجع لكل الأمراض", "Same quote for every diagnosis")}</em>}
     </header>
-    <LinePicker name={quote.id} lines={quote.lines} picked={picked}
-      onToggle={i => setPicked(p => p.map((v, j) => (j === i ? !v : v)))} />
-    <p className="yd-ref-meta">
-      {t("اقترحه", "Suggested by")}: {quote.proposed_by}
-      {quote.note ? ` · ${quote.note}` : ""}
-      {quote.reviewer_name ? ` · ${t("راجعه", "Reviewed by")} ${quote.reviewer_name}` : ""}
-    </p>
-    <div className="yd-ref-actions">
-      {quote.status !== "approved" && <>
-        <label className="yd-admin-check"><input type="checkbox" checked={generic} onChange={e => setGeneric(e.target.checked)} />
-          {t("عام لكل التشخيصات", "Use for all diagnoses")}</label>
-        <button disabled={busy || chosen.length === 0} onClick={() => onReview(quote, "approve", chosen, generic)}>
-          {chosen.length === quote.lines.length ? t("موافقة", "Approve") : t(`موافقة على ${chosen.length} سطر`, `Approve ${chosen.length} line(s)`)}
-        </button>
-      </>}
-      {quote.status !== "rejected" && <button className="yd-ref-secondary" disabled={busy} onClick={() => onReview(quote, "reject")}>{t("رفض", "Reject")}</button>}
-      {quote.status !== "proposed" && <button className="yd-ref-secondary" disabled={busy} onClick={() => onReview(quote, "reopen")}>{t("إرجاع لمقترح", "Back to proposed")}</button>}
-      <button className="yd-ref-secondary" disabled={busy} onClick={() => onReplace(quote)}>{t("اختار فقرة تانية", "Pick another passage")}</button>
-    </div>
+    {open && <p className="yd-ref-question">{t(`هل الكلام ده مرجع مناسب لـ «${itemName}»؟`, `Is this a good reference for “${itemName}”?`)}</p>}
+    {quote.status === "stale" && <p className="yd-ref-meta">{t("الكتاب اتحدّث والسطور دي اتغيرت، فمحتاجة نظرة تانية.", "The book was updated and these lines changed, so they need another look.")}</p>}
+    {editing
+      ? <LinePicker name={quote.id} lines={quote.lines} picked={picked} onToggle={i => setPicked(p => p.map((v, j) => (j === i ? !v : v)))} />
+      : <blockquote className="yd-ref-text" dir="ltr">{quote.lines.map((ln, i) => <span key={`${quote.id}-${i}`}>{ln}</span>)}</blockquote>}
+    <p className="yd-ref-source"><Where q={quote} t={t} /></p>
+    {open && <div className="yd-ref-actions">
+      <button className="yd-ref-yes" disabled={busy || chosen.length === 0} onClick={() => onReview(quote, "approve", chosen, generic)}>
+        {chosen.length === quote.lines.length ? t("✓ أيوه، مناسب", "✓ Yes, good") : t(`✓ مناسب (${chosen.length} سطر بس)`, `✓ Good (only ${chosen.length} line(s))`)}
+      </button>
+      <button className="yd-ref-no" disabled={busy} onClick={() => onReview(quote, "reject")}>{t("✕ لأ، مش مناسب", "✕ No, not right")}</button>
+      <button className="yd-ref-secondary" disabled={busy} onClick={() => onReplace(quote)}>{t("أختار كلام تاني من الكتاب", "Choose other text from the books")}</button>
+    </div>}
+    {open && <details className="yd-ref-more">
+      <summary>{t("خيارات أكتر", "More options")}</summary>
+      <label className="yd-admin-check"><input type="checkbox" checked={editing} onChange={e => setEditing(e.target.checked)} />
+        {t("أختار سطور معينة بس من الكلام ده", "Keep only some of these lines")}</label>
+      <label className="yd-admin-check"><input type="checkbox" checked={generic} onChange={e => setGeneric(e.target.checked)} />
+        {t("استخدم نفس المرجع للبند ده في كل الأمراض (زي الحرارة والحساسية)", "Use this quote for this item in every diagnosis (e.g. temperature, allergies)")}</label>
+      <p className="yd-ref-meta">{t("اقترحه", "Suggested by")}: {quote.proposed_by}{quote.note ? ` · ${quote.note}` : ""}</p>
+    </details>}
+    {!open && <div className="yd-ref-actions">
+      {quote.reviewer_name && <span className="yd-ref-meta">{t("راجعه", "Reviewed by")} {quote.reviewer_name}</span>}
+      <button className="yd-ref-link" disabled={busy} onClick={() => onReview(quote, "reopen")}>{t("غيّرت رأيي، رجّعه للمراجعة", "Changed my mind: review again")}</button>
+    </div>}
   </article>;
 }
 
@@ -136,27 +143,27 @@ function PassagePicker({ start, diagnosisKey, itemKey, replaces, busy, onPick, o
   }
   const chosen = chunk ? chunk.lines.filter((_, i) => picked[i]) : [];
   return <section className="yd-ref-picker ydash-glass" aria-label={t("اختيار فقرة", "Pick a passage")}>
-    <div className="yd-admin-detail-head"><h3>{t("اختار سطور من الكتاب", "Pick lines from the books")}</h3><button onClick={onClose}>{t("قفل", "Close")}</button></div>
+    <div className="yd-admin-detail-head"><h3>{t("دوّر في الكتب واختار السطور المناسبة", "Search the books and tick the right lines")}</h3><button onClick={onClose}>{t("قفل", "Close")}</button></div>
     <div className="yd-ref-search">
-      <input dir="ltr" value={query} placeholder={t("ابحث في الكتاب (بالإنجليزي)", "Search the books (English)")} onChange={e => setQuery(e.target.value)}
+      <input dir="ltr" value={query} placeholder={t("اكتب كلمة بالإنجليزي، مثلاً: oxygen saturation", "Type a word, e.g. oxygen saturation")} onChange={e => setQuery(e.target.value)}
         onKeyDown={e => { if (e.key === "Enter" && query.trim().length > 1) void search(); }} />
       <button disabled={query.trim().length < 2} onClick={() => void search()}>{t("بحث", "Search")}</button>
     </div>
     {error && <div role="alert" className="yd-admin-notice yd-admin-error">{error}</div>}
     {results.length > 0 && <ul className="yd-ref-results">{results.map(r => <li key={r.chunk_id}>
-      <button className="yd-ref-secondary" onClick={() => void open(r.chunk_id)}>{[r.source_title, r.chapter, r.section, pages(r)].filter(Boolean).join(" · ")}</button>
+      <button className="yd-ref-secondary" onClick={() => void open(r.chunk_id)}><Where q={r} t={t} /></button>
       <small dir="ltr">{r.lines.slice(0, 2).join(" ")}</small>
     </li>)}</ul>}
     {chunk && <div className="yd-ref-chunk">
       <div className="yd-ref-chunk-head">
         <button className="yd-ref-secondary" disabled={!chunk.previous_chunk_id} onClick={() => chunk.previous_chunk_id && void open(chunk.previous_chunk_id)}>{t("الجزء اللي قبله", "Previous part")}</button>
-        <span dir="ltr">{[chunk.source_title, chunk.chapter, chunk.section, pages(chunk)].filter(Boolean).join(" · ")}</span>
+        <span><Where q={chunk} t={t} /></span>
         <button className="yd-ref-secondary" disabled={!chunk.next_chunk_id} onClick={() => chunk.next_chunk_id && void open(chunk.next_chunk_id)}>{t("الجزء اللي بعده", "Next part")}</button>
       </div>
       <LinePicker name={chunk.chunk_id} lines={chunk.lines} picked={picked} onToggle={i => setPicked(p => p.map((v, j) => (j === i ? !v : v)))} />
       <button disabled={busy || chosen.length === 0}
         onClick={() => onPick({ diagnosis_key: diagnosisKey, item_key: itemKey, chunk_id: chunk.chunk_id, lines: chosen, replaces })}>
-        {t(`موافقة على ${chosen.length} سطر`, `Approve ${chosen.length} selected line(s)`)}
+        {chosen.length === 0 ? t("علّم على السطور المناسبة الأول", "Tick the right lines first") : t(`✓ استخدم السطور دي (${chosen.length})`, `✓ Use these lines (${chosen.length})`)}
       </button>
     </div>}
   </section>;
@@ -170,7 +177,7 @@ export function AdminReferences() {
   const [library, setLibrary] = useState<Library | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState(false);
-  const [filter, setFilter] = useState<"all" | "todo">("all");
+  const [filter, setFilter] = useState<"all" | "todo">("todo");
   const [picker, setPicker] = useState<{ item: string; start: string | null; replaces: string | null } | null>(null);
   const [caseCode, setCaseCode] = useState("");
   const [useLlm, setUseLlm] = useState(true);
@@ -214,52 +221,65 @@ export function AdminReferences() {
     filter === "all" || !it.quotes.some(q => q.status === "approved")), [library, filter]);
   const allCodes = useMemo(() => [...new Set(diagnoses.flatMap(d => d.case_codes))].sort(), [diagnoses]);
 
+  const allItems = library?.items || [];
+  const done = allItems.filter(it => it.quotes.some(q => q.status === "approved") || (it.quotes.length > 0 && it.quotes.every(q => q.status === "rejected"))).length;
+  const name = (it: Item) => (locale === "ar" && it.item_label_ar ? it.item_label_ar : it.item_label);
+
   return <div className="yd-admin-root yd-ref-root">
     <div className="yd-admin-head"><div><span className="ydash-kicker">EVALUATOR / REFERENCES</span>
-      <h1>{t("مراجع التقييم", "Evaluator references")}</h1>
-      <p>{t("الطالب بيشوف المراجع اللي اتوافق عليها هنا بس. كل مرجع سطور من الكتاب بالحرف.", "Students only see quotes approved here. Every quote is verbatim lines of a book.")}</p></div>
+      <h1>{t("مراجعة مراجع التقييم", "Review evaluator references")}</h1>
+      <p>{t("بعد كل محاكاة الطالب بيشوف تحت كل بند جملة من كتاب طبي كمرجع. هنا بتقول الجملة دي مناسبة ولا لأ. الطالب مش هيشوف غير اللي إنت وافقت عليه.",
+        "After each simulation students see a sentence from a medical book under each item. Here you say whether it fits. Students only see what you approve.")}</p></div>
       <Link href="/dashboard/admin/cases" className="ydash-outline-action">{t("إدارة الحالات", "Case management")}</Link></div>
     {notice && <div role={notice.error ? "alert" : "status"} className={`yd-admin-notice ${notice.error ? "yd-admin-error" : "yd-admin-ok"}`}>{notice.text}</div>}
 
-    <section className="yd-admin-import ydash-glass">
-      <div><h2>{t("اقترح مراجع لحالة", "Suggest references for a case")}</h2>
-        <p>{t("البحث بيجيب أقرب فقرات، والموديل بيختار السطور. كله بيتحفظ مقترح لحد ما تراجعه.", "Search finds passages and the model picks lines; everything stays proposed until reviewed.")}</p></div>
-      <select value={caseCode} onChange={e => setCaseCode(e.target.value)} aria-label={t("كود الحالة", "Case code")}>
-        <option value="">{t("اختار حالة", "Choose a case")}</option>{allCodes.map(c => <option key={c} value={c}>{c}</option>)}
-      </select>
-      <label className="yd-admin-check"><input type="checkbox" checked={useLlm} onChange={e => setUseLlm(e.target.checked)} />{t("الموديل يختار السطور", "Let the model pick lines")}</label>
-      <button disabled={busy || !caseCode} onClick={propose}>{busy ? t("جاري…", "Working…") : t("اقترح", "Suggest")}</button>
-    </section>
-
     <div className="yd-admin-toolbar">
-      <label>{t("التشخيص", "Diagnosis")}
+      <label>{t("المرض", "Diagnosis")}
         <select value={selected} onChange={e => { setSelected(e.target.value); setPicker(null); }}>
-          {diagnoses.map(d => <option key={d.diagnosis_key} value={d.diagnosis_key}>{d.diagnosis_key === "*" ? t("عام لكل التشخيصات", "All diagnoses (generic)") : d.label}</option>)}
+          {diagnoses.map(d => <option key={d.diagnosis_key} value={d.diagnosis_key}>{d.diagnosis_key === "*" ? t("بنود عامة لكل الأمراض", "Items shared by all diagnoses") : d.label}</option>)}
         </select></label>
-      {current && <span className="yd-ref-counts">{(["approved", "proposed", "stale", "rejected"] as Status[]).map(s =>
-        <span key={s} className={`yd-admin-pill yd-ref-pill-${s}`}>{t(...STATUS_TEXT[s])}: {current.counts[s] || 0}</span>)}
-        {current.case_codes.length > 0 && <small>{t("الحالات", "Cases")}: {current.case_codes.join("، ")}</small>}</span>}
       <label>{t("عرض", "Show")}
         <select value={filter} onChange={e => setFilter(e.target.value as "all" | "todo")}>
-          <option value="all">{t("كل البنود", "All items")}</option><option value="todo">{t("البنود اللي لسه ملهاش مرجع متوافق عليه", "Items without an approved quote")}</option>
+          <option value="todo">{t("اللي محتاج رأيي بس", "Only what needs me")}</option><option value="all">{t("كل البنود", "All items")}</option>
         </select></label>
     </div>
 
+    {library && allItems.length > 0 && <div className="yd-ref-progress ydash-glass" role="status">
+      <strong>{done === allItems.length ? t("✓ خلصت مراجعة المرض ده", "✓ This diagnosis is fully reviewed") : t(`راجعت ${done} من ${allItems.length} بند`, `${done} of ${allItems.length} items reviewed`)}</strong>
+      <progress max={allItems.length} value={done} />
+      {current && current.case_codes.length > 0 && <small>{t("الحالات اللي بتستخدمه", "Cases using it")}: {current.case_codes.join("، ")}</small>}
+    </div>}
+    {library && items.length === 0 && allItems.length > 0 && <p className="yd-ref-empty">{t("مفيش حاجة مستنياك هنا. اختار «كل البنود» لو عايز تشوف اللي اتراجع.", "Nothing is waiting for you here. Choose “All items” to see what was reviewed.")}</p>}
+
     <div className="yd-ref-items">{items.map(it => {
       const approved = it.quotes.some(q => q.status === "approved");
+      const visible = filter === "todo" ? it.quotes.filter(q => q.status === "proposed" || q.status === "stale") : it.quotes;
       return <section key={it.item_key} className="yd-ref-item ydash-glass">
         <div className="yd-admin-detail-head"><div>
-          <h2>{locale === "ar" && it.item_label_ar ? it.item_label_ar : it.item_label}</h2>
-          <small dir="ltr">{it.item_label} · {it.item_key}</small></div>
+          <h2>{name(it)}</h2>
+          {locale === "ar" && it.item_label_ar && <small dir="ltr">{it.item_label}</small>}</div>
           <strong className={`yd-admin-pill ${approved ? "yd-ref-pill-approved" : "yd-ref-pill-none"}`}>
-            {approved ? t("الطالب هيشوف المرجع", "Students see a reference") : t("الطالب مش هيشوف مرجع", "Students see no reference")}</strong></div>
-        {it.quotes.length === 0 && <p className="yd-ref-meta">{t("مفيش اقتراح للبند ده. لو لقيت فقرة مناسبة في الكتاب اختارها.", "No suggestion for this item. Pick a passage if the books have one.")}</p>}
-        {it.quotes.map(q => <QuoteCard key={`${q.id}:${q.status}:${q.lines.length}`} quote={q} busy={busy} t={t} onReview={review}
+            {approved ? t("الطالب بيشوف مرجع", "Students see a reference") : t("الطالب مش بيشوف مرجع لسه", "Students see no reference yet")}</strong></div>
+        {it.quotes.length === 0 && <p className="yd-ref-meta">{t("مفيش اقتراح للبند ده. لو تعرف كلام مناسب في الكتب اختاره، ولو مفيش سيبه: الطالب هيشوف البند من غير مرجع.", "No suggestion for this item. Choose text from the books if you know one; otherwise leave it and students see no reference.")}</p>}
+        {visible.map(q => <QuoteCard key={`${q.id}:${q.status}:${q.lines.length}`} quote={q} itemName={name(it)} busy={busy} t={t} onReview={review}
           onReplace={quote => setPicker({ item: it.item_key, start: quote.chunk_id, replaces: quote.id })} />)}
-        {it.quotes.length === 0 && <button className="yd-ref-secondary" onClick={() => setPicker({ item: it.item_key, start: null, replaces: null })}>{t("اختار فقرة من الكتاب", "Pick a passage")}</button>}
+        {(it.quotes.length === 0 || (!approved && it.quotes.every(q => q.status === "rejected"))) &&
+          <button className="yd-ref-secondary" onClick={() => setPicker({ item: it.item_key, start: null, replaces: null })}>{t("أختار كلام من الكتب", "Choose text from the books")}</button>}
         {picker?.item === it.item_key && <PassagePicker key={`${picker.item}:${picker.start}`} start={picker.start} diagnosisKey={selected} itemKey={it.item_key}
           replaces={picker.replaces} busy={busy} t={t} onPick={pick} onClose={() => setPicker(null)} />}
       </section>;
     })}</div>
+
+    <details className="yd-ref-admin ydash-glass">
+      <summary>{t("للأدمن: اعمل اقتراحات لحالة جديدة", "Admin: make suggestions for a new case")}</summary>
+      <p>{t("بيدوّر في الكتب ويقترح جملة لكل بند في الحالة. الاقتراحات بتفضل مستنية المراجعة، والطالب مش بيشوفها.", "Searches the books and suggests a quote for each item of the case. Suggestions wait for review; students do not see them.")}</p>
+      <div className="yd-ref-actions">
+        <select value={caseCode} onChange={e => setCaseCode(e.target.value)} aria-label={t("الحالة", "Case")}>
+          <option value="">{t("اختار حالة", "Choose a case")}</option>{allCodes.map(c => <option key={c} value={c}>{c}</option>)}
+        </select>
+        <label className="yd-admin-check"><input type="checkbox" checked={useLlm} onChange={e => setUseLlm(e.target.checked)} />{t("خلي الذكاء الاصطناعي يختار السطور بدقة", "Let AI pick the exact lines")}</label>
+        <button disabled={busy || !caseCode} onClick={propose}>{busy ? t("جاري…", "Working…") : t("اقترح", "Suggest")}</button>
+      </div>
+    </details>
   </div>;
 }

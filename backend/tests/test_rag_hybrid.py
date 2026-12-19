@@ -28,7 +28,7 @@ from app.ai.rag.embeddings import (
     normalize,
 )
 from app.ai.rag.models import KnowledgeChunk, RetrievedEvidence
-from app.ai.rag.passages import split_passages
+from app.ai.rag.passages import is_chart, split_passages
 from app.ai.rag.retriever import LocalKnowledgeRetriever
 
 # Concepts the fake embedder knows; Arabic words map to the same concept, as a
@@ -108,11 +108,19 @@ def test_passages_are_exact_excerpts_with_offsets():
     assert passages[0].section == "History taking"
 
 
-def test_guideline_passages_are_short_and_have_no_textbook_sections():
+def test_chart_passages_are_short_and_have_no_textbook_sections():
     text = "\n".join(f"Row {i}: fast breathing, chest indrawing, give oral amoxicillin." for i in range(12))
-    passages = split_passages(_chunk("g", text, kind="guideline", source="imci", section=None))
+    passages = split_passages(_chunk("g", text, kind="guideline", source="who-imci-chart-booklet", section=None))
     assert all(len(p.text) <= 200 + 70 for p in passages)
     assert all(p.section is None for p in passages)
+
+
+def test_prose_guideline_gets_textbook_length_passages():
+    # The WHO Pocket Book is a guideline written as prose, not a chart.
+    text = "\n".join(f"Line {i}: give oxygen to all children with oxygen saturation < 90%." for i in range(12))
+    chunk = _chunk("p", text, kind="guideline", source="who-pocket-book-hospital-care-children")
+    assert not is_chart(chunk)
+    assert max(len(p.text) for p in split_passages(chunk)) > 270
 
 
 # ---- embeddings -----------------------------------------------------------
@@ -187,7 +195,7 @@ def test_without_vectors_it_is_plain_bm25():
 
 
 def _hit(kind: str, semantic: float, passage: str) -> RetrievedEvidence:
-    chunk = _chunk("x", passage, kind=kind, source="imci" if kind == "guideline" else "book")
+    chunk = _chunk("x", passage, kind=kind, source="who-imci-chart-booklet" if kind == "guideline" else "book")
     return RetrievedEvidence(chunk=chunk, score=1, coverage=1, passage=passage, semantic=semantic)
 
 
@@ -497,3 +505,38 @@ def test_exam_item_never_cites_a_history_passage():
     assert not finder._eligible(hit(history), "physical_examination")
     assert finder._eligible(hit(exam), "physical_examination")
     assert finder._eligible(hit(history), "history_taking")
+
+
+def test_numbered_section_starts_at_its_heading_not_at_the_page_top():
+    from app.ai.rag.chunker import chunk_pages
+
+    filler = "Some sentence about children and their care in hospital wards."
+    data = {
+        "title": "Pocket", "chapters": [
+            {"title": "4.1 Child presenting with cough", "start_page": 76},
+            {"title": "4.2 Pneumonia", "start_page": 80},
+            {"title": "4.2.1 Severe pneumonia", "start_page": 80},
+        ],
+        "pages": [
+            {"page": 79, "text": "\n".join([filler] * 3)},
+            {"page": 80, "text": "\n".join([f"End of cough section. {filler}", "4.2 Pneumonia",
+                                              f"Pneumonia is caused by viruses or bacteria. {filler}",
+                                              "4.2.1 Severe pneumonia", f"Diagnosis of severe pneumonia. {filler} {filler}"])},
+        ],
+    }
+    chunks = chunk_pages(data, source_id="pocket", source_type="guideline", ocr=False, max_chars=900)
+    by_text = {c.chapter: c.text for c in chunks}
+    assert "End of cough section" in by_text["4.1 Child presenting with cough"]
+    assert by_text["4.2 Pneumonia"].startswith("4.2 Pneumonia")
+    assert "Diagnosis of severe pneumonia" in by_text["4.2.1 Severe pneumonia"]
+
+
+def test_layout_page_cleaning_drops_page_furniture():
+    from app.ai.rag.layout_pdf import clean_page, join_hyphenation
+
+    raw = ("                        PNEUMONIA\n\n                        4.2        Pneumonia\n"
+           "                        \x02 Admit the child to hospital.\n             4. COUGH\n"
+           "                        Classifi cation of pneu-\n                        monia\n\n"
+           "                        80\n\nPB2_ch4.indd 80                         5/06/13 10:06 AM")
+    page = join_hyphenation([clean_page(raw), "pneumonia"])[0]
+    assert page.split("\n") == ["4.2 Pneumonia", "- Admit the child to hospital.", "Classification of pneumonia"]

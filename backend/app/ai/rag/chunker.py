@@ -58,6 +58,13 @@ def detect_section(line: str) -> str | None:
     return None
 
 
+_NUMBERED = re.compile(r"^(?:\d+|A\d+)(?:\.\d+)+\s")
+
+
+def _heading_key(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
 def _chapter_for_page(page: int, chapters: list[dict[str, Any]]) -> tuple[str | None, int | None]:
     chosen: tuple[str | None, int | None] = (None, None)
     for chapter in sorted(chapters, key=lambda c: c["start_page"]):
@@ -129,15 +136,26 @@ def chunk_pages(
         buffer.clear()
         buffer_pages.clear()
 
+    # Numbered section titles ("4.2.1 Severe pneumonia") are also found as
+    # heading lines in the text, so a section that starts mid-page starts at its
+    # heading, not at the top of the page.
+    headings = {_heading_key(c["title"]): c["title"] for c in chapter_table if _NUMBERED.match(c["title"])}
     for page in _normalize_pages(data):
+        lines = clean_ocr_text(page["text"]).split("\n")
         chapter, _ = _chapter_for_page(page["page"], chapter_table)
-        if chapter != state["chapter"]:
+        found_here = {headings[k] for k in map(_heading_key, lines) if k in headings}
+        if chapter != state["chapter"] and chapter not in found_here:
             flush()
             state["chapter"] = chapter
             state["section"] = None
-        for line in clean_ocr_text(page["text"]).split("\n"):
+        for line in lines:
             if not line.strip():
                 continue
+            heading = headings.get(_heading_key(line))
+            if heading and heading != state["chapter"]:
+                flush()
+                state["chapter"] = heading
+                state["section"] = None
             section = detect_section(line)
             if section and section != state["section"]:
                 flush()

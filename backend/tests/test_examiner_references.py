@@ -33,9 +33,9 @@ def test_item_query_is_english_and_ignores_student_words():
     assert item_query(None, "fasting_glucose") == "fasting glucose"
 
 
-def test_oxygen_saturation_cites_imci_pulse_oximetry(finder):
+def test_oxygen_saturation_cites_a_who_guideline(finder):
     hit = finder.find("Oxygen Saturation", "physical_examination")[0]
-    assert hit.chunk.source_id == "who-imci-chart-booklet"
+    assert hit.chunk.source_id in {"who-imci-chart-booklet", "who-pocket-book-hospital-care-children"}
     assert "oxygen saturation" in hit.passage.lower()
 
 

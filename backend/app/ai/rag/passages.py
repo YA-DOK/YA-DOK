@@ -16,7 +16,15 @@ from .repair import section_spans
 
 # Guideline chart pages are tables whose columns the text extraction
 # interleaves; short windows keep each quote to one row of the chart.
-MAX_CHARS = {"textbook": 360, "guideline": 200}
+MAX_CHARS = {"prose": 360, "chart": 200}
+# Sources laid out as charts/tables (the IMCI chart booklet): short passages,
+# stricter readability.  Prose guidelines (the WHO Pocket Book) read like a
+# textbook.
+CHART_SOURCES = frozenset({"who-imci-chart-booklet"})
+
+
+def is_chart(chunk: KnowledgeChunk) -> bool:
+    return chunk.source_id in CHART_SOURCES
 _MIN_LETTERS = 25
 
 
@@ -34,7 +42,7 @@ class Passage:
 
 def split_passages(chunk: KnowledgeChunk) -> list[Passage]:
     text = chunk.text
-    limit = MAX_CHARS.get(chunk.source_type, 360)
+    limit = MAX_CHARS["chart" if is_chart(chunk) else "prose"]
     # Section headings exist only in the textbook; chart pages have none.
     spans = section_spans(text) if chunk.source_type == "textbook" else []
 
