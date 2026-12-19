@@ -373,3 +373,35 @@ def test_finder_reports_search_mode(hybrid):
     assert finder.search_mode == "keyword"
     asyncio.run(finder.prefetch(["Physical examination: oxygen saturation"]))
     assert finder.search_mode == "hybrid"
+
+
+def test_status_answers_while_the_knowledge_base_is_loading(monkeypatch, hybrid):
+    """/health/knowledge must not wait for a slow startup load (slow network)."""
+    import threading
+    import time
+
+    from app.core.config import settings
+
+    release = threading.Event()
+
+    def slow(_vectors):
+        release.wait(5)
+        return hybrid
+
+    monkeypatch.setattr(retriever_module, "_from_database", slow)
+    monkeypatch.setattr(settings, "knowledge_store", "auto")
+    retriever_module.reset_retriever()
+    try:
+        loader = threading.Thread(target=retriever_module.get_retriever)
+        loader.start()
+        time.sleep(0.05)
+        started = time.monotonic()
+        status = retriever_module.knowledge_status()
+        assert time.monotonic() - started < 0.5
+        assert status["reason"] == "loading" and status["origin"] is None
+        release.set()
+        loader.join(timeout=5)
+        assert retriever_module.knowledge_status()["origin"] == "test"
+    finally:
+        release.set()
+        retriever_module.reset_retriever()

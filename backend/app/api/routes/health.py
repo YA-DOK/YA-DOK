@@ -14,4 +14,8 @@ def health_check():
 def knowledge_health():
     """Knowledge base origin (database/files) and whether semantic search is on."""
     status = knowledge_status()
-    return {"status": "degraded" if status.get("degraded") else "ok", **status}
+    if status.get("reason") == "loading":
+        state = "loading"
+    else:
+        state = "degraded" if status.get("degraded") else "ok"
+    return {"status": state, **status}

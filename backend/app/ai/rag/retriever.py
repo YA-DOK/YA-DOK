@@ -275,7 +275,8 @@ def _from_database(query_vectors: QueryVectorCache) -> LocalKnowledgeRetriever |
 # value repeats until it works.  Evaluations meanwhile use the seed files.
 RETRY_BACKOFF = (15.0, 30.0, 60.0, 120.0, 300.0, 600.0)
 
-_lock = threading.Lock()
+_lock = threading.Lock()  # held for the whole (possibly slow) load
+_status_lock = threading.Lock()  # short: /health never waits for a load
 _status: dict[str, Any] = {}
 _retry_thread: threading.Thread | None = None
 _generation = 0  # bumped by reset_retriever(); stale retry threads stop
@@ -283,7 +284,7 @@ _generation = 0  # bumped by reset_retriever(); stale retry threads stop
 
 def knowledge_status() -> dict[str, Any]:
     """Where the knowledge base came from and whether semantic search is on (for /health)."""
-    with _lock:
+    with _status_lock:
         status = dict(_status)
     if not status:
         return {"loaded": False}
@@ -301,18 +302,19 @@ def _set_status(retriever: LocalKnowledgeRetriever, store: str, *, degraded_reas
             reason = "no_embedding_key"
         elif retriever.origin == "database":
             reason = "embeddings_missing_or_model_mismatch"
-    _status.clear()
-    _status.update({
-        "store": store,
-        "origin": retriever.origin,
-        "chunks": len(retriever),
-        "semantic": retriever.semantic,
-        "degraded": reason is not None,
-        "reason": reason,
-        "last_error": error,
-        "next_retry_seconds": retry_in,
-        "updated_at": time.time(),
-    })
+    with _status_lock:
+        _status.clear()
+        _status.update({
+            "store": store,
+            "origin": retriever.origin,
+            "chunks": len(retriever),
+            "semantic": retriever.semantic,
+            "degraded": reason is not None,
+            "reason": reason,
+            "last_error": error,
+            "next_retry_seconds": retry_in,
+            "updated_at": time.time(),
+        })
 
 
 def _load(store: str, query_vectors: QueryVectorCache) -> tuple[LocalKnowledgeRetriever | None, str | None]:
@@ -349,11 +351,13 @@ def _retry_database(store: str, query_vectors: QueryVectorCache, generation: int
                 return
             if error is None:
                 # Reachable but no active source: nothing to recover; stay on files.
-                _status.update({"reason": "no_active_source_in_database", "next_retry_seconds": None})
+                with _status_lock:
+                    _status.update({"reason": "no_active_source_in_database", "next_retry_seconds": None})
                 _retry_thread = None
                 return
             next_delay = RETRY_BACKOFF[min(attempt, len(RETRY_BACKOFF) - 1)]
-            _status.update({"last_error": error, "next_retry_seconds": next_delay})
+            with _status_lock:
+                _status.update({"last_error": error, "next_retry_seconds": next_delay})
         logger.warning("knowledge_db_retry_failed error=%s attempt=%d next_in=%.0fs", error, attempt, next_delay)
 
 
@@ -372,6 +376,11 @@ def get_retriever() -> LocalKnowledgeRetriever:
         from app.core.config import settings
 
         store = (settings.knowledge_store or "auto").lower()
+        with _status_lock:
+            _status.clear()
+            _status.update({"store": store, "origin": None, "semantic": False, "degraded": False,
+                            "reason": "loading", "updated_at": time.time()})
+        started = time.monotonic()
         query_vectors = _query_vectors()
         retriever: LocalKnowledgeRetriever | None = None
         error: str | None = None
@@ -392,8 +401,8 @@ def get_retriever() -> LocalKnowledgeRetriever:
             _retry_thread.start()
         else:
             _set_status(retriever, store)
-        logger.info("knowledge_base origin=%s chunks=%d semantic=%s", retriever.origin,
-                    len(retriever), retriever.semantic)
+        logger.info("knowledge_base origin=%s chunks=%d semantic=%s seconds=%.1f", retriever.origin,
+                    len(retriever), retriever.semantic, time.monotonic() - started)
         _retriever = retriever
         return _retriever
 
@@ -415,4 +424,5 @@ def reset_retriever() -> None:
         _retriever = None
         _retry_thread = None
         _generation += 1
-        _status.clear()
+        with _status_lock:
+            _status.clear()
