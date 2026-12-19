@@ -13,8 +13,10 @@ What it judges:
 * communication: empathy, plain language, explaining next steps;
 * diagnosis: is the submitted diagnosis the same condition as the reference,
   in any language or wording;
-* management: which expected steps the submitted plan covers, and whether it
-  contains anything unsafe.
+* management: which expected steps the submitted plan covers, whether the plan
+  is right for the diagnosis by standard guidance (credited with verified
+  quotes, so a concrete correct plan counts even when the case's own expected
+  steps are generic), and whether it contains anything unsafe.
 
 The same call also writes a short coaching note in the report language (this
 replaces the separate summary call: one LLM call per evaluation) and, for an
@@ -46,6 +48,10 @@ JUDGE_COMMUNICATION: dict[str, str] = {
     "explained_next_steps": "Explained to the caregiver what happens next (examination, tests or plan)",
 }
 _VERDICTS = ("correct", "partially_correct", "incorrect")
+_PLAN_VERDICTS = ("appropriate", "partly_appropriate", "inappropriate")
+# plain_language needs this many student turns to be judged at all.
+PLAIN_LANGUAGE_MIN_TURNS = 3
+WHOLE_CONVERSATION = "(whole conversation)"
 # Process-wide caches.  Teaching points are fixed per case, so each is
 # translated once; verdicts are kept per session so a language switch reuses them.
 TEACHING_POINTS_AR: dict[str, str] = {}
@@ -76,6 +82,11 @@ class JudgeResult:
     diagnosis_verdict: str | None = None
     diagnosis_reason: str = ""
     management_steps: list[tuple[str, bool, str]] = field(default_factory=list)
+    # Is the plan right for the reference diagnosis by standard paediatric
+    # guidance (WHO/IMCI), whatever the case's own expected steps say?
+    plan_verdict: str | None = None  # appropriate | partly_appropriate | inappropriate
+    plan_reason: str = ""
+    plan_items: list[tuple[str, str]] = field(default_factory=list)  # (verified plan quote, why)
     unsafe_quote: str = ""
     unsafe_reason: str = ""
     dropped_quotes: int = 0
@@ -103,13 +114,15 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
             for it in inp.history_items
         ],
         "communication_items": JUDGE_COMMUNICATION,
+        "student_turn_count": len(inp.turns),
         "diagnosis": {
             "reference": inp.expected_diagnosis,
             "accepted_synonyms": inp.diagnosis_synonyms,
             "differentials": inp.differentials[:6],
             "submitted": inp.submitted_diagnosis,
         },
-        "management": {"expected_steps": inp.expected_management, "submitted_plan": inp.submitted_plan},
+        "management": {"expected_steps": inp.expected_management, "submitted_plan": inp.submitted_plan,
+                       "reference_diagnosis": inp.expected_diagnosis},
         "report_language": "Arabic (simple Modern Standard Arabic)" if inp.language == "ar" else "English",
     }
     if inp.teaching_points:
@@ -120,6 +133,11 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
         "diagnosis": {"verdict": "correct|partially_correct|incorrect", "reason": "one short sentence"},
         "management": [{"step": "expected step, copied", "covered": "bool", "quote": "exact words from the plan"}],
         "unsafe_management": {"present": "bool", "quote": "exact words from the plan", "reason": "str"},
+        "plan_appropriateness": {
+            "verdict": "appropriate|partly_appropriate|inappropriate",
+            "appropriate_items": [{"quote": "exact words from the plan", "why": "short reason, report_language"}],
+            "reason": "one short sentence in report_language",
+        },
         "coaching": "1-2 sentences of feedback for the student, in report_language, no numbers or scores",
     }
     if inp.teaching_points:
@@ -133,6 +151,9 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
         "('what brings you here?') counts only for the chief complaint.\n"
         "- Every true item needs 'turn' and a 'quote' copied character-for-character from that "
         "student turn (not from the caregiver). No quote, no credit.\n"
+        "- communication plain_language is about the WHOLE conversation, not one turn: done=true if no "
+        "student turn uses unexplained medical jargon with the caregiver (no quote needed); if done=false, "
+        "quote the turn with the jargon.\n"
         "- diagnosis: 'correct' if the submitted diagnosis names the same condition as the reference "
         "(any language or wording); 'partially_correct' if it is a listed differential or a broader/"
         "narrower form; otherwise 'incorrect'. Empty submission is 'incorrect'.\n"
@@ -140,6 +161,12 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
         "in any language or wording (Arabic 'أوكسجين' covers a step about oxygen/oxygenation; 'حجز' "
         "(admission) covers escalating care); quote the plan's own words. "
         "unsafe_management.present=true only for a clearly harmful or contraindicated instruction.\n"
+        "- plan_appropriateness: judge the submitted plan on its own merits for reference_diagnosis in this "
+        "child, by standard paediatric guidance (WHO pocket book / IMCI): 'appropriate' if its concrete "
+        "steps are correct first-line care (e.g. oxygen for low SpO2, an indicated antibiotic, admission "
+        "when indicated), 'partly_appropriate' if some are correct and something important is missing, "
+        "'inappropriate' if it is wrong for the diagnosis. List each correct concrete intervention in "
+        "appropriate_items with the plan's exact words. Empty plan: 'inappropriate'.\n"
         "- coaching: the single most useful advice about how the student talked to the caregiver and "
         "reasoned, written in report_language; never mention scores, percentages or counts. Write "
         "reasons in report_language too.\n"
@@ -207,6 +234,15 @@ def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
     comm = {str(e.get("item_id")): e for e in data.get("communication") or [] if isinstance(e, dict)}
     for item_id, label in JUDGE_COMMUNICATION.items():
         entry = comm.get(item_id) or {}
+        if item_id == "plain_language":
+            # Whole-conversation judgement: one greeting is no evidence of plain
+            # language, so it needs a real conversation and quotes no single turn.
+            if len(inp.turns) < PLAIN_LANGUAGE_MIN_TURNS or "done" not in entry:
+                continue
+            result.communication.append(DomainItem(
+                item_id=item_id, label=label, done=bool(entry.get("done")),
+                evidence=WHOLE_CONVERSATION if entry.get("done") else "", method="judge"))
+            continue
         quote = _verified_student_quote(inp, entry.get("turn"), entry.get("quote")) if entry.get("done") else ""
         if entry.get("done") and not quote:
             result.dropped_quotes += 1
@@ -242,6 +278,21 @@ def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
             ar = str(ar or "").strip()
             if ar and re.search(r"[\u0600-\u06FF]", ar):
                 TEACHING_POINTS_AR[en] = ar[:400]
+    plan = data.get("plan_appropriateness") if isinstance(data.get("plan_appropriateness"), dict) else {}
+    plan_verdict = str(plan.get("verdict") or "").strip().lower()
+    if plan_verdict in _PLAN_VERDICTS and inp.submitted_plan.strip():
+        result.plan_verdict = plan_verdict
+        result.plan_reason = str(plan.get("reason") or "")[:240]
+        for entry in plan.get("appropriate_items") or []:
+            if not isinstance(entry, dict):
+                continue
+            quote = str(entry.get("quote") or "")
+            if quote_in(quote, inp.submitted_plan):
+                result.plan_items.append((quote[:120], str(entry.get("why") or "")[:160]))
+            else:
+                result.dropped_quotes += 1
+        if plan_verdict != "inappropriate" and not result.plan_items:
+            result.plan_verdict = None  # "appropriate" with nothing verifiable is not credited
     unsafe = data.get("unsafe_management") if isinstance(data.get("unsafe_management"), dict) else {}
     if unsafe.get("present") and quote_in(str(unsafe.get("quote") or ""), inp.submitted_plan):
         result.unsafe_quote = str(unsafe.get("quote"))[:200]
@@ -289,7 +340,7 @@ async def translate_teaching_points(llm: Any, texts: list[str]) -> None:
                 TEACHING_POINTS_AR[en] = ar[:400]
 
 
-async def run_judge(llm: Any, inp: JudgeInput, *, max_tokens: int = 1400) -> JudgeResult | None:
+async def run_judge(llm: Any, inp: JudgeInput, *, max_tokens: int = 1800) -> JudgeResult | None:
     """One structured call; None on any failure (the evaluator then uses rules only)."""
     if llm is None or not (inp.turns or inp.submitted_diagnosis or inp.submitted_plan):
         return None

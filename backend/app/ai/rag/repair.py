@@ -205,6 +205,32 @@ def section_spans(text: str) -> list[tuple[str, int, int]]:
             for i, (name, start) in enumerate(marks)]
 
 
+# Lines a person corrected against the book because evaluator citations quote
+# them (2026-12-19).  Exact (old, new) pairs, applied once: a pair whose old
+# text is gone is a no-op.  The respiratory-rate cut-offs are the WHO/IMCI
+# values the book prints (< 2 months >= 60, 2-12 months >= 50, 1-5 years >= 40).
+CURATED_TEXT_FIXES: dict[str, list[tuple[str, str]]] = {
+    "clinical-cases-paediatrics:0019": [
+        ("- Rapid weak pulse (septic shock in se\n", "- Rapid weak pulse (septic shock in septicemia).\n"),
+        ("\npticemia).\n", "\n"),
+        ("Respiratory rate’: |\n", "Respiratory rate:\n"),
+        ("- Tachypnoea 1s considered when RR: ;\n", "- Tachypnoea is considered when RR:\n"),
+        ("* Inthe first 2 months ===” >60 cycles/min.", "* In the first 2 months: > 60 cycles/min."),
+        ("* 2m-ly ===> >50 cycles/min.", "* 2 months - 1 year: > 50 cycles/min."),
+        ("* >Lly= _-=-==> >40 cycles/min.", "* > 1 year: > 40 cycles/min."),
+    ],
+}
+# Table rules left at the end of a line ("Decreased in septic shock. | |").
+_TRAILING_RULES = re.compile(r"(?:\s*\|)+[ \t]*$", re.MULTILINE)
+
+
+def apply_text_fixes(chunk: KnowledgeChunk) -> str:
+    text = chunk.text
+    for old, new in CURATED_TEXT_FIXES.get(chunk.chunk_id, []):
+        text = text.replace(old, new)
+    return _TRAILING_RULES.sub("", text) if chunk.ocr else text
+
+
 def repair_chunks(chunks: list[KnowledgeChunk], *, max_passes: int = 5) -> list[KnowledgeChunk]:
     """Repair until nothing changes: a join can reveal another ("Examina / tion")."""
     current = chunks
@@ -224,7 +250,7 @@ def _repair_once(chunks: list[KnowledgeChunk]) -> list[KnowledgeChunk]:
         if not chunk.ocr:
             repaired.append(chunk.model_copy(update={"quality": text_quality(chunk.text, vocab)}))
             continue
-        text = drop_debris_lines(join_broken_words(chunk.text, vocab), vocab) or chunk.text
+        text = drop_debris_lines(join_broken_words(apply_text_fixes(chunk), vocab), vocab) or chunk.text
         update: dict[str, object] = {"text": text, "quality": text_quality(text, vocab)}
         if chunk.source_id in CURATED_CHAPTERS:
             chapter = curated_chapter(chunk.source_id, _chunk_number(chunk))

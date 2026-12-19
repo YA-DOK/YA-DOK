@@ -463,10 +463,18 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                     <ul style={{ margin: "6px 0 0", paddingInlineStart: 16, fontSize: 10.8, color: "#dcebe2" }}>
                       {d.items.map((i) => (
                         <li key={i.item_id} style={{ marginBottom: 3, listStyle: "none" }}>
-                          <span style={{ color: i.done ? "#9ef5d2" : "#ffb4ac" }}>{i.done ? "✓" : "✕"}</span>{" "}
+                          <span
+                            style={{ color: i.partial ? "#ffd98a" : i.done ? "#9ef5d2" : "#ffb4ac" }}
+                            title={i.partial ? tr("Partly done", "مُنجز جزئيًا") : undefined}
+                          >
+                            {i.partial ? "◐" : i.done ? "✓" : "✕"}
+                          </span>{" "}
                           {i.label || i.item_id.replace(/_/g, " ")}
                           {i.evidence && i.evidence !== i.label ? (
-                            <div dir="auto" style={{ color: "#bfd4c8", fontStyle: "italic" }}>“{i.evidence}”</div>
+                            <div dir="auto" style={{ color: "#bfd4c8", fontStyle: "italic" }}>
+                              {/* "(whole conversation)" is a note, not a quote */}
+                              {i.evidence.startsWith("(") ? i.evidence : `“${i.evidence}”`}
+                            </div>
                           ) : null}
                         </li>
                       ))}

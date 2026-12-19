@@ -199,9 +199,9 @@ def test_support_check_textbook_and_guideline():
     # A guideline chart line must also share the item's words.
     garbled = _hit("guideline", 0.9, "refer for possible TB or asthma")
     assert not ReferenceFinder._supports(garbled, terms, 2)
-    weak = _hit("guideline", SUPPORT_SEMANTIC_GUIDELINE - 0.01, "work of breathing")
+    weak = _hit("guideline", SUPPORT_SEMANTIC_GUIDELINE - 0.01, "Look at the work of breathing.")
     assert not ReferenceFinder._supports(weak, terms, 2)
-    good = _hit("guideline", SUPPORT_SEMANTIC_GUIDELINE, "work of breathing")
+    good = _hit("guideline", SUPPORT_SEMANTIC_GUIDELINE, "Look at the work of breathing.")
     assert ReferenceFinder._supports(good, terms, 2)
     # Weak meaning without shared words is never support.
     assert not ReferenceFinder._supports(_hit("textbook", 0.5, "unrelated text"), terms, 2)
@@ -405,3 +405,26 @@ def test_status_answers_while_the_knowledge_base_is_loading(monkeypatch, hybrid)
     finally:
         release.set()
         retriever_module.reset_retriever()
+
+
+def test_readability_rejects_scanned_tables_and_run_together_chart_rows():
+    from app.ai.rag.passages import readability, readable_lines
+
+    table = ("oe in Various areas\nss on affected lobe\nAuscultation\nAir En Decreased\n"
+             "Type of breathing\naffected lobe\nconfluent broncho\nVocal resonance increased with")
+    assert readability(table) < 0.8
+    prose = ("Physical examination:\nGeneral look :\n- Pale and toxic.\n"
+             "- Respiratory distress (acting alae nasi, expiratory grunting).")
+    assert readability(prose) == 1.0
+    row = "If yes, ask: Look, listen, feel*: Any general danger sign Pink: Give first dose"
+    assert readability(row) == 1.0 and readability(row, chart=True) == 0.0
+    assert readable_lines("Decreased in septic shock.\nAir En Decreased") == "Decreased in septic shock."
+
+
+def test_curated_ocr_fix_for_respiratory_rate_cut_offs():
+    from app.ai.rag.retriever import default_knowledge_dir, load_chunks
+
+    chunk = next(c for c in load_chunks(default_knowledge_dir())
+                 if c.chunk_id == "clinical-cases-paediatrics:0019")
+    assert "* 2 months - 1 year: > 50 cycles/min." in chunk.text
+    assert "1s considered" not in chunk.text and "===" not in chunk.text

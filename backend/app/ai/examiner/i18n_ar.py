@@ -14,6 +14,7 @@ import re
 from collections.abc import Callable
 
 from .contracts import SimulationEvaluationReport
+from .judge import WHOLE_CONVERSATION
 from .labels import ITEM_LABELS, arabic_label
 
 _Rep = str | Callable[[re.Match[str]], str]
@@ -72,6 +73,32 @@ def _rel(word: str) -> str:
     return _REL.get(word, word)
 
 
+def count_ar(n: int | str, one: str, two: str, few: str, many: str) -> str:
+    """Arabic number agreement: 1 سؤال واحد, 2 سؤالان, 3-10 أسئلة, 11+ سؤالًا."""
+    n = int(n)
+    if n == 0:
+        return f"0 {few}"
+    if n == 1:
+        return f"{one} واحد" if not one.endswith("ة") else f"{one} واحدة"
+    if n == 2:
+        return two
+    if 3 <= n % 100 <= 10:
+        return f"{n} {few}"
+    return f"{n} {many}"
+
+
+_AR_CHAR = "\u0600-\u06FF"
+_AR_COMMA = re.compile(rf"(?<=[{_AR_CHAR})»])\s*,\s*(?=[{_AR_CHAR}«(])")
+_AR_SEMI = re.compile(rf"(?<=[{_AR_CHAR})»])\s*;\s*(?=[{_AR_CHAR}«(])")
+
+
+def ar_punct(text: str | None) -> str | None:
+    """Arabic comma and semicolon between Arabic words (English case text is left alone)."""
+    if not text:
+        return text
+    return _AR_SEMI.sub("؛ ", _AR_COMMA.sub("، ", text))
+
+
 def _list(text: str, table: dict[str, str]) -> str:
     return "؛ ".join(table.get(p.strip(), p.strip()) for p in text.split(";"))
 
@@ -128,7 +155,7 @@ _T: list[tuple[str, _Rep]] = [
     (r"Review diagnostic criteria for (.+?) and key differentials\.",
      r"راجع معايير تشخيص \1 والتشخيصات التفريقية المهمة."),
     (r"Missed (\d+) of (\d+) essential (history|examination|laboratory|imaging) items: (.+?)\.(?=\s|$)",
-     lambda m: f"فاتك {m[1]} من {m[2]} من بنود {_NOUN[m[3]]} الأساسية: {m[4]}."),
+     lambda m: f"فاتك {m[1]} من {m[2]} من بنود {_NOUN[m[3]]} الأساسية: {'، '.join(x.strip() for x in m[4].split(','))}."),
     (r"Avoid unnecessary or unindicated orders \((.+?)\)\.", r"تجنب الطلبات غير الضرورية أو غير المطلوبة (\1)."),
     (r"Improve clinical sequencing: (\d+) action\(s\) were performed before completing prerequisite history/examination\.",
      r"حسّن ترتيب الخطوات: \1 إجراء تم قبل استكمال التاريخ المرضي/الفحص."),
@@ -154,6 +181,8 @@ _T: list[tuple[str, _Rep]] = [
     # --- management explanations --------------------------------------------------
     (r"Plan covers: (.+?)\.(?=\s|$)", r"الخطة تغطي: \1."),
     (r"Not covered: (.+?)\.(?=\s|$)", r"لم تُغطَّ: \1."),
+    (r"Correct for the diagnosis: (.+?)\.(?=\s|$)", r"صحيح للتشخيص: \1."),
+    (r"Plan review: (.+?)\.(?=\s|$)", r"مراجعة الخطة: \1."),
     (r"Management plan covers the key expected interventions \((.+?)\)\.", r"الخطة تغطي التدخلات الأساسية المتوقعة (\1)."),
     (r"Management plan includes appropriate elements \((.+?)\) but omits expected steps: (.+?)\.(?=\s|$)",
      r"الخطة فيها عناصر مناسبة (\1) لكنها تُغفل خطوات متوقعة: \2."),
@@ -180,7 +209,9 @@ _T: list[tuple[str, _Rep]] = [
     (r"Accurate diagnostic synthesis integrates pediatric history, physical signs, and targeted investigations to direct definitive therapy\.",
      "التشخيص الدقيق يجمع التاريخ المرضي وعلامات الفحص والفحوصات الموجهة لتحديد العلاج."),
     (r"Case-supported final diagnosis", "التشخيص النهائي الذي تدعمه الحالة"),
-    (r"Supporting workup: (\d+) history questions, (\d+) examinations", r"الخطوات الداعمة: \1 سؤال تاريخ مرضي، \2 فحص"),
+    (r"Supporting workup: (\d+) history questions, (\d+) examinations",
+     lambda m: "الخطوات الداعمة: " + count_ar(m[1], "سؤال", "سؤالان", "أسئلة", "سؤالًا")
+     + " في التاريخ المرضي، " + count_ar(m[2], "فحص", "فحصان", "فحوص", "فحصًا")),
     (r"Expected: (.+)$", r"المتوقع: \1"),
     (r"Final Diagnosis \(Not Submitted\)", "التشخيص النهائي (لم يُكتب)"),
     (r"Final Diagnosis: (.+)$", r"التشخيص النهائي: \1"),
@@ -295,6 +326,9 @@ def _with_teaching_points(text: str | None, table: dict[str, str]) -> str | None
     for en in sorted(table, key=len, reverse=True):
         if en in text:
             text = text.replace(en, table[en])
+        elif en.endswith(".") and len(en) > 20 and en[:-1] in text:
+            # Listed without its full stop ("Plan covers: a; b.").
+            text = text.replace(en[:-1], table[en].rstrip(".۔ "))
     return text
 
 
@@ -332,7 +366,7 @@ def localize_report(
         b.label = translate(b.label) or b.label
     for a in r.evaluated_actions:
         a.action_name = _name(a.action_name)
-        a.expected_status = translate(a.expected_status) or a.expected_status
+        a.expected_status = _with_teaching_points(translate(a.expected_status), tp) or a.expected_status
         a.clinical_context = translate(a.clinical_context) or a.clinical_context
         a.related_findings = translate(a.related_findings) if a.related_findings and a.related_findings.startswith("Expected:") else a.related_findings
         a.explanation = _labels_ar(_with_teaching_points(translate(a.explanation), tp)) or a.explanation
@@ -344,10 +378,27 @@ def localize_report(
     for d in r.domain_scores:
         d.label = translate(d.label) or d.label
         for item in d.items:
-            item.evidence = arabic_label(item.evidence) or item.evidence
+            item.evidence = ("(طوال المحادثة)" if item.evidence == WHOLE_CONVERSATION
+                             else arabic_label(item.evidence) or item.evidence)
             item.label = _name(item.label)
     for c in r.critical_errors:
         c.message = _labels_ar(translate(c.message)) or c.message
     for f in r.review_flags:
         f.message = translate(f.message) or f.message
+    _punctuate(r)
     return r
+
+
+def _punctuate(r: SimulationEvaluationReport) -> None:
+    r.summary_feedback = ar_punct(r.summary_feedback) or ""
+    r.strengths = [ar_punct(x) or "" for x in r.strengths]
+    r.areas_for_improvement = [ar_punct(x) or "" for x in r.areas_for_improvement]
+    r.diagnosis_evaluation.explanation = ar_punct(r.diagnosis_evaluation.explanation) or ""
+    for a in r.evaluated_actions:
+        a.explanation = ar_punct(a.explanation) or a.explanation
+        a.expected_status = ar_punct(a.expected_status) or a.expected_status
+        a.clinical_context = ar_punct(a.clinical_context) or a.clinical_context
+    for m in r.missed_critical_and_high_actions:
+        m.clinical_rationale = ar_punct(m.clinical_rationale) or m.clinical_rationale
+    for c in r.critical_errors:
+        c.message = ar_punct(c.message) or c.message

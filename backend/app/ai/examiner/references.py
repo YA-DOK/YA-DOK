@@ -22,6 +22,7 @@ from collections import Counter
 from typing import Any
 
 from app.ai.rag.models import RetrievedEvidence
+from app.ai.rag.passages import readability, readable_lines
 from app.ai.rag.repair import section_spans
 from app.ai.rag.retriever import KnowledgeRetriever, best_passage
 from app.ai.rag.text import tokenize
@@ -105,6 +106,10 @@ SUPPORT_SEMANTIC_WITH_TERMS = 0.45
 # item's words, and a textbook passage of the same strength is preferred.
 SUPPORT_SEMANTIC_GUIDELINE = 0.55
 GUIDELINE_RANK = 0.8
+# Share of a quote that must sit on readable lines (passages.readability): a
+# scanned table or a chart whose columns ran together is never quoted.  Chart
+# rows are judged more strictly, since their cross-column garble reads as text.
+READABLE_MIN = {"textbook": 0.8, "guideline": 0.9}
 
 
 class ReferenceFinder:
@@ -182,7 +187,8 @@ class ReferenceFinder:
             elif hit.passage_section and hit.passage_section != hit.chunk.section:
                 hit = hit.model_copy(update={
                     "chunk": hit.chunk.model_copy(update={"section": hit.passage_section})})
-            if hit.passage.strip() in self.quoted:
+            if (readable_lines(hit.passage, chart=hit.chunk.source_type == "guideline")
+                    or hit.passage).strip() in self.quoted:
                 continue  # the report never quotes the same passage twice
             if not self._eligible(hit, category):
                 continue
@@ -202,7 +208,11 @@ class ReferenceFinder:
                 rank /= 1 + self.used[hit.chunk.chunk_id]
             ranked.append((rank, hit))
         ranked.sort(key=lambda pair: pair[0], reverse=True)
-        chosen = [hit for _, hit in ranked[:limit]]
+        chosen = [
+            hit.model_copy(update={"passage": readable_lines(
+                hit.passage, chart=hit.chunk.source_type == "guideline") or hit.passage})
+            for _, hit in ranked[:limit]
+        ]
         for hit in chosen:
             self.used[hit.chunk.chunk_id] += 1
             self.quoted.add(hit.passage.strip())
@@ -210,7 +220,10 @@ class ReferenceFinder:
 
     @staticmethod
     def _supports(hit: RetrievedEvidence, terms: set[str], needed: int) -> bool:
-        """Does the quoted passage actually support the item?"""
+        """Does the quoted passage actually support the item (and can it be read)?"""
+        chart = hit.chunk.source_type == "guideline"
+        if readability(hit.passage, chart=chart) < READABLE_MIN.get(hit.chunk.source_type, 0.8):
+            return False
         if hit.semantic is not None:
             shared = len(terms & set(tokenize(f"{hit.chunk.chapter or ''} {hit.passage}")))
             if hit.chunk.source_type == "guideline":

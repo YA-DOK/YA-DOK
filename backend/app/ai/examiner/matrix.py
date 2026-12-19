@@ -127,6 +127,7 @@ def _items_for(domain: str, actions: list[EvaluatedAction], missed: list[MissedE
             if done:
                 evidence = (a.related_findings or a.action_name)[:160]
             items.append(DomainItem(item_id=a.action_id, label=a.action_name, done=done,
+                                    partial=a.evaluation_status == "partially_approved",
                                     evidence=evidence))
     for m in missed:
         if m.action_category in cats:
@@ -277,6 +278,11 @@ _GENERIC_MANAGEMENT = re.compile(
     r"according to (clinician|local|approved)|clinician-approved|as appropriate|per (local )?guidance",
     re.IGNORECASE,
 )
+
+
+def is_placeholder_step(step: str) -> bool:
+    """A step no plan can satisfy ("according to clinician-approved guidance"): not graded, not shown."""
+    return bool(_GENERIC_MANAGEMENT.search(step or "")) and len(_SPECIFIC_MANAGEMENT.findall(step or "")) == 0
 
 
 def review_flags(gt: dict[str, Any], blueprint: dict[str, Any] | None) -> list[ReviewFlag]:

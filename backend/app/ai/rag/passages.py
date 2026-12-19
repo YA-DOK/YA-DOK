@@ -89,3 +89,56 @@ def split_passages(chunk: KnowledgeChunk) -> list[Passage]:
         for i, (a, b) in enumerate(merged)
         if text[a:b].strip()
     ]
+
+
+# --- Readability of an OCR'd passage -----------------------------------------
+# Scanned tables come out as column fragments ("oe in Various areas", "| No
+# change Wasting due to PEM or", "Air En Decreased").  The words are real, so a
+# vocabulary check passes them; what gives them away is the line shape.
+_SHORT_OK = frozenset({
+    "a", "an", "as", "at", "be", "by", "do", "if", "in", "is", "it", "no", "of", "on", "or", "so",
+    "to", "up", "we", "iv", "im", "mg", "kg", "ml", "rr", "hr", "bp", "o2", "ors"})
+_JUNK_CHARS = re.compile(r"[|=~«»“”_<>\\]")
+_TOKEN = re.compile(r"[A-Za-z][A-Za-z'’-]*|\d+(?:\.\d+)?")
+
+
+# On a chart page, one extracted line that holds several "Label:" cells ran
+# across columns ("If yes, ask: Look, listen, feel*: Any danger sign Pink: Give").
+_CELL_LABEL = re.compile(r"\w\*?:\s+\S")
+
+
+def line_is_clean(line: str, *, chart: bool = False) -> bool:
+    """A line a reader can follow: several words, few stray symbols or word fragments."""
+    if chart and len(_CELL_LABEL.findall(line)) >= 2:
+        return False
+    stripped = line.strip().lstrip("-•*‘' \t").strip()
+    if not stripped.strip(".:;,"):
+        return False
+    tokens = _TOKEN.findall(stripped)
+    words = [t for t in tokens if t[0].isalpha()]
+    if len(words) < 2:
+        # A one-word heading ("Auscultation", "Investigations:") is fine on its own line.
+        return len(words) == 1 and len(words[0]) >= 5 and len(stripped) <= 40 and not _JUNK_CHARS.search(stripped)
+    junk = len(_JUNK_CHARS.findall(stripped))
+    if junk > max(1, len(stripped) // 25):
+        return False
+    fragments = sum(1 for w in words if len(w) <= 2 and w.lower() not in _SHORT_OK)
+    if fragments / len(words) > 0.2:
+        return False
+    # A table cell ("affected lobe", "Type of breathing") is short and does not
+    # end like a sentence or a label; a real line has several words or does.
+    return len(words) >= 4 or bool(re.search(r"[.:?)]\s*$", stripped)) and len(words) >= 2
+
+
+def readability(text: str, *, chart: bool = False) -> float:
+    """Share of the passage's characters that sit on clean lines (0-1)."""
+    lines = [ln for ln in text.split("\n") if ln.strip()]
+    total = sum(len(ln) for ln in lines)
+    if not total:
+        return 0.0
+    return round(sum(len(ln) for ln in lines if line_is_clean(ln, chart=chart)) / total, 3)
+
+
+def readable_lines(text: str, *, chart: bool = False) -> str:
+    """The passage without its debris lines (each kept line is verbatim)."""
+    return "\n".join(ln for ln in text.split("\n") if line_is_clean(ln, chart=chart)).strip()

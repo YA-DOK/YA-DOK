@@ -113,6 +113,8 @@ class DomainItem(BaseModel):
     item_id: str
     label: str
     done: bool
+    # Done only in part (e.g. a plan that covers some of the expected steps).
+    partial: bool = False
     # Verbatim student words (or the log entry) that show it; empty when missed.
     evidence: str = ""
     # deterministic = rule on the session log; judge = LLM, quote verified in code.

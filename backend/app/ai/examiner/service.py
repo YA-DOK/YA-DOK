@@ -53,6 +53,7 @@ from .matrix import (
     communication_items,
     critical_errors,
     domain_scores,
+    is_placeholder_step,
     review_flags,
     weighted_overall,
 )
@@ -187,7 +188,7 @@ _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|bre
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
 logger = logging.getLogger(__name__)
 
-EVALUATOR_VERSION = "2026.12.18-ar5"
+EVALUATOR_VERSION = "2026.12.19-ar6"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -278,6 +279,12 @@ def _extract_ground_truth(case_data: dict[str, Any], full_blueprint: dict[str, A
         "diagnosis_terms": list(dict.fromkeys(diag_terms)),
         "differentials": list(dict.fromkeys(x for x in differentials if x)),
         "expected_management": list(dict.fromkeys(x for x in expected_mgmt if x)),
+        # What a plan is graded against: placeholders such as "according to
+        # clinician-approved guidance" can never be met, so they are not graded
+        # (the review flag still asks a doctor to complete the case).
+        "gradable_management": [
+            x for x in dict.fromkeys(x for x in expected_mgmt if x) if not is_placeholder_step(x)
+        ],
         "severity": (gt.get("severity") or {}).get("text") if isinstance(gt.get("severity"), dict) else gt.get("severity"),
         "debrief_summary": debrief_summary,
     }
@@ -645,8 +652,11 @@ def _explain_credited_history(
     return out
 
 
+_PLAN_CREDIT = {"appropriate": 1.0, "partly_appropriate": 0.6, "inappropriate": 0.0}
+
+
 def _apply_judge_to_actions(
-    actions: list[EvaluatedAction], judged: JudgeResult
+    actions: list[EvaluatedAction], judged: JudgeResult, *, generic_expected: bool = False
 ) -> list[EvaluatedAction]:
     """Semantic diagnosis and management verdicts replace the token matching."""
     status_for: dict[str, EvaluationStatus] = {
@@ -666,17 +676,31 @@ def _apply_judge_to_actions(
         elif (
             a.action_category == "treatments_and_management"
             and a.actual_status != "not_submitted"
-            and judged.management_steps
+            and (judged.management_steps or judged.plan_verdict)
         ):
             covered = [s for s, ok, _ in judged.management_steps if ok]
             missing = [s for s, ok, _ in judged.management_steps if not ok]
-            share = len(covered) / len(judged.management_steps)
+            step_share = len(covered) / len(judged.management_steps) if judged.management_steps else None
+            plan_share = _PLAN_CREDIT.get(judged.plan_verdict or "")
+            if step_share is None:
+                share = plan_share or 0.0
+            elif plan_share is not None and generic_expected:
+                # The case's expected steps are generic (doctor review pending):
+                # a concrete plan that is right for the diagnosis is credited.
+                share = max(step_share, plan_share)
+            else:
+                share = step_share
             status = "approved" if share >= 0.75 else "partially_approved" if share >= 0.34 else "not_approved"
             parts = []
             if covered:
-                parts.append(f"Plan covers: {'; '.join(covered[:3])}.")
-            if missing:
-                parts.append(f"Not covered: {'; '.join(missing[:3])}.")
+                parts.append(f"Plan covers: {'; '.join(x.rstrip('.') for x in covered[:3])}.")
+            if missing and status != "approved":
+                parts.append(f"Not covered: {'; '.join(x.rstrip('.') for x in missing[:3])}.")
+            if judged.plan_items:
+                parts.append("Correct for the diagnosis: " + "; ".join(
+                    f"{q} ({why})" if why else q for q, why in judged.plan_items[:4]) + ".")
+            elif judged.plan_verdict == "inappropriate" and judged.plan_reason:
+                parts.append(f"Plan review: {judged.plan_reason.rstrip('.')}.")
             a = a.model_copy(update={"evaluation_status": status, "explanation": " ".join(parts)})
         out.append(a)
     return out
@@ -1068,7 +1092,7 @@ class AIEvaluatorService:
                 sub_plan = str(details.get("treatment_plan") or session.treatment_plan or "").strip()
 
                 # Record treatment / management plan if provided
-                if sub_plan or gt["expected_management"]:
+                if sub_plan or gt["gradable_management"]:
                     mgmt_action = self._evaluate_management_action(
                         session=session,
                         case_id=case_id,
@@ -1076,7 +1100,7 @@ class AIEvaluatorService:
                         timestamp=_utc(ev.timestamp).isoformat(),
                         elapsed_seconds=elapsed,
                         submitted_plan=sub_plan,
-                        expected_management=gt["expected_management"],
+                        expected_management=gt["gradable_management"],
                         emergency=emergency,
                         case_topic=case_topic,
                     )
@@ -1108,7 +1132,7 @@ class AIEvaluatorService:
                 if (events and start_ts is not None)
                 else None
             )
-            if (session.treatment_plan or "").strip() or gt["expected_management"]:
+            if (session.treatment_plan or "").strip() or gt["gradable_management"]:
                 evaluated_actions.append(
                     self._evaluate_management_action(
                         session=session,
@@ -1117,7 +1141,7 @@ class AIEvaluatorService:
                         timestamp=end_ts,
                         elapsed_seconds=elapsed_end,
                         submitted_plan=(session.treatment_plan or "").strip(),
-                        expected_management=gt["expected_management"],
+                        expected_management=gt["gradable_management"],
                         emergency=emergency,
                         case_topic=case_topic,
                     )
@@ -1141,7 +1165,9 @@ class AIEvaluatorService:
             )
 
         judged = None
-        teaching_points = _case_teaching_points(indexed)
+        # Case teaching points and expected management steps are case text in
+        # English; the judge translates them once for the Arabic report.
+        teaching_points = list(dict.fromkeys([*_case_teaching_points(indexed), *gt["gradable_management"]]))
         if self.judge_llm is not None:
             untranslated = (
                 [t for t in teaching_points if t not in TEACHING_POINTS_AR] if language == "ar" else []
@@ -1153,7 +1179,7 @@ class AIEvaluatorService:
                 diagnosis_synonyms=gt["diagnosis_terms"],
                 differentials=gt["differentials"],
                 submitted_diagnosis=(session.diagnosis or "").strip(),
-                expected_management=gt["expected_management"],
+                expected_management=gt["gradable_management"],
                 submitted_plan=(session.treatment_plan or "").strip(),
                 language=language,
                 teaching_points=untranslated,
@@ -1172,7 +1198,10 @@ class AIEvaluatorService:
             # judge (quote verified) or the question named it (glossary).
             covered_history_ids = set(judged.history) | set(keyword_history_ids)
             history_evidence = {**keyword_history_ids, **judged.history}
-            evaluated_actions = _apply_judge_to_actions(evaluated_actions, judged)
+            generic_expected = not gt["gradable_management"] or any(
+                f.code == "generic_expected_management" for f in review_flags(gt, full_blueprint or case_data))
+            evaluated_actions = _apply_judge_to_actions(evaluated_actions, judged,
+                                                        generic_expected=generic_expected)
             evaluated_actions = _explain_credited_history(
                 evaluated_actions, turn_items, keyword_history_ids, judged, indexed["history_by_id"]
             )
@@ -1431,7 +1460,7 @@ class AIEvaluatorService:
             timestamp=timestamp,
             elapsed_seconds=elapsed_seconds,
             priority_level=priority,
-            expected_status="; ".join(expected_management[:3]),
+            expected_status="; ".join(x.rstrip(".") for x in expected_management[:3]),
             actual_status="submitted",
             clinical_context="Case disposition and management",
             related_findings=submitted_plan[:240],
@@ -1493,7 +1522,8 @@ class AIEvaluatorService:
             expected_status=expected_diagnosis or "Case-supported final diagnosis",
             actual_status="submitted" if (submitted_diagnosis and submitted_diagnosis.strip()) else "missing",
             clinical_context=f"Supporting workup: {history_count} history questions, {exam_count} examinations",
-            related_findings=f"Expected: {expected_diagnosis}" if expected_diagnosis else None,
+            # The evidence is the student's own answer; the reference is in expected_status.
+            related_findings=(submitted_diagnosis or "").strip()[:240] or None,
             evaluation_status=status,
             timing_appropriate=timing_ok,
             timing_note=timing_note,

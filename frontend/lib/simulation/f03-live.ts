@@ -284,6 +284,8 @@ export type DomainItem = {
   item_id: string;
   label: string;
   done: boolean;
+  /** Done only in part (e.g. a plan covering some expected steps). */
+  partial?: boolean;
   /** The student's own words (or log entry) that show the item; empty when missed. */
   evidence: string;
   method: "deterministic" | "judge";

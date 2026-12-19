@@ -97,25 +97,81 @@ def test_unparseable_judge_reply_falls_back():
     assert run(FakeJudge("Sorry, I cannot help with that.")).scoring_method == "rules"
 
 
+PLAN = "Admit to the ward, give oxygen to keep SpO2 above 92%, start IV ampicillin, monitor breathing."
+MANAGEMENT_VERDICT = {
+    **FIRST_RUN_VERDICT,
+    "diagnosis": {"verdict": "correct", "reason": "Lobar pneumonia is community-acquired pneumonia."},
+    "management": [
+        {"step": "Promptly assess breathing effort, oxygenation and overall clinical stability.",
+         "covered": True, "quote": "give oxygen to keep SpO2 above 92%"},
+        # A placeholder step: not graded, whatever the judge says.
+        {"step": "Determine treatment and disposition according to clinician-approved pediatric guidance.",
+         "covered": True, "quote": "Admit to the ward"},
+        {"step": "Escalate care promptly if respiratory effort or oxygenation worsens.",
+         "covered": True, "quote": "this text is not in the plan"},
+    ],
+}
+
+
+def _mgmt(report):
+    return next(a for a in report.evaluated_actions if a.action_category == "treatments_and_management")
+
+
 def test_semantic_diagnosis_and_management():
-    plan = "Admit to the ward, give oxygen to keep SpO2 above 92%, start IV ampicillin, monitor breathing."
-    verdict = {
-        **FIRST_RUN_VERDICT,
-        "diagnosis": {"verdict": "correct", "reason": "Lobar pneumonia is community-acquired pneumonia."},
-        "management": [
-            {"step": "Promptly assess breathing effort, oxygenation and overall clinical stability.",
-             "covered": True, "quote": "give oxygen to keep SpO2 above 92%"},
-            {"step": "Determine treatment and disposition according to clinician-approved pediatric guidance.",
-             "covered": True, "quote": "Admit to the ward"},
-            {"step": "Escalate care promptly if respiratory effort or oxygenation worsens.",
-             "covered": True, "quote": "this text is not in the plan"},
-        ],
-    }
-    report = run(FakeJudge(verdict), plan=plan, diagnosis="lobar pneumonia RLL")
+    report = run(FakeJudge(MANAGEMENT_VERDICT), plan=PLAN, diagnosis="lobar pneumonia RLL")
     assert report.diagnosis_evaluation.evaluation_status == "approved"
-    mgmt = next(a for a in report.evaluated_actions if a.action_category == "treatments_and_management")
-    assert mgmt.evaluation_status == "partially_approved"  # 2 of 4 verified
+    mgmt = _mgmt(report)
+    # 1 of the 3 gradable steps verified (the placeholder is not graded).
+    assert mgmt.evaluation_status == "not_approved"
     assert "Not covered" in mgmt.explanation
+    assert "clinician-approved" not in mgmt.explanation + mgmt.expected_status
+
+
+def test_correct_concrete_plan_is_credited_when_expected_steps_are_generic():
+    verdict = {**MANAGEMENT_VERDICT, "plan_appropriateness": {
+        "verdict": "appropriate", "reason": "First-line care for pneumonia with hypoxia.",
+        "appropriate_items": [
+            {"quote": "give oxygen to keep SpO2 above 92%", "why": "SpO2 is low"},
+            {"quote": "start IV ampicillin", "why": "first-line antibiotic"},
+            {"quote": "made up words", "why": "not in the plan"},
+        ]}}
+    report = run(FakeJudge(verdict), plan=PLAN, diagnosis="lobar pneumonia RLL")
+    mgmt = _mgmt(report)
+    assert mgmt.evaluation_status == "approved"
+    assert "Correct for the diagnosis: give oxygen" in mgmt.explanation
+    assert "made up words" not in mgmt.explanation
+    assert any(f.code == "generic_expected_management" for f in report.review_flags)  # flag kept
+
+
+def test_partly_right_plan_is_a_partial_item_in_the_matrix():
+    verdict = {**MANAGEMENT_VERDICT, "plan_appropriateness": {
+        "verdict": "partly_appropriate", "reason": "No antibiotic.",
+        "appropriate_items": [{"quote": "Admit to the ward", "why": "hypoxia"}]}}
+    report = run(FakeJudge(verdict), plan=PLAN, diagnosis="lobar pneumonia RLL")
+    assert _mgmt(report).evaluation_status == "partially_approved"
+    item = next(i for i in domain(report, "management").items)
+    assert item.done and item.partial
+
+
+def test_diagnosis_evidence_is_the_students_answer():
+    report = run(FakeJudge(MANAGEMENT_VERDICT))
+    diag = next(a for a in report.evaluated_actions if a.action_category == "final_diagnosis")
+    submitted = diag.action_name.removeprefix("Final Diagnosis: ")
+    assert diag.related_findings == submitted and "Expected" not in submitted
+    assert domain(report, "diagnosis").items[0].evidence == submitted
+
+
+def test_plain_language_is_judged_on_the_whole_conversation():
+    from app.ai.examiner.judge import WHOLE_CONVERSATION
+
+    report = run(FakeJudge(FIRST_RUN_VERDICT))
+    comm = {i.item_id: i for i in domain(report, "communication").items}
+    assert comm["plain_language"].done and comm["plain_language"].evidence == WHOLE_CONVERSATION
+    session, bp = load_session()
+    ar = asyncio.run(AIEvaluatorService(retriever=NoEvidence(), judge_llm=FakeJudge(FIRST_RUN_VERDICT))
+                     .evaluate_session(session, full_blueprint=bp, language="ar"))
+    comm_ar = {i.item_id: i for i in domain(ar, "communication").items}
+    assert comm_ar["plain_language"].evidence == "(طوال المحادثة)"
 
 
 def test_unsafe_plan_is_a_critical_error_only_with_a_real_quote():
@@ -182,6 +238,9 @@ def test_teaching_points_follow_the_ui_language_and_switch_reuses_verdicts():
         tp = item.get("teaching_point")
         if tp and tp not in points:
             points.append(tp)
+    from app.ai.examiner.service import _extract_ground_truth
+
+    points += [m for m in _extract_ground_truth(bp, bp)["gradable_management"] if m not in points]
     llm = RecordingLLM([
         {**FIRST_RUN_VERDICT, "coaching": "Good structure."},           # English run: full judge
         {"teaching_points_ar": [f"نقطة تعليمية {i}" for i in range(len(points))]},  # Arabic: translate only
@@ -239,3 +298,23 @@ def test_arabic_plan_gets_credit_without_the_judge():
     plan = next(a for a in report.evaluated_actions if a.action_category == "treatments_and_management")
     assert plan.evaluation_status in ("approved", "partially_approved")
     assert domain(report, "management").score_percent > 0
+
+
+def test_arabic_punctuation_and_counts():
+    from app.ai.examiner.i18n_ar import ar_punct, count_ar, translate
+
+    assert ar_punct("بداية الأعراض ومدتها, صعوبة التنفس") == "بداية الأعراض ومدتها، صعوبة التنفس"
+    assert ar_punct("38.7 C, elevated") == "38.7 C, elevated"  # English case text untouched
+    assert count_ar(4, "سؤال", "سؤالان", "أسئلة", "سؤالًا") == "4 أسئلة"
+    assert count_ar(1, "فحص", "فحصان", "فحوص", "فحصًا") == "فحص واحد"
+    assert count_ar(12, "سؤال", "سؤالان", "أسئلة", "سؤالًا") == "12 سؤالًا"
+    assert translate("Supporting workup: 4 history questions, 6 examinations") == (
+        "الخطوات الداعمة: 4 أسئلة في التاريخ المرضي، 6 فحوص")
+
+
+def test_management_steps_are_translated_in_arabic_lists():
+    from app.ai.examiner.i18n_ar import _with_teaching_points
+
+    table = {"Assess hydration and ability to tolerate oral fluids.": "قيّم الترطيب وقدرة الطفل على الشرب."}
+    out = _with_teaching_points("لم تُغطَّ: Assess hydration and ability to tolerate oral fluids.", table)
+    assert out == "لم تُغطَّ: قيّم الترطيب وقدرة الطفل على الشرب."
