@@ -263,11 +263,13 @@ class ReferenceFinder:
         if hit.semantic is not None:
             words = set(tokenize(f"{hit.chunk.chapter or ''} {hit.passage}"))
             shared = len(terms & words)
-            if hit.chunk.source_type == "guideline":
-                return hit.semantic >= SUPPORT_SEMANTIC_GUIDELINE and shared >= needed
             # Meaning alone is not support: every history page of the chapter
-            # "sounds like" an allergy question.  The quote must also name the item.
+            # "sounds like" an allergy question, and a chart line that shares only
+            # action words ("check", "treatment") is about something else.  The
+            # quoted passage itself must name the item.
             names_item = bool(specific & set(tokenize(hit.passage))) if specific else shared >= needed
+            if hit.chunk.source_type == "guideline":
+                return hit.semantic >= SUPPORT_SEMANTIC_GUIDELINE and shared >= needed and names_item
             return hit.semantic >= SUPPORT_SEMANTIC_WITH_TERMS and names_item
         # Keyword-only mode: one shared word is chance ("fasting" vs "fast breathing").
         chunk_terms = set(tokenize(f"{hit.chunk.chapter or ''} {hit.chunk.text}"))

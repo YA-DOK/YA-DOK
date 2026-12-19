@@ -164,5 +164,28 @@ def readability(text: str, *, chart: bool = False, vocab: Mapping[str, int] | No
 
 
 def readable_lines(text: str, *, chart: bool = False, vocab: Mapping[str, int] | None = None) -> str:
-    """The passage without its debris lines (each kept line is verbatim)."""
-    return "\n".join(ln for ln in text.split("\n") if line_is_clean(ln, chart=chart, vocab=vocab)).strip()
+    """The passage without its debris lines (each kept line is verbatim).
+
+    A short line that starts in lower case continues the line above it ("or
+    skin infection,"); when that line was dropped, the wrap is an orphan
+    fragment and goes too.
+    """
+    kept: list[str] = []
+    previous_kept = True
+    for ln in text.split("\n"):
+        if not ln.strip():
+            continue
+        clean = line_is_clean(ln, chart=chart, vocab=vocab)
+        if clean and not previous_kept and _is_wrap(ln):
+            clean = False
+        if clean:
+            kept.append(ln)
+        previous_kept = clean
+    return "\n".join(kept).strip()
+
+
+def _is_wrap(line: str) -> bool:
+    """A short continuation line: lower-case start, fewer than 5 words."""
+    stripped = line.strip()
+    words = [t for t in _TOKEN.findall(stripped) if t[0].isalpha()]
+    return bool(stripped) and stripped[0].islower() and len(words) < 5

@@ -469,3 +469,33 @@ def test_auscultation_table_is_rebuilt_as_readable_rows():
     assert chunk.text.startswith("Auscultation (lobar pneumonia / bronchopneumonia):")
     assert "bronchial breathing on the affected lobe" in chunk.text
     assert readability(chunk.text.split("In every case")[0]) == 1.0
+
+
+def test_guideline_quote_must_name_the_item():
+    """An IMCI eye-treatment line shares only action words with an allergy question."""
+    terms = {"history", "allergy", "treatment", "check", "plann"}
+    eye = _hit("guideline", 0.6, "Give paracetamol for pain relief.\nCheck the mother's understanding of the treatment.")
+    assert not ReferenceFinder._supports(eye, terms, 2, specific={"allergy"})
+    named = _hit("guideline", 0.6, "Check for drug allergy before you give the treatment.")
+    assert ReferenceFinder._supports(named, terms, 2, specific={"allergy"})
+
+
+def test_orphan_wrap_lines_are_dropped_with_their_line():
+    from app.ai.rag.passages import readable_lines
+
+    text = ("History of preceding diseases as measles,\nor skin infection,\n"
+            "History of contact with anyone havin\nmembers especially tuberculosis).\n"
+            "History of foreign body aspiration.")
+    vocab = {"having": 3, "history": 5}
+    out = readable_lines(text, vocab=vocab)
+    assert "or skin infection," in out  # its line was kept
+    assert "members especially" not in out and "havin\n" not in out
+
+
+def test_history_list_fragments_are_rebuilt():
+    from app.ai.rag.retriever import default_knowledge_dir, load_chunks
+
+    chunk = next(c for c in load_chunks(default_knowledge_dir())
+                 if c.chunk_id == "clinical-cases-paediatrics:0018")
+    assert "- History of preceding diseases as measles, or skin infection.\n" in chunk.text
+    assert "\nto treatment.\n" not in chunk.text

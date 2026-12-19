@@ -64,6 +64,9 @@ _OPEN_QUESTION = re.compile(
     r"|(ايه اللي جابك|ايه اللي جابكم|ايه اللي جابها|ايه اللي جابه|ايه المشكله|مالها|ماله|مالك|خير ان شاء الله"
     r"|خير يا|احكيلي|احكي لي|قوليلي|قولي ايه|بتشتكي من ايه|بيشتكي من ايه|بتشتكي من إيه|شكوتها|الشكوى|ايه الحكايه"
     r"|حصل ايه|اقدر اساعدك|ازاي اقدر اساعد)"
+    # "بنتك بتشتكي؟" with nothing after the verb asks for the complaint itself;
+    # "بتشتكي من كحه؟" names a symptom and is a closed question.
+    r"|(بتشتكي|بيشتكي|بتشتكو|بتشتكوا|شاكيه من ايه|شاكي من ايه)\s*(?:[؟?]|$)"
 )
 _IDENTITY = re.compile(
     r"\b(name|how old|age|years old|months old)\b"

@@ -80,6 +80,13 @@ def test_communication_items_bilingual():
     assert late["open_question"] is False
 
 
+def test_bare_complaint_question_is_open():
+    items = {i.item_id: i.done for i in communication_items(["صباح الخير بنتك بتشتكي ؟"])}
+    assert items["greeting"] and items["open_question"]
+    # Naming the symptom makes it a closed question.
+    assert not {i.item_id: i.done for i in communication_items(["بتشتكي من كحه؟"])}["open_question"]
+
+
 def test_first_run_fails_on_oxygen_only(first_run):
     assert [c.code for c in first_run.critical_errors] == ["oxygen_not_measured"]
     assert first_run.passed is False

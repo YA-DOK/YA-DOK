@@ -219,6 +219,17 @@ CURATED_TEXT_FIXES: dict[str, list[tuple[str, str]]] = {
         ("* 2m-ly ===> >50 cycles/min.", "* 2 months - 1 year: > 50 cycles/min."),
         ("* >Lly= _-=-==> >40 cycles/min.", "* > 1 year: > 40 cycles/min."),
     ],
+    # History list (book p. 14): each line's wrap came out on its own line,
+    # after the next item; lines rebuilt from those fragments (the word cut at
+    # the column edge, "havin", completed).
+    "clinical-cases-paediatrics:0018": [
+        ((": History of preceding diseases as measles,\nor skin infection,\n"
+          "= History of contact with anyone havin\nmembers especially tuberculosis).\n"
+          "= History of similar condition in the past, and the treatment\nto treatment.\n"),
+         ("- History of preceding diseases as measles, or skin infection.\n"
+          "- History of contact with anyone having tuberculosis (especially family members).\n"
+          "- History of similar condition in the past, and the response to treatment.\n")),
+    ],
     # The lobar / bronchopneumonia auscultation table (book p. 16) came out as
     # column fragments; rows rebuilt from those fragments, same words.
     "clinical-cases-paediatrics:0021": [
