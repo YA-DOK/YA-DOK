@@ -39,14 +39,25 @@ logger = logging.getLogger(__name__)
 AI_REVIEWER = "AI reviewer"
 
 REVIEWER_SYSTEM = (
-    "You review evidence quotes for a pediatric clinical-skills evaluator. A student who did (or missed) "
-    "an item will see the quote under that item as its reference, so a wrong quote teaches a wrong fact. "
-    "For each quote decide: approve only if ALL hold: (1) it is about exactly this item (what the student "
-    "should ask, examine, order, conclude or do); (2) it is about this diagnosis itself, not a complication, "
-    "a differential or another condition (for pneumonia: not empyema, effusion or abscess signs); (3) it is a "
-    "complete statement a student can read, not a figure caption, a table fragment, a heading alone or a "
-    "cut sentence; (4) it is correct for a child of the stated age. Otherwise reject. Give a confidence "
-    "from 0 to 1 that your verdict is right and one short reason. Return JSON only."
+    "You review evidence quotes for a pediatric clinical-skills evaluator. After a simulated case the "
+    "student sees, under each item, one quote from a medical book as its reference. Judge each QUOTE as an "
+    "experienced pediatrician would, using its CONTEXT (the book lines around it and its chapter/section) "
+    "only to understand what the quote is about.\n"
+    "APPROVE when the quote is a correct, relevant reference for the item for a child with this diagnosis: "
+    "it states what to ask, look for, find, order, conclude or do for that item. It does NOT have to cover "
+    "everything in the item description (that text is background); one clear relevant point is enough. A "
+    "heading followed by its list (\"Chest X-ray: ... opacity ...\") or a short guideline question "
+    "(\"Does the child have fever?\") is a complete, readable reference. Ordinary wording differences "
+    "between books (\"> 40/min\" vs \"40 or more\") are not errors.\n"
+    "REJECT when: the quote is about another item (e.g. symptom onset quoted for fever severity; an "
+    "assessment or referral step quoted for the treatment plan, which must be treatment actions such as "
+    "antibiotics, oxygen, fluids, supportive care); or, judged with its context, it describes a complication, "
+    "a differential or another condition rather than this diagnosis (e.g. empyema or effusion signs for "
+    "pneumonia); or it is unreadable: a figure caption, a table fragment, a cut sentence, a heading with no "
+    "content; or it repeats the same lines as another quote of the same item; or it is wrong for the "
+    "child's age.\n"
+    "Give a calibrated confidence from 0 to 1 (use < 0.8 whenever a reasonable pediatrician could decide "
+    "differently) and one short reason. Return JSON only."
 )
 
 
@@ -57,24 +68,43 @@ class Verdict:
     reason: str
 
 
-def reviewer_llm() -> Any | None:
+def reviewer_llm(model: str | None = None) -> Any | None:
     from app.ai.llm.openrouter import OpenRouterProvider
     from app.core.config import settings
 
-    model = (settings.reference_reviewer_model or settings.evaluator_judge_model).strip()
+    model = (model or settings.reference_reviewer_model or settings.evaluator_judge_model).strip()
     if not (settings.openrouter_api_key.strip() and model):
         return None
     return OpenRouterProvider(model=model, timeout=settings.reference_selector_timeout_seconds)
 
 
+def _context(entry: ReferenceLibraryEntry, chunk_text: str | None, before: int = 4, after: int = 2) -> list[str]:
+    """Book lines around the quote (same chunk), so "Distant bronchial breathing"
+    is seen under its "Empyema" heading."""
+    if not chunk_text:
+        return []
+    lines = [ln.strip() for ln in chunk_text.split("\n") if ln.strip()]
+    wanted = [ln.strip() for ln in entry.lines]
+    try:
+        first = lines.index(wanted[0])
+        last = lines.index(wanted[-1], first)
+    except (ValueError, IndexError):
+        return []
+    return [*lines[max(0, first - before):first], "[QUOTE]", *lines[last + 1:last + 1 + after]]
+
+
 def review_prompt(diagnosis: str, age_months: Any, entries: Sequence[ReferenceLibraryEntry],
-                  descriptions: dict[str, str]) -> str:
+                  descriptions: dict[str, str], chunk_texts: dict[str, str] | None = None) -> str:
     parts = [f"Diagnosis: {diagnosis}. Child age (months): {age_months}.", ""]
     for i, e in enumerate(entries, 1):
-        where = f"{e.source_title}, {e.chapter or ''}, {e.section or ''}, p.{e.page_start}"
+        where = f"{e.source_title}; chapter: {e.chapter or '-'}; section: {e.section or '-'}; p.{e.page_start}"
         parts.append(f"QUOTE {i} for ITEM {e.item_key}: {descriptions.get(e.item_key, e.item_key)}")
         parts.append(f"  from {where}")
         parts.extend(f"    | {ln}" for ln in e.lines)
+        context = _context(e, (chunk_texts or {}).get(e.chunk_id))
+        if context:
+            parts.append("  CONTEXT:")
+            parts.extend(f"    : {ln}" for ln in context)
         parts.append("")
     parts.append('Answer: {"quotes": {"<n>": {"verdict": "approve" or "reject", "confidence": <0-1>, '
                  '"reason": "<short>"}}}')
@@ -118,7 +148,7 @@ def item_descriptions(blueprint: dict[str, Any]) -> dict[str, str]:
 
 
 def review_entries(entries: Sequence[ReferenceLibraryEntry], blueprint: dict[str, Any], llm: Any,
-                   *, batch: int = 25) -> dict[str, Verdict]:
+                   *, batch: int = 25, chunk_texts: dict[str, str] | None = None) -> dict[str, Verdict]:
     """Verdict per entry id (entries the model skipped are left out)."""
     gt = blueprint.get("ground_truth") or {}
     fd = gt.get("final_diagnosis") or {}
@@ -128,7 +158,7 @@ def review_entries(entries: Sequence[ReferenceLibraryEntry], blueprint: dict[str
     out: dict[str, Verdict] = {}
     for start in range(0, len(entries), batch):
         part = list(entries[start:start + batch])
-        prompt = review_prompt(diagnosis, age, part, descriptions)
+        prompt = review_prompt(diagnosis, age, part, descriptions, chunk_texts)
         text = asyncio.run(llm.generate(
             [{"role": "system", "content": REVIEWER_SYSTEM}, {"role": "user", "content": prompt}],
             temperature=0, max_tokens=200 + 120 * len(part)))
@@ -142,13 +172,36 @@ def _human_reviewed(e: ReferenceLibraryEntry) -> bool:
         and not str(e.reviewer_name).startswith((AI_REVIEWER, "automatic"))
 
 
+def _chunk_texts(db: Any, entries: Sequence[ReferenceLibraryEntry]) -> dict[str, str]:
+    texts: dict[str, str] = {}
+    for cid in {e.chunk_id for e in entries}:
+        chunk = lib.chunk_from_db(db, cid)
+        if chunk is not None:
+            texts[cid] = chunk.text
+    return texts
+
+
+# Automatic review may be turned on only when the reviewer reaches this against
+# human decisions and never approved a quote a person rejected.
+READY_AGREEMENT = 0.95
+
+
 def measure(db: Any, diagnosis_key: str, blueprint: dict[str, Any], llm: Any) -> dict[str, Any]:
-    """The reviewer against the human decisions; writes nothing."""
+    """The reviewer against the human decisions; writes nothing.
+
+    A quote a person rejected only because it repeats an approved quote of the
+    same item is left out (that is not a judgement of its content)."""
     from sqlalchemy import select
 
-    entries = [e for e in db.scalars(select(ReferenceLibraryEntry).where(
+    reviewed = [e for e in db.scalars(select(ReferenceLibraryEntry).where(
         ReferenceLibraryEntry.diagnosis_key == diagnosis_key)) if _human_reviewed(e)]
-    verdicts = review_entries(entries, blueprint, llm)
+    approved_lines: dict[str, set[str]] = {}
+    for e in reviewed:
+        if e.status == "approved":
+            approved_lines.setdefault(e.item_key, set()).update(lib.clean_lines(e.lines))
+    entries = [e for e in reviewed if not (
+        e.status == "rejected" and lib._repeats(lib.clean_lines(e.lines), approved_lines.get(e.item_key, set())))]
+    verdicts = review_entries(entries, blueprint, llm, chunk_texts=_chunk_texts(db, entries))
     rows = []
     for e in entries:
         v = verdicts.get(e.id)
@@ -159,8 +212,15 @@ def measure(db: Any, diagnosis_key: str, blueprint: dict[str, Any], llm: Any) ->
         })
     answered = [r for r in rows if r["ai"] is not None]
     agree = sum(r["ai"] == r["human"] for r in answered)
-    return {"human_decisions": len(rows), "answered": len(answered), "agree": agree,
-            "agreement": round(agree / len(answered), 3) if answered else None, "rows": rows}
+    false_approvals = sum(r["ai"] == "approved" and r["human"] == "rejected" for r in answered)
+    agreement = round(agree / len(answered), 3) if answered else None
+    return {"human_decisions": len(rows), "duplicates_skipped": len(reviewed) - len(entries),
+            "answered": len(answered), "agree": agree, "agreement": agreement,
+            "false_approvals": false_approvals,
+            "false_rejections": sum(r["ai"] == "rejected" and r["human"] == "approved" for r in answered),
+            "ready": agreement is not None and agreement >= READY_AGREEMENT and false_approvals == 0
+            and len(answered) == len(rows),
+            "rows": rows}
 
 
 def apply(db: Any, diagnosis_key: str, blueprint: dict[str, Any], llm: Any, *,
@@ -177,7 +237,7 @@ def apply(db: Any, diagnosis_key: str, blueprint: dict[str, Any], llm: Any, *,
         ReferenceLibraryEntry.diagnosis_key.in_([diagnosis_key, lib.GENERIC_DIAGNOSIS]),
         ReferenceLibraryEntry.status == "approved"))}
     entries = [e for e in entries if e.item_key in items and e.item_key not in approved]
-    verdicts = review_entries(entries, blueprint, llm)
+    verdicts = review_entries(entries, blueprint, llm, chunk_texts=_chunk_texts(db, entries))
     # One automatic approval per item: the surest; other approvable ones wait.
     best: dict[str, str] = {}
     for e in entries:

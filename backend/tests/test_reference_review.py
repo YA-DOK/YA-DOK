@@ -49,7 +49,15 @@ def test_prompt_names_the_item_and_the_diagnosis_rule():
     entry = _entry("zz_dx", "respiratory_rate", ["Respiratory rate: tachypnoea."], status="proposed")
     prompt = review.review_prompt("Pneumonia", 18, [entry], review.item_descriptions(BLUEPRINT))
     assert "QUOTE 1 for ITEM respiratory_rate" in prompt and "| Respiratory rate: tachypnoea." in prompt
-    assert "not a complication" in review.REVIEWER_SYSTEM
+    assert "complication" in review.REVIEWER_SYSTEM and "does NOT have to cover" in review.REVIEWER_SYSTEM
+
+
+def test_prompt_shows_the_book_lines_around_the_quote():
+    entry = _entry("zz_dx", "chest_auscultation", ["* Distant bronchial breathing."], status="proposed")
+    chunk_text = "Empyema\nPhysical examination:\n- Auscultation :\n* Distant bronchial breathing.\nNext line."
+    prompt = review.review_prompt("Pneumonia", 18, [entry], {}, {entry.chunk_id: chunk_text})
+    context = prompt.split("CONTEXT:")[1]
+    assert ": Empyema" in context and ": [QUOTE]" in context and ": Next line." in context
 
 
 @pytest.mark.skipif(not PG_URL, reason="set YADOK_PGVECTOR_TEST_URL to a pgvector database")
@@ -89,5 +97,12 @@ def test_measure_compares_with_human_reviews_only(pg_db):  # noqa: F811
     pg_db.commit()
     llm = FakeReviewer({"Respiratory rate: tachypnoea.": ("approve", 0.9),
                         "Distant bronchial breathing.": ("approve", 0.8)})
+    duplicate = _entry("zz_dx", "respiratory_rate", ["Respiratory rate", "Respiratory rate: tachypnoea."],
+                       status="rejected", chunk_id="book:3")
+    duplicate.reviewer_name = "Ashraf Amr"
+    pg_db.add(duplicate)
+    pg_db.commit()
     result = review.measure(pg_db, "zz_dx", BLUEPRINT, llm)
-    assert result["human_decisions"] == 2 and result["agree"] == 1 and result["agreement"] == 0.5
+    assert result["human_decisions"] == 2 and result["duplicates_skipped"] == 1
+    assert result["agree"] == 1 and result["agreement"] == 0.5
+    assert result["false_approvals"] == 1 and result["false_rejections"] == 0 and not result["ready"]

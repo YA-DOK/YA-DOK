@@ -114,7 +114,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--no-llm", action="store_true")
     sub.add_parser("list").add_argument("diagnosis_key")
     sub.add_parser("revalidate")
-    sub.add_parser("measure").add_argument("case_code")
+    m = sub.add_parser("measure")
+    m.add_argument("case_code")
+    m.add_argument("--models", help="comma-separated OpenRouter models to compare (default: the configured one)")
     sub.add_parser("auto-review").add_argument("case_code")
     args = parser.parse_args(argv)
     with _db() as db:
@@ -147,18 +149,33 @@ def main(argv: list[str] | None = None) -> None:
         elif args.cmd == "measure":
             from . import reference_review as review
 
-            llm = review.reviewer_llm()
-            if llm is None:
+            models = [m.strip() for m in (args.models or "").split(",") if m.strip()]
+            llms = [review.reviewer_llm(m) for m in models] if models else [review.reviewer_llm()]
+            if any(llm is None for llm in llms):
                 sys.exit("No reviewer model: set OPENROUTER_API_KEY (and REFERENCE_REVIEWER_MODEL).")
             blueprint = published_blueprint(db, args.case_code)
-            result = review.measure(db, lib.diagnosis_key(blueprint), blueprint, llm)
-            for r in result["rows"]:
-                mark = "OK  " if r["ai"] == r["human"] else "DIFF"
-                conf = "-" if r["confidence"] is None else f"{r['confidence']:.2f}"
-                print(f"{mark} {r['item']:22} you={r['human']:8} ai={r['ai'] or '-':8} conf={conf} | "
-                      f"{r['line']} | {r['reason'] or ''}")
-            print(f"model={getattr(llm, 'model', '')} decisions={result['human_decisions']} "
-                  f"answered={result['answered']} agree={result['agree']} agreement={result['agreement']}")
+            summary = []
+            for llm in llms:
+                name = getattr(llm, "model", "")
+                try:
+                    result = review.measure(db, lib.diagnosis_key(blueprint), blueprint, llm)
+                except Exception as exc:  # noqa: BLE001 - one model failing must not stop the comparison
+                    print(f"== {name}: failed ({type(exc).__name__})")
+                    continue
+                print(f"== {name}")
+                for r in result["rows"]:
+                    mark = "OK  " if r["ai"] == r["human"] else "DIFF"
+                    conf = "-" if r["confidence"] is None else f"{r['confidence']:.2f}"
+                    print(f"{mark} {r['item']:22} you={r['human']:8} ai={r['ai'] or '-':8} conf={conf} | "
+                          f"{r['line']} | {r['reason'] or ''}")
+                summary.append((name, result))
+            print("\nmodel | agreement | approved what you rejected | rejected what you approved | ready")
+            for name, r in summary:
+                print(f"{name} | {r['agree']}/{r['answered']} = {r['agreement']} | {r['false_approvals']} | "
+                      f"{r['false_rejections']} | {'YES' if r['ready'] else 'no'}")
+            if summary:
+                print(f"(duplicates skipped: {summary[0][1]['duplicates_skipped']}; ready = agreement >= "
+                      f"{review.READY_AGREEMENT:.0%} and never approved what you rejected)")
         elif args.cmd == "auto-review":
             print(auto_review_case(db, args.case_code))
         else:
