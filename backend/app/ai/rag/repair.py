@@ -219,6 +219,27 @@ CURATED_TEXT_FIXES: dict[str, list[tuple[str, str]]] = {
         ("* 2m-ly ===> >50 cycles/min.", "* 2 months - 1 year: > 50 cycles/min."),
         ("* >Lly= _-=-==> >40 cycles/min.", "* > 1 year: > 40 cycles/min."),
     ],
+    # The lobar / bronchopneumonia auscultation table (book p. 16) came out as
+    # column fragments; rows rebuilt from those fragments, same words.
+    "clinical-cases-paediatrics:0021": [
+        (("oe in Various areas\nss on affected lobe\nAuscultation\nAir En Decreased\nType of breathing\n"
+          "| No change Wasting due to PEM or\ndeformities of rickets may be seen\nDecreased\n"
+          "Bronchial breathing on\nVesicular (or bronchial in\naffected lobe\nconfluent broncho\n"
+          "Vocal resonance increased with\nVariable according to Severity of\nbronchophony\n"
+          "consolidation in different areas\n(may be normal or decreased,\nsometimes decreased\n"
+          "Adventitious sounds | Fine or medium size Bilateral medium sized\n"
+          "consonating Consonating crepitations and may\ncrepitations in the early | be wheezes\n"
+          ", congestion stage or late\nstage of resolution\nBe\n"),
+         ("Auscultation (lobar pneumonia / bronchopneumonia):\n"
+          "- Air entry: decreased on the affected lobe / decreased in various areas.\n"
+          "- Type of breathing: bronchial breathing on the affected lobe / vesicular "
+          "(or bronchial in confluent bronchopneumonia).\n"
+          "- Vocal resonance: increased with bronchophony / variable according to the severity "
+          "of consolidation in different areas (may be normal or decreased).\n"
+          "- Adventitious sounds: fine or medium size consonating crepitations in the early "
+          "congestion stage or late stage of resolution / bilateral medium sized consonating "
+          "crepitations and may be wheezes.\n")),
+    ],
     # Two columns of the X-ray text ran into the CBC heading; the CBC finding
     # opens the next page (chunk 0023) and is repeated here so the heading has it.
     "clinical-cases-paediatrics:0022": [

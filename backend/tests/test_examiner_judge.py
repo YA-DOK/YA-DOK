@@ -318,3 +318,16 @@ def test_management_steps_are_translated_in_arabic_lists():
     table = {"Assess hydration and ability to tolerate oral fluids.": "قيّم الترطيب وقدرة الطفل على الشرب."}
     out = _with_teaching_points("لم تُغطَّ: Assess hydration and ability to tolerate oral fluids.", table)
     assert out == "لم تُغطَّ: قيّم الترطيب وقدرة الطفل على الشرب."
+
+
+def test_diagnosis_with_one_typo_and_no_contradiction():
+    from app.ai.examiner.service import _judged_diagnosis_explanation, _match_diagnosis
+
+    status, _ = _match_diagnosis("لتهاب رئوي", "Community-acquired pneumonia", [],
+                                 ["pneumonia", "التهاب رئوي"])
+    assert status == "approved"  # one missing letter is still the right diagnosis
+    text = _judged_diagnosis_explanation(
+        "not_approved", "Submitted 'x', which does not match the case diagnosis (CAP) ...",
+        "correct", "Same condition.", "x", "CAP")
+    assert "does not match" not in text and text.startswith("Submitted diagnosis ('x') accurately captures")
+    assert text.endswith("Semantic check: correct (Same condition).")

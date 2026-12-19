@@ -46,18 +46,25 @@ def split_passages(chunk: KnowledgeChunk) -> list[Passage]:
 
     lines = [(m.start(), m.end()) for m in re.finditer(r"[^\n]+", text)]
     windows: list[tuple[int, int]] = []
-    start = end = None
+    current: list[tuple[int, int]] = []  # line spans of the open window
     for a, b in lines:
         heading_here = any(a == s for _, s, _ in spans)
-        if start is None:
-            start, end = a, b
+        if not current:
+            current = [(a, b)]
             continue
-        too_long = b - start > limit
+        too_long = b - current[0][0] > limit
         if too_long or heading_here:
-            windows.append((start, end))
-            start, end = a, b
+            carry: list[tuple[int, int]] = []
+            # A label that ends the window ("2. Complete blood picture :") goes
+            # with the lines it introduces, not with the text before it.
+            if too_long and len(current) > 1 and text[current[-1][0]:current[-1][1]].rstrip().endswith(":"):
+                carry = [current.pop()]
+            windows.append((current[0][0], current[-1][1]))
+            current = [*carry, (a, b)]
         else:
-            end = b
+            current.append((a, b))
+    start = current[0][0] if current else None
+    end = current[-1][1] if current else None
     if start is not None:
         windows.append((start, end))
 
@@ -144,7 +151,7 @@ def line_is_clean(line: str, *, chart: bool = False, vocab: Mapping[str, int] | 
         return False
     # A table cell ("affected lobe", "Type of breathing") is short and does not
     # end like a sentence or a label; a real line has several words or does.
-    return len(words) >= 4 or bool(re.search(r"[.:?)]\s*$", stripped)) and len(words) >= 2
+    return len(words) >= 4 or bool(re.search(r"[.:?),]\s*$", stripped)) and len(words) >= 2
 
 
 def readability(text: str, *, chart: bool = False, vocab: Mapping[str, int] | None = None) -> float:

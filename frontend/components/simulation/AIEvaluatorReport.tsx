@@ -252,6 +252,8 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
   const diagMeta = STATUS_META[report.diagnosis_evaluation.evaluation_status];
   const isArabic = language === "ar";
   const domains = (report.domain_scores ?? []).filter((d) => d.applicable);
+  // Quick rules-only report while the AI judge runs: its grade is provisional.
+  const scorePending = Boolean(report.ai_review_pending);
   const criticalErrors = report.critical_errors ?? [];
   const reviewFlags = report.review_flags ?? [];
   const activeDomain = domains.find((d) => d.domain === activeFilter);
@@ -293,11 +295,15 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
             {tr("EVIDENCE-BASED PERFORMANCE DEBRIEF", "تقرير الأداء الإكلينيكي المبني على الأدلة")}
           </small>
           <h3 style={{ margin: "4px 0 3px", fontSize: 18 }}>
-            {report.clinical_competency_band}
+            {scorePending ? tr("Grading in progress…", "جارٍ حساب التقييم…") : report.clinical_competency_band}
           </h3>
-          <p style={{ margin: 0, fontSize: 12, color: "#cde0d4", maxWidth: 560 }}>
-            {report.summary_feedback}
-          </p>
+          {/* The quick rules-only numbers change when the AI review lands, so no
+              grade is shown until then (only what was done, below). */}
+          {!scorePending && (
+            <p style={{ margin: 0, fontSize: 12, color: "#cde0d4", maxWidth: 560 }}>
+              {report.summary_feedback}
+            </p>
+          )}
         </div>
         <div
           style={{
@@ -310,12 +316,12 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
           }}
         >
           <div style={{ fontSize: 24, fontWeight: 800, color: "#9ef5d2" }}>
-            {report.overall_score_percent.toFixed(0)}%
+            {scorePending ? "…" : `${report.overall_score_percent.toFixed(0)}%`}
           </div>
           <small style={{ fontSize: 10.5, color: "#cde0d4" }}>
             {tr("Clinical Score", "الدرجة الإكلينيكية")}
           </small>
-          {report.passed != null && (
+          {!scorePending && report.passed != null && (
             <div
               style={{
                 marginTop: 6,
@@ -450,7 +456,7 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: 11.5 }}>
                       <span>{d.label}</span>
-                      <span style={{ color: "#91ead1" }}>{d.score_percent.toFixed(0)}%</span>
+                      <span style={{ color: "#91ead1" }}>{scorePending ? "…" : `${d.score_percent.toFixed(0)}%`}</span>
                     </div>
                     <div style={{ fontSize: 10.5, color: "#bfd4c8", marginTop: 3 }}>
                       {tr("Weight", "الوزن")} {d.weight.toFixed(0)}%

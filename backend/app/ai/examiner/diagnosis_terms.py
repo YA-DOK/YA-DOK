@@ -44,8 +44,43 @@ def _contains(text: str, phrase: str) -> bool:
     return re.search(rf"(?<!\w)(?:ال|وال|و|ب|بال)?{re.escape(phrase)}(?!\w)", text) is not None
 
 
+def _one_edit_apart(a: str, b: str) -> bool:
+    """True when a and b differ by at most one inserted, deleted or changed letter."""
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) > len(b):
+        a, b = b, a
+    i = j = edits = 0
+    while i < len(a) and j < len(b):
+        if a[i] == b[j]:
+            i += 1
+            j += 1
+            continue
+        edits += 1
+        if edits > 1:
+            return False
+        if len(a) == len(b):
+            i += 1
+        j += 1
+    return edits + (len(b) - j) <= 1
+
+
+def _contains_typo(text: str, phrase: str) -> bool:
+    """``phrase`` (8+ letters) in ``text`` with one typing slip ("لتهاب رئوي")."""
+    if len(phrase) < 8:
+        return False
+    words = text.split()
+    n = len(phrase.split())
+    for k in range(len(words) - n + 1):
+        window = " ".join(words[k:k + n])
+        for prefix in ("", "ال"):
+            if window.startswith(prefix) and _one_edit_apart(window[len(prefix):], phrase):
+                return True
+    return False
+
+
 def english_diagnosis_terms(submitted: str) -> list[str]:
-    """English diagnosis words for Arabic names found in ``submitted``."""
+    """English diagnosis words for Arabic names found in ``submitted`` (one typo tolerated)."""
     text = _normalize(submitted or "")
     found: list[str] = []
     # Longest phrases first so "التهاب رئوي شعبي" wins over "التهاب رئوي".
@@ -55,7 +90,7 @@ def english_diagnosis_terms(submitted: str) -> list[str]:
         reverse=True,
     )
     for phrase, english in pairs:
-        if english not in found and _contains(text, phrase):
+        if english not in found and (_contains(text, phrase) or _contains_typo(text, phrase)):
             found.append(english)
             text = text.replace(phrase, " ")
     return found
@@ -66,6 +101,6 @@ def matches_synonym(submitted: str, synonyms: list[str]) -> str | None:
     text = _normalize(submitted or "")
     for synonym in sorted(synonyms, key=len, reverse=True):
         norm = _normalize(synonym)
-        if len(norm) >= 4 and _contains(text, norm):
+        if len(norm) >= 4 and (_contains(text, norm) or _contains_typo(text, norm)):
             return synonym
     return None

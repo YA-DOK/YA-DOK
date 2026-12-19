@@ -188,7 +188,7 @@ _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|bre
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
 logger = logging.getLogger(__name__)
 
-EVALUATOR_VERSION = "2026.12.19-ar7"
+EVALUATOR_VERSION = "2026.12.19-ar8"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -652,6 +652,31 @@ def _explain_credited_history(
     return out
 
 
+_VERDICT_STATUS: dict[str, EvaluationStatus] = {
+    "correct": "approved", "partially_correct": "partially_approved", "incorrect": "not_approved",
+}
+
+
+def _judged_diagnosis_explanation(
+    rules_status: str, rules_expl: str, verdict: str, reason: str, submitted: str, expected: str | None,
+) -> str:
+    """One consistent explanation: when the judge's verdict differs from the
+    word match, the sentence follows the verdict (no "does not match ... correct")."""
+    status = _VERDICT_STATUS[verdict]
+    shown = (submitted or "").strip()
+    if status == rules_status or not expected:
+        base = rules_expl
+    elif status == "approved":
+        base = f"Submitted diagnosis ('{shown}') accurately captures the expected clinical diagnosis ({expected})."
+    elif status == "partially_approved":
+        base = (f"Submitted '{shown}', which overlaps partially with the clinical picture but misses "
+                f"the specific diagnosis ({expected}).")
+    else:
+        base = (f"Submitted '{shown}', which does not match the case diagnosis ({expected}) supported "
+                "by the history, physical signs, and investigations.")
+    return f"{base} Semantic check: {verdict.replace('_', ' ')}" + (f" ({reason.rstrip('.')})." if reason else ".")
+
+
 _PLAN_CREDIT = {"appropriate": 1.0, "partly_appropriate": 0.6, "inappropriate": 0.0}
 
 
@@ -666,13 +691,12 @@ def _apply_judge_to_actions(
     for a in actions:
         if a.action_category == "final_diagnosis" and judged.diagnosis_verdict:
             status = status_for[judged.diagnosis_verdict]
+            explanation = _judged_diagnosis_explanation(
+                a.evaluation_status, a.explanation, judged.diagnosis_verdict, judged.diagnosis_reason,
+                a.action_name.removeprefix("Final Diagnosis: "), a.expected_status)
             if a.timing_note and status == "approved":
                 status = "partially_approved"
-            a = a.model_copy(update={
-                "evaluation_status": status,
-                "explanation": f"{a.explanation} Semantic check: {judged.diagnosis_verdict.replace('_', ' ')}"
-                + (f" ({judged.diagnosis_reason})" if judged.diagnosis_reason else "") + ".",
-            })
+            a = a.model_copy(update={"evaluation_status": status, "explanation": explanation})
         elif (
             a.action_category == "treatments_and_management"
             and a.actual_status != "not_submitted"
@@ -1224,10 +1248,10 @@ class AIEvaluatorService:
             diagnosis_semantic_text(gt["final_diagnosis"] or case_topic),
         )
         if judged is not None and judged.diagnosis_verdict:
-            diag_status = {"correct": "approved", "partially_correct": "partially_approved"}.get(
-                judged.diagnosis_verdict, "not_approved")
-            diag_expl = f"{diag_expl} Semantic check: {judged.diagnosis_verdict.replace('_', ' ')}" + (
-                f" ({judged.diagnosis_reason})." if judged.diagnosis_reason else ".")
+            diag_expl = _judged_diagnosis_explanation(
+                diag_status, diag_expl, judged.diagnosis_verdict, judged.diagnosis_reason,
+                session.diagnosis or "", gt["final_diagnosis"])
+            diag_status = _VERDICT_STATUS[judged.diagnosis_verdict]
         diagnosis_eval = DiagnosisEvaluation(
             submitted_diagnosis=session.diagnosis,
             expected_diagnosis=gt["final_diagnosis"],

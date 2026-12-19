@@ -101,10 +101,16 @@ def management_semantic_text(topic: str) -> str:
     return f"Treatment and management of {topic}."
 
 
-# A passage is cited only if it is about the item: very close in meaning, or
-# close in meaning and sharing the item's key words (calibrated on bge-m3).
-SUPPORT_SEMANTIC = 0.62
+# A passage is cited only if it is about the item: close in meaning AND naming
+# the item (one of its specific words; calibrated on bge-m3).
 SUPPORT_SEMANTIC_WITH_TERMS = 0.45
+# Words of the semantic text that name a section or an action, not the item:
+# "History of contact ... the treatment" must not support "check allergies
+# before planning treatment".
+_GENERIC_TERMS = frozenset(tokenize(
+    "history taking ask about physical examination investigations look for signs check assess "
+    "evaluate before planning treatment management identify main clinical presentation context "
+    "interpret laboratory results diagnosis features criteria"))
 # Guideline chart pages are tables whose columns the PDF text interleaves, so
 # a close vector alone is not enough there: the line must also share the
 # item's words, and a textbook passage of the same strength is preferred.
@@ -203,6 +209,8 @@ class ReferenceFinder:
             hits = self.rag.retrieve(query, limit=_CANDIDATES, min_coverage=_MIN_COVERAGE, min_score=_MIN_SCORE)
         terms = set(tokenize(query))
         needed = min(2, len(terms))
+        # The item's own words (label + teaching point), for the semantic support check.
+        specific = (terms | set(tokenize(english_words(semantic_text or "")))) - _GENERIC_TERMS
         ranked: list[tuple[float, RetrievedEvidence]] = []
         for hit in hits:
             if hit.semantic is None:
@@ -215,16 +223,18 @@ class ReferenceFinder:
                 continue  # the report never quotes the same passage twice
             if not self._eligible(hit, category):
                 continue
-            if not self._supports(hit, terms, needed, self.vocab):
+            if not self._supports(hit, terms, needed, self.vocab, specific=specific):
                 continue
             rank = hit.score
             if wanted_section and hit.chunk.section == wanted_section:
                 rank *= _SECTION_BONUS
             if hit.semantic is not None:
-                # Rerank by how close the quoted passage is to the item; another
-                # passage of an already cited chunk is only mildly penalised.
+                # Rerank by how close the quoted passage is to the item.
                 rank *= max(hit.semantic, 0.0) ** 2
-                rank /= 1 + 0.5 * self.used[hit.chunk.chunk_id]
+                # Exact passages never repeat (self.quoted), so another passage of a
+                # cited chunk (respiratory rate, then work of breathing) is only
+                # mildly penalised.
+                rank /= 1 + 0.1 * self.used[hit.chunk.chunk_id]
                 if hit.chunk.source_type == "guideline":
                     rank *= GUIDELINE_RANK
             else:
@@ -243,7 +253,7 @@ class ReferenceFinder:
 
     @staticmethod
     def _supports(hit: RetrievedEvidence, terms: set[str], needed: int,
-                  vocab: Mapping[str, int] | None = None) -> bool:
+                  vocab: Mapping[str, int] | None = None, *, specific: set[str] | None = None) -> bool:
         """Does the quoted passage actually support the item (and can it be read)?"""
         chart = hit.chunk.source_type == "guideline"
         # Shape decides whether a passage is quotable; the vocabulary only trims
@@ -251,11 +261,14 @@ class ReferenceFinder:
         if readability(hit.passage, chart=chart) < READABLE_MIN.get(hit.chunk.source_type, 0.8):
             return False
         if hit.semantic is not None:
-            shared = len(terms & set(tokenize(f"{hit.chunk.chapter or ''} {hit.passage}")))
+            words = set(tokenize(f"{hit.chunk.chapter or ''} {hit.passage}"))
+            shared = len(terms & words)
             if hit.chunk.source_type == "guideline":
                 return hit.semantic >= SUPPORT_SEMANTIC_GUIDELINE and shared >= needed
-            return hit.semantic >= SUPPORT_SEMANTIC or (
-                hit.semantic >= SUPPORT_SEMANTIC_WITH_TERMS and shared >= needed)
+            # Meaning alone is not support: every history page of the chapter
+            # "sounds like" an allergy question.  The quote must also name the item.
+            names_item = bool(specific & set(tokenize(hit.passage))) if specific else shared >= needed
+            return hit.semantic >= SUPPORT_SEMANTIC_WITH_TERMS and names_item
         # Keyword-only mode: one shared word is chance ("fasting" vs "fast breathing").
         chunk_terms = set(tokenize(f"{hit.chunk.chapter or ''} {hit.chunk.text}"))
         return len(terms & chunk_terms) >= needed

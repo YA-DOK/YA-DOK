@@ -15,7 +15,6 @@ import httpx
 import pytest
 
 from app.ai.examiner.references import (
-    SUPPORT_SEMANTIC,
     SUPPORT_SEMANTIC_GUIDELINE,
     ReferenceFinder,
 )
@@ -194,8 +193,9 @@ def _hit(kind: str, semantic: float, passage: str) -> RetrievedEvidence:
 
 def test_support_check_textbook_and_guideline():
     terms = {"work", "breath"}
-    # A close textbook passage supports the item on meaning alone.
-    assert ReferenceFinder._supports(_hit("textbook", SUPPORT_SEMANTIC, "distress"), terms, 2)
+    # Meaning alone is not support: the quote must also name the item.
+    assert not ReferenceFinder._supports(_hit("textbook", 0.9, "History of contact with anyone."), terms, 2)
+    assert ReferenceFinder._supports(_hit("textbook", 0.5, "Assess the work of breathing."), terms, 2)
     # A guideline chart line must also share the item's words.
     garbled = _hit("guideline", 0.9, "refer for possible TB or asthma")
     assert not ReferenceFinder._supports(garbled, terms, 2)
@@ -449,3 +449,23 @@ def test_cbc_heading_carries_its_finding():
                  if c.chunk_id == "clinical-cases-paediatrics:0022")
     assert "2. Complete blood picture :\nLeucocytosis occurs more in bacterial Pneumonia." in chunk.text
     assert "Oncave" not in chunk.text
+
+
+def test_a_label_line_opens_the_passage_it_introduces():
+    lines = [f"Line {i} describing the chest X-ray findings in lobar pneumonia." for i in range(5)]
+    text = "\n".join([*lines, "2. Complete blood picture :", "Leucocytosis occurs more in bacterial Pneumonia."])
+    passages = split_passages(_chunk("cbc", text, section="Investigations"))
+    holder = next(p for p in passages if "Complete blood picture" in p.text)
+    assert "Leucocytosis" in holder.text
+    assert holder.text.startswith("2. Complete blood picture :")
+
+
+def test_auscultation_table_is_rebuilt_as_readable_rows():
+    from app.ai.rag.passages import readability
+    from app.ai.rag.retriever import default_knowledge_dir, load_chunks
+
+    chunk = next(c for c in load_chunks(default_knowledge_dir())
+                 if c.chunk_id == "clinical-cases-paediatrics:0021")
+    assert chunk.text.startswith("Auscultation (lobar pneumonia / bronchopneumonia):")
+    assert "bronchial breathing on the affected lobe" in chunk.text
+    assert readability(chunk.text.split("In every case")[0]) == 1.0
