@@ -106,3 +106,22 @@ def test_measure_compares_with_human_reviews_only(pg_db):  # noqa: F811
     assert result["human_decisions"] == 2 and result["duplicates_skipped"] == 1
     assert result["agree"] == 1 and result["agreement"] == 0.5
     assert result["false_approvals"] == 1 and result["false_rejections"] == 0 and not result["ready"]
+
+
+def test_measure_failure_names_http_status_and_message():
+    import httpx
+
+    from app.ai.examiner.library_cli import describe_error
+
+    request = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    response = httpx.Response(
+        402, request=request, json={"error": {"message": "Insufficient credits for this model", "code": 402}}
+    )
+    exc = httpx.HTTPStatusError("Payment Required", request=request, response=response)
+    assert describe_error(exc) == "HTTP 402: Insufficient credits for this model"
+
+    plain = httpx.HTTPStatusError(
+        "Not found", request=request, response=httpx.Response(404, request=request, text="no such model")
+    )
+    assert describe_error(plain) == "HTTP 404: no such model"
+    assert describe_error(TimeoutError("read timed out")) == "TimeoutError: read timed out"

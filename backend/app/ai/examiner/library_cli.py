@@ -105,6 +105,22 @@ def auto_review_case(db: Any, case_code: str) -> dict[str, int]:
                         model=getattr(llm, "model", "llm"))
 
 
+def describe_error(exc: BaseException) -> str:
+    """Say why a model call failed: the HTTP status and the provider's message, not only the type."""
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if status is None:
+        return f"{type(exc).__name__}: {str(exc)[:300]}"
+    try:
+        body = response.json()
+        error = body.get("error", body) if isinstance(body, dict) else body
+        message = error.get("message", error) if isinstance(error, dict) else error
+    except Exception:  # noqa: BLE001 - a non-JSON body is shown as text
+        message = getattr(response, "text", "")
+    message = " ".join(str(message).split())[:300]
+    return f"HTTP {status}: {message}" if message else f"HTTP {status}"
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -160,7 +176,7 @@ def main(argv: list[str] | None = None) -> None:
                 try:
                     result = review.measure(db, lib.diagnosis_key(blueprint), blueprint, llm)
                 except Exception as exc:  # noqa: BLE001 - one model failing must not stop the comparison
-                    print(f"== {name}: failed ({type(exc).__name__})")
+                    print(f"== {name}: failed - {describe_error(exc)}")
                     continue
                 print(f"== {name}")
                 for r in result["rows"]:
