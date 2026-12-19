@@ -56,7 +56,13 @@ from .matrix import (
     review_flags,
     weighted_overall,
 )
-from .pinned import DIAGNOSIS_KEY, MANAGEMENT_KEY, ResolvedPins, pinned_references
+from .reference_library import (
+    DIAGNOSIS_KEY,
+    MANAGEMENT_KEY,
+    LibrarySnapshot,
+    diagnosis_key,
+    item_key,
+)
 
 _EMERGENCY_KEYWORDS = (
     "lethargic",
@@ -180,7 +186,7 @@ _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|bre
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
 logger = logging.getLogger(__name__)
 
-EVALUATOR_VERSION = "2026.12.19-ar11"
+EVALUATOR_VERSION = "2026.12.19-ar12"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -701,7 +707,7 @@ def _apply_judge_to_actions(
 
 
 class AIEvaluatorService:
-    """Post-simulation clinical evaluator grounded in the case and its pinned references."""
+    """Post-simulation clinical evaluator grounded in the case and its reviewed reference library."""
 
     def __init__(
         self,
@@ -712,22 +718,19 @@ class AIEvaluatorService:
         # Optional rubric judge (judge.py); None = rules only.
         self.judge_llm = judge_llm
         # Per-session state: a service instance evaluates one session at a time.
-        self._pins: ResolvedPins = ResolvedPins("", {})
+        self._library: LibrarySnapshot = LibrarySnapshot("")
 
-    def _retrieve_for_action(self, *item_keys: str | None) -> list[EvidenceReference]:
-        """The reviewed references pinned to these case items (see pinned.py).
+    def _retrieve_for_action(self, *keys: str | None) -> list[EvidenceReference]:
+        """Reviewed references of these library keys (see reference_library.py).
 
         No search at report time: the same item always shows the same
-        passage, and an item without an approved pin shows none.
+        passage, and an item without an approved quote shows none.
         """
-        refs: list[EvidenceReference] = []
-        seen: set[tuple[str, str]] = set()
-        for key in item_keys:
-            for ref in self._pins.for_item(key):
-                if (ref.chunk_id, ref.supporting_passage) not in seen:
-                    seen.add((ref.chunk_id, ref.supporting_passage))
-                    refs.append(ref)
-        return refs
+        return self._library.for_items(*keys)
+
+    @staticmethod
+    def _key(item: dict[str, Any] | None, fallback: str | None = None) -> str:
+        return item_key(str((item or {}).get("id") or fallback or ""), item)
 
     async def evaluate_session(
         self,
@@ -735,8 +738,13 @@ class AIEvaluatorService:
         *,
         full_blueprint: dict[str, Any] | None = None,
         language: str = "en",
+        references: LibrarySnapshot | None = None,
     ) -> SimulationEvaluationReport:
-        """``language`` "ar" returns the report in simple Modern Standard Arabic."""
+        """``language`` "ar" returns the report in simple Modern Standard Arabic.
+
+        ``references`` are the reviewed quotes of the case's diagnosis (see
+        reference_library.snapshot_for); without them the report cites nothing.
+        """
         if not session.is_completed:
             raise ValueError("AI Evaluation is available only after simulation completion.")
 
@@ -755,7 +763,8 @@ class AIEvaluatorService:
         case_topic = " ".join(
             filter(None, [gt.get("final_diagnosis"), meta.get("short_brief"), meta.get("specialty")])
         ).strip() or "pediatric clinical evaluation"
-        self._pins = pinned_references(case_id)
+        self._library = references if references is not None else LibrarySnapshot(
+            diagnosis_key(full_blueprint or case_data))
 
         created_ev = next((e for e in session.events if e.event_type == "session_created"), None)
         start_ts = _utc(created_ev.timestamp) if created_ev else None
@@ -875,7 +884,7 @@ class AIEvaluatorService:
                     importance = "Focused caregiver history guides differential diagnosis and prevents indiscriminate testing."
 
                 refs = (
-                    self._retrieve_for_action(*(str(it.get("id") or "") for it in matched_items[:2]))
+                    self._retrieve_for_action(*(self._key(it) for it in matched_items[:2]))
                     if intent != "other" else []
                 )
                 evaluated_actions.append(
@@ -952,7 +961,7 @@ class AIEvaluatorService:
                         else "Supports systematic clinical examination."
                     )
 
-                refs = self._retrieve_for_action((item or {}).get("id"))
+                refs = self._retrieve_for_action(self._key(item))
                 evaluated_actions.append(
                     EvaluatedAction(
                         action_id=ev.event_id,
@@ -1038,7 +1047,7 @@ class AIEvaluatorService:
                     if priority in ("critical", "high")
                     else "Adjunctive investigation; should always follow clinical assessment."
                 )
-                refs = self._retrieve_for_action((item or {}).get("id"))
+                refs = self._retrieve_for_action(self._key(item))
                 evaluated_actions.append(
                     EvaluatedAction(
                         action_id=ev.event_id,
@@ -1324,8 +1333,8 @@ class AIEvaluatorService:
             pass_mark_percent=PASS_MARK,
             review_flags=flags,
             scoring_method="rules+judge" if judged is not None else "rules",
-            knowledge_search="pinned",
-            references_version=self._pins.fingerprint,
+            knowledge_search="library",
+            references_version=self._library.fingerprint,
         )
         if language == "ar":
             report = localize_report(report, teaching_points=TEACHING_POINTS_AR)
@@ -1527,7 +1536,7 @@ class AIEvaluatorService:
                     action_category="history_taking",
                     priority_level="high",
                     clinical_rationale=rationale,
-                    references=self._retrieve_for_action(hid),
+                    references=self._retrieve_for_action(self._key(item, hid)),
                 )
             )
 
@@ -1556,7 +1565,7 @@ class AIEvaluatorService:
                         action_category=cat,
                         priority_level=prio,
                         clinical_rationale=rationale,
-                        references=self._retrieve_for_action(iid),
+                        references=self._retrieve_for_action(self._key(item, iid)),
                     )
                 )
 

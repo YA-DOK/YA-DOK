@@ -1,5 +1,7 @@
 {
-  "case_code": "SYN-PED-RESP-001",
+  "diagnosis_key": "community_acquired_pneumonia",
+  "label": "Community-acquired pneumonia",
+  "curated_by": "Claude, from the Pneumonia chapter (Clinical Cases in Paediatrics) and the WHO IMCI chart booklet; needs a reviewer",
   "items": {
     "chief_complaint": [
       {
@@ -8,8 +10,7 @@
           "The clinical features of pneumonia often include a prodrome of sore throat and",
           "coryza followed by fever, cough, tachypnoea and abdominal or chest pain."
         ],
-        "note": "Typical presenting complaints of pneumonia.",
-        "status": "proposed"
+        "note": "Typical presenting complaints of pneumonia."
       }
     ],
     "onset_duration": [
@@ -18,8 +19,7 @@
         "lines": [
           "- The symptoms (fever, cough, tachypnoea, abdominal or chest pain), when did they begin?"
         ],
-        "note": "Ask when each symptom began.",
-        "status": "proposed"
+        "note": "Ask when each symptom began."
       }
     ],
     "fever": [
@@ -28,8 +28,7 @@
         "lines": [
           "- The symptoms (fever, cough, tachypnoea, abdominal or chest pain), when did they begin?"
         ],
-        "note": "Fever is one of the symptoms to time.",
-        "status": "proposed"
+        "note": "Fever is one of the symptoms to time."
       },
       {
         "chunk_id": "who-imci-chart-booklet:0018",
@@ -37,8 +36,7 @@
           "Does the child have fever?",
           "(by history or feels hot or temperature 37.5C* or above)"
         ],
-        "note": "IMCI definition of fever.",
-        "status": "proposed"
+        "note": "IMCI definition of fever."
       }
     ],
     "cough": [
@@ -47,8 +45,7 @@
         "lines": [
           "- The presence and characteristics of cough."
         ],
-        "note": "Characterise the cough.",
-        "status": "proposed"
+        "note": "Characterise the cough."
       }
     ],
     "breathing_difficulty": [
@@ -57,8 +54,7 @@
         "lines": [
           "- The presence of noisy breathing (grunting, or wheezes), dyspnoea (unable to feed, cry or do any effort), and cyanosis."
         ],
-        "note": "Ask about noisy breathing, dyspnoea, cyanosis.",
-        "status": "proposed"
+        "note": "Ask about noisy breathing, dyspnoea, cyanosis."
       }
     ],
     "feeding": [
@@ -68,12 +64,9 @@
           "Advise the Mother to Increase Fluid During Illness",
           "Increase other fluids. For example, give soup, rice water, yoghurt drinks or clean water."
         ],
-        "note": "Fluids during illness.",
-        "status": "proposed"
+        "note": "Fluids during illness."
       }
     ],
-    "urine_output": [],
-    "allergies": [],
     "past_medical_history": [
       {
         "chunk_id": "clinical-cases-paediatrics:0018",
@@ -81,8 +74,7 @@
           "- History of preceding diseases as measles, gastroenteritis, rickets, malnutrition, or skin infection.",
           "- History of similar condition in the past, and the response to treatment."
         ],
-        "note": "Previous illnesses and similar episodes.",
-        "status": "proposed"
+        "note": "Previous illnesses and similar episodes."
       }
     ],
     "immunization": [
@@ -91,8 +83,7 @@
         "lines": [
           "- Vaccination and nutritional history are important to assess the immune status."
         ],
-        "note": "Why vaccination history matters.",
-        "status": "proposed"
+        "note": "Why vaccination history matters."
       }
     ],
     "temperature": [
@@ -101,8 +92,7 @@
         "lines": [
           "Temperature : Increased (lower in viral than bacterial pneumonia)."
         ],
-        "note": "Expected temperature finding.",
-        "status": "proposed"
+        "note": "Expected temperature finding."
       }
     ],
     "respiratory_rate": [
@@ -116,16 +106,14 @@
           "* 2 months - 1 year: > 50 cycles/min.",
           "* > 1 year: > 40 cycles/min."
         ],
-        "note": "Age cut-offs for tachypnoea.",
-        "status": "proposed"
+        "note": "Age cut-offs for tachypnoea."
       },
       {
         "chunk_id": "who-imci-chart-booklet:0013",
         "lines": [
           "12 Months up to 5 years 40 breaths per minute or more"
         ],
-        "note": "IMCI fast-breathing threshold for this age.",
-        "status": "proposed"
+        "note": "IMCI fast-breathing threshold for this age."
       }
     ],
     "heart_rate": [
@@ -136,8 +124,7 @@
           "- Tachycardia.",
           "- Rapid weak pulse (septic shock in septicemia)."
         ],
-        "note": "Pulse findings in pneumonia.",
-        "status": "proposed"
+        "note": "Pulse findings in pneumonia."
       }
     ],
     "oxygen_saturation": [
@@ -146,8 +133,7 @@
         "lines": [
           "*If pulse oximeter is available, determine oxygen saturation and refer if < 90%."
         ],
-        "note": "SpO2 threshold for referral.",
-        "status": "proposed"
+        "note": "SpO2 threshold for referral."
       }
     ],
     "chest_auscultation": [
@@ -160,8 +146,7 @@
           "- Vocal resonance: increased with bronchophony / variable according to the severity of consolidation in different areas (may be normal or decreased).",
           "- Adventitious sounds: fine or medium size consonating crepitations in the early congestion stage or late stage of resolution / bilateral medium sized consonating crepitations and may be wheezes."
         ],
-        "note": "Auscultation findings.",
-        "status": "proposed"
+        "note": "Auscultation findings."
       }
     ],
     "work_of_breathing": [
@@ -171,8 +156,7 @@
           "- Respiratory distress (acting alae nasi, expiratory grunting and inverted breathing in addition to the tachypnoea with shallow breathing).",
           "- Dyspnoea and cyanosis in severe cases."
         ],
-        "note": "Signs of increased work of breathing.",
-        "status": "proposed"
+        "note": "Signs of increased work of breathing."
       }
     ],
     "cbc": [
@@ -183,11 +167,9 @@
           "Leucocytosis occurs more in bacterial Pneumonia."
         ],
         "note": "CBC in pneumonia.",
-        "section": "Investigations",
-        "status": "proposed"
+        "section": "Investigations"
       }
     ],
-    "crp": [],
     "chest_xray": [
       {
         "chunk_id": "clinical-cases-paediatrics:0022",
@@ -199,8 +181,7 @@
           "Scattered patches of white opacities in both lungs,"
         ],
         "note": "X-ray patterns.",
-        "section": "Investigations",
-        "status": "proposed"
+        "section": "Investigations"
       }
     ],
     "final_diagnosis": [
@@ -210,8 +191,7 @@
           "1. A case of right (or left) upper (or lower) lobar pneumonia, not complicated.",
           "2. A case of bronchopneumonia, not complicated."
         ],
-        "note": "How the diagnosis is written.",
-        "status": "proposed"
+        "note": "How the diagnosis is written."
       }
     ],
     "management": [
@@ -225,16 +205,14 @@
           "250 mg 250mg/5 ml",
           "12 months up to 3 years (10 - <14 kg) 2 10 ml"
         ],
-        "note": "IMCI first-line antibiotic and dose for 18 months / 10.2 kg.",
-        "status": "proposed"
+        "note": "IMCI first-line antibiotic and dose for 18 months / 10.2 kg."
       },
       {
         "chunk_id": "who-imci-chart-booklet:0014",
         "lines": [
           "*If pulse oximeter is available, determine oxygen saturation and refer if < 90%."
         ],
-        "note": "When to refer (oxygen).",
-        "status": "proposed"
+        "note": "When to refer (oxygen)."
       }
     ]
   }

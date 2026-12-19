@@ -15,6 +15,7 @@ from app.models.knowledge import (  # noqa: F401
     KnowledgeSourceModel,
 )
 from app.models.profile import Profile  # noqa: F401
+from app.models.reference_library import ReferenceLibraryEntry  # noqa: F401
 from app.models.simulation_action_request import (
     SimulationActionRequestModel,  # noqa: F401
 )

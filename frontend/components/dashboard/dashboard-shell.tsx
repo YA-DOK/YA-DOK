@@ -32,6 +32,10 @@ const adminCaseNav: NavItem = {
   id: "admin-cases", icon: "shield", href: "/dashboard/admin/cases",
   ar: "إدارة الحالات", en: "Case Management",
 };
+const adminReferencesNav: NavItem = {
+  id: "admin-references", icon: "check", href: "/dashboard/admin/references",
+  ar: "مراجع التقييم", en: "Evaluator References",
+};
 const adminBuilderNav: NavItem = {
   id: "admin-case-builder",
   icon: "book",
@@ -85,6 +89,7 @@ function DashboardFrame({ children, name, avatarUrl, unreadNotifications, caseBu
     ? [
         ...navItems.slice(0, 3),
         adminCaseNav,
+        adminReferencesNav,
         ...(caseBuilderEnabled ? [adminBuilderNav] : []),
         ...navItems.slice(3),
       ]

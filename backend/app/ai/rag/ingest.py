@@ -115,6 +115,22 @@ def prepare(chunks: list[KnowledgeChunk], embedder) -> tuple[list[Passage], dict
     return passages, vectors
 
 
+def _revalidate_references(database_url: str) -> None:
+    """Reviewed evaluator quotes whose lines changed in the new text become stale."""
+    from sqlalchemy import create_engine, inspect
+    from sqlalchemy.orm import Session
+
+    from app.ai.examiner.reference_library import revalidate
+
+    engine = create_engine(database_url, pool_pre_ping=True)
+    if not inspect(engine).has_table("reference_library"):
+        return
+    with Session(engine) as db:
+        counts = revalidate(db)
+    print(f"reference library: {counts['checked']} quotes checked, {counts['stale']} now stale "
+          f"(need a new review), {counts['restored']} back to proposed")
+
+
 def main(argv: list[str] | None = None) -> int:
     from app.core.config import settings
 
@@ -143,6 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     model = args.model if embedder is not None else None
 
     sql_parts: list[str] = []
+    wrote_database = False
     for path in files:
         chunks = [KnowledgeChunk.model_validate(json.loads(line))
                   for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -167,6 +184,9 @@ def main(argv: list[str] | None = None) -> int:
         with Session(engine) as db, db.begin():
             replace_source(db, chunks=chunks, passages=passages, chunk_vectors=vectors,
                            embedding_model=model, status=args.status)
+        wrote_database = True
+    if wrote_database:
+        _revalidate_references(args.database_url)
     if args.emit_sql and sql_parts:
         Path(args.emit_sql).write_text("".join(sql_parts), encoding="utf-8")
         print(f"wrote {args.emit_sql}")

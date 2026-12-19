@@ -39,6 +39,16 @@ class Settings(BaseSettings):
     evaluator_judge_enabled: bool = True
     evaluator_judge_model: str = "openai/gpt-6-luna"
     evaluator_judge_timeout_seconds: float = 30.0
+    # Reference library proposals (offline, once per diagnosis): the model that
+    # picks which candidate lines support each case item.  Empty = the judge
+    # model; any OpenRouter model id.  Its picks are only suggestions: a
+    # reviewer approves every quote before students see it.
+    reference_selector_model: str = ""
+    reference_selector_timeout_seconds: float = 90.0
+    # Auto-approve a suggestion when at least this many independent sources
+    # agree on it.  0 = off (every quote needs a reviewer).  Turn on only after
+    # auto picks have been measured against human reviews.
+    reference_auto_approve_min_sources: int = 0
 
     # Pediatric RAG knowledge base.
     # knowledge_store: "database" (Supabase tables, see app/models/knowledge.py),
@@ -47,7 +57,7 @@ class Settings(BaseSettings):
     knowledge_store: str = "auto"
     # Load the knowledge base in the background at startup; when the database
     # cannot be read the files serve and a background retry swaps it in later.
-    # Off by default: evaluator reports use pinned references (no search), so
+    # Off by default: evaluator reports use the reviewed reference library (no search), so
     # only the offline pin proposer (app.ai.examiner.pinned) reads it.
     knowledge_warm_up: bool = False
     rag_knowledge_dir: str = ""

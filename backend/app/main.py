@@ -72,6 +72,7 @@ app.include_router(
 # YA-DOK F02 CASE MANAGEMENT ROUTERS
 from app.api.routes import (
     admin_case_library,
+    admin_references,
     case_approval,
     case_lifecycle,
     cases,
@@ -83,6 +84,7 @@ app.include_router(student_cases.router, prefix="/api/v1")
 app.include_router(case_lifecycle.router, prefix="/api/v1")
 app.include_router(admin_case_library.router, prefix="/api/v1")
 app.include_router(case_approval.router, prefix="/api/v1")
+app.include_router(admin_references.router, prefix="/api/v1")
 
 # F02 + F03 published-case integration
 from app.api.routes import published_simulation

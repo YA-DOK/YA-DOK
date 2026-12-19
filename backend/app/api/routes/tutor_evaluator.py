@@ -17,7 +17,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 
 from app.ai.examiner import AIEvaluatorService, SimulationEvaluationReport
-from app.ai.examiner.pinned import pinned_references
+from app.ai.examiner.reference_library import (
+    LibrarySnapshot,
+    diagnosis_key,
+    snapshot_for,
+)
 from app.ai.examiner.service import EVALUATOR_VERSION
 from app.ai.llm.openrouter import OpenRouterProvider
 from app.core.config import settings
@@ -110,14 +114,15 @@ async def get_simulation_evaluation(
             "AI Evaluation is available only after simulation completion.",
         )
     key = f"{session.session_id}:{lang}"
+    library = await run_in_threadpool(snapshot_for, diagnosis_key(full_blueprint or session.case_data))
 
     # The finished (judged) report, when there is one, is always the answer.
     if not refresh:
         cached = _LOCAL_EVALUATIONS.get(key)
-        if cached is not None and _still_current(cached):
+        if cached is not None and _still_current(cached, library):
             return cached
         stored = await run_in_threadpool(_stored_report, pg, session.session_id, user, lang)
-        if stored is not None and _still_current(stored):
+        if stored is not None and _still_current(stored, library):
             _LOCAL_EVALUATIONS[key] = stored
             return stored
 
@@ -128,7 +133,7 @@ async def get_simulation_evaluation(
     task = _IN_FLIGHT.get(key)
     if task is None:
         task = asyncio.ensure_future(
-            _evaluate_and_store(session, full_blueprint, pg, user, lang, judge_llm)
+            _evaluate_and_store(session, full_blueprint, pg, user, lang, judge_llm, library)
         )
         _IN_FLIGHT[key] = task
         task.add_done_callback(lambda _t: _IN_FLIGHT.pop(key, None))
@@ -146,7 +151,7 @@ async def get_simulation_evaluation(
 
             async def build_quick() -> SimulationEvaluationReport:
                 report = await AIEvaluatorService(llm=None, judge_llm=None).evaluate_session(
-                    session, full_blueprint=full_blueprint, language=lang)
+                    session, full_blueprint=full_blueprint, language=lang, references=library)
                 quick = report.model_copy(update={"ai_review_pending": True})
                 # Cached before the task completes, so a request arriving between
                 # its completion and its waiter resuming reuses it.
@@ -168,12 +173,16 @@ async def get_simulation_evaluation(
     return report
 
 
-def _still_current(report: SimulationEvaluationReport) -> bool:
-    """A cached report is served unless the evaluator or the case's approved
-    references changed since it was built (a reviewer approved new pins)."""
+def _still_current(report: SimulationEvaluationReport, library: LibrarySnapshot) -> bool:
+    """A cached report is served unless the evaluator or the diagnosis's
+    approved references changed since it was built (a reviewer approved,
+    edited or rejected a quote).  While the library cannot be read the cached
+    report is kept; one built without the library is rebuilt once it is back."""
     if report.evaluator_version != EVALUATOR_VERSION:
         return False
-    return report.references_version == pinned_references(report.case_id).fingerprint
+    if not library.available:
+        return True
+    return report.references_version == library.fingerprint
 
 
 # A completed session never changes, so it is loaded from the database once
@@ -263,11 +272,12 @@ def _persist_report(pg: Any, session_id: str, user: dict[str, Any],
 
 async def _evaluate_and_store(
     session: Any, full_blueprint: dict[str, Any] | None, pg: Any, user: dict[str, Any],
-    lang: str, judge_llm: OpenRouterProvider | None,
+    lang: str, judge_llm: OpenRouterProvider | None, library: LibrarySnapshot | None = None,
 ) -> SimulationEvaluationReport:
     # The free-text summary call is only a fallback when the judge is off.
     evaluator = AIEvaluatorService(llm=None if judge_llm else _optional_llm(), judge_llm=judge_llm)
-    report = await evaluator.evaluate_session(session, full_blueprint=full_blueprint, language=lang)
+    report = await evaluator.evaluate_session(session, full_blueprint=full_blueprint, language=lang,
+                                              references=library)
     _LOCAL_EVALUATIONS[f"{session.session_id}:{lang}"] = report
     _QUICK_REPORTS.pop(f"{session.session_id}:{lang}", None)
     await run_in_threadpool(_persist_report, pg, session.session_id, user, report)
