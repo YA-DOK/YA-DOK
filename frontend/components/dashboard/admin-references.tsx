@@ -60,12 +60,20 @@ function LinePicker({ lines, picked, onToggle, name }: {
   </li>)}</ol>;
 }
 
+const SOURCE_NAMES: Record<string, string> = {
+  "clinical-cases-paediatrics": "Clinical Cases in Paediatrics",
+  "who-imci-chart-booklet": "WHO IMCI",
+  "who-pocket-book-hospital-care-children": "WHO Pocket Book",
+};
+
 function Agreement({ sources, t }: { sources: string[]; t: (ar: string, en: string) => string }) {
-  const n = new Set(sources).size;
-  if (n === 0) return null;
-  const strong = n >= 2;
-  return <span className={`yd-ref-agree ${strong ? "yd-ref-agree-strong" : ""}`} title={sources.join(", ")}>
-    {strong ? t(`قوي: ${n} مصادر متفقة`, `Strong: ${n} sources agree`) : t("مصدر واحد", "Single source")}
+  const unique = [...new Set(sources)];
+  if (unique.length === 0) return null;
+  const strong = unique.length >= 2;
+  const names = unique.map(s => SOURCE_NAMES[s] || s).join(" + ");
+  return <span className={`yd-ref-agree ${strong ? "yd-ref-agree-strong" : ""}`}>
+    {strong ? t(`قوي: ${unique.length} مصادر متفقة`, `Strong: ${unique.length} sources agree`) : t("مصدر واحد", "Single source")}
+    {strong && <bdi dir="ltr"> ({names})</bdi>}
   </span>;
 }
 
@@ -128,6 +136,7 @@ function PassagePicker({ start, diagnosisKey, itemKey, replaces, busy, onPick, o
   const [chunk, setChunk] = useState<Chunk | null>(null);
   const [results, setResults] = useState<Chunk[]>([]);
   const [query, setQuery] = useState("");
+  const [searched, setSearched] = useState(false);
   const [picked, setPicked] = useState<boolean[]>([]);
   const [error, setError] = useState<string | null>(null);
   const open = useCallback(async (id: string) => {
@@ -138,7 +147,8 @@ function PassagePicker({ start, diagnosisKey, itemKey, replaces, busy, onPick, o
   useEffect(() => { if (start) { const f = requestAnimationFrame(() => { void open(start); }); return () => cancelAnimationFrame(f); } }, [start, open]);
   async function search() {
     setError(null);
-    try { setResults(await request<Chunk[]>(`/search?q=${encodeURIComponent(query)}`)); }
+    setChunk(null); setSearched(false);
+    try { setResults(await request<Chunk[]>(`/search?q=${encodeURIComponent(query)}&diagnosis_key=${encodeURIComponent(diagnosisKey)}`)); setSearched(true); }
     catch (e) { setError(e instanceof Error ? e.message : "Search failed"); }
   }
   const chosen = chunk ? chunk.lines.filter((_, i) => picked[i]) : [];
@@ -150,11 +160,14 @@ function PassagePicker({ start, diagnosisKey, itemKey, replaces, busy, onPick, o
       <button disabled={query.trim().length < 2} onClick={() => void search()}>{t("بحث", "Search")}</button>
     </div>
     {error && <div role="alert" className="yd-admin-notice yd-admin-error">{error}</div>}
-    {results.length > 0 && <ul className="yd-ref-results">{results.map(r => <li key={r.chunk_id}>
+    {searched && !chunk && results.length === 0 && <p className="yd-ref-meta">{t("مفيش نتايج. جرّب كلمة تانية.", "No results. Try another word.")}</p>}
+    {!chunk && results.length > 0 && <p className="yd-ref-meta">{t(`${results.length} نتيجة. دوس على واحدة عشان تشوفها وتختار سطورها.`, `${results.length} results. Click one to open it and tick its lines.`)}</p>}
+    {!chunk && results.length > 0 && <ul className="yd-ref-results">{results.map(r => <li key={r.chunk_id}>
       <button className="yd-ref-secondary" onClick={() => void open(r.chunk_id)}><Where q={r} t={t} /></button>
       <small dir="ltr">{r.lines.slice(0, 2).join(" ")}</small>
     </li>)}</ul>}
     {chunk && <div className="yd-ref-chunk">
+      {results.length > 0 && <button className="yd-ref-link" onClick={() => setChunk(null)}>{t("← رجوع لنتايج البحث", "← Back to search results")}</button>}
       <div className="yd-ref-chunk-head">
         <button className="yd-ref-secondary" disabled={!chunk.previous_chunk_id} onClick={() => chunk.previous_chunk_id && void open(chunk.previous_chunk_id)}>{t("الجزء اللي قبله", "Previous part")}</button>
         <span><Where q={chunk} t={t} /></span>

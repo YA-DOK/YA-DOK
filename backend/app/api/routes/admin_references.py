@@ -6,6 +6,7 @@ pick other lines / another passage of the knowledge base, never type text.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -251,11 +252,14 @@ def add_quote(body: AddQuoteIn, db: Db, user: CurrentUser) -> QuoteOut:
 async def propose_for_case(body: ProposeIn, db: Db) -> dict[str, Any]:
     """Search (and the selector model) suggest quotes for every item of a case."""
     from app.ai.examiner.library_cli import propose_for_case as run
+    from app.ai.rag.db_search import KnowledgeSearchUnavailable
 
     try:
         dk, added = await run_in_threadpool(run, db, body.case_code, use_llm=body.use_llm)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
+    except KnowledgeSearchUnavailable as exc:
+        raise HTTPException(503, f"Book search is not available: {exc}") from exc
     return {"diagnosis_key": dk, "proposed": len(added)}
 
 
@@ -284,14 +288,23 @@ def get_chunk(chunk_id: str, db: Db) -> ChunkOut:
 
 @router.get("/search", response_model=list[ChunkOut])
 def search_passages(db: Db, q: str = Query(min_length=2, max_length=200),
+                    diagnosis_key: str = Query(default="", max_length=120),
                     limit: int = Query(default=8, ge=1, le=20)) -> list[ChunkOut]:
-    """Keyword search of the books (full-text index), for picking another passage."""
+    """Keyword search of the books (full-text index), for picking another passage.
+
+    Pages of the chapter about the diagnosis being reviewed come first
+    ("ampicillin gentamicin" for pneumonia: the Pocket Book's pneumonia section,
+    not the IMCI antibiotic table that merely names both drugs more often)."""
+    words = [w for w in re.split(r"[_\W]+", diagnosis_key.lower()) if len(w) >= 5][:4]
+    boost = " + ".join(f"(CASE WHEN lower(coalesce(c.chapter, '')) LIKE :w{i} THEN 1 ELSE 0 END)"
+                       for i in range(len(words))) or "0"
+    params: dict[str, Any] = {"q": q, "n": limit, **{f"w{i}": f"%{w}%" for i, w in enumerate(words)}}
     rows = db.execute(text(
         "SELECT c.id, s.title, c.chapter, c.section, c.page_start, c.page_end, c.text "
         "FROM knowledge_chunks c JOIN knowledge_sources s ON s.id = c.source_id "
         "WHERE s.status = 'active' AND c.tsv @@ websearch_to_tsquery('english', :q) "
-        "ORDER BY ts_rank(c.tsv, websearch_to_tsquery('english', :q)) DESC LIMIT :n"
-    ), {"q": q, "n": limit}).all()
+        f"ORDER BY ({boost}) > 0 DESC, ts_rank(c.tsv, websearch_to_tsquery('english', :q)) DESC LIMIT :n"
+    ), params).all()
     return [ChunkOut(
         chunk_id=r.id, source_title=r.title, chapter=r.chapter, section=r.section,
         page_start=r.page_start, page_end=r.page_end,

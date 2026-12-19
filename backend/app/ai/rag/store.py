@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.models.knowledge import (
     KnowledgeChunkModel,
@@ -35,15 +35,22 @@ def content_hash(chunks: Iterable[KnowledgeChunk]) -> str:
     return digest.hexdigest()
 
 
-def load_knowledge(db: Session) -> KnowledgeBase:
-    """Every chunk of the active sources, with their vectors and passages."""
+def load_knowledge(db: Session, *, vectors: bool = True) -> KnowledgeBase:
+    """Every chunk of the active sources, with their passages and (unless
+    ``vectors=False``) their vectors.  Without vectors the download is a few
+    MB of text; ``db_search`` then compares vectors inside PostgreSQL."""
     sources = {s.id: s for s in db.scalars(
         select(KnowledgeSourceModel).where(KnowledgeSourceModel.status == "active"))}
     kb = KnowledgeBase()
     if not sources:
         return kb
+    chunk_query = select(KnowledgeChunkModel)
+    passage_query = select(KnowledgePassageModel)
+    if not vectors:
+        chunk_query = chunk_query.options(defer(KnowledgeChunkModel.embedding))
+        passage_query = passage_query.options(defer(KnowledgePassageModel.embedding))
     rows = db.scalars(
-        select(KnowledgeChunkModel)
+        chunk_query
         .where(KnowledgeChunkModel.source_id.in_(list(sources)))
         .order_by(KnowledgeChunkModel.source_id, KnowledgeChunkModel.position)
     ).all()
@@ -57,19 +64,19 @@ def load_knowledge(db: Session) -> KnowledgeBase:
             page_start=row.page_start, page_end=row.page_end, ocr=row.ocr, quality=row.quality,
             text=row.text,
         ))
-        if row.embedding is not None:
+        if row.embedding_model:
+            models.add(row.embedding_model)
+        if vectors and row.embedding is not None:
             kb.chunk_vectors[row.id] = row.embedding
-            if row.embedding_model:
-                models.add(row.embedding_model)
     chunk_ids = [c.chunk_id for c in kb.chunks]
     for p in db.scalars(
-        select(KnowledgePassageModel)
+        passage_query
         .where(KnowledgePassageModel.chunk_id.in_(chunk_ids))
         .order_by(KnowledgePassageModel.chunk_id, KnowledgePassageModel.position)
     ):
         kb.passages.setdefault(p.chunk_id, []).append(Passage(
             passage_id=p.id, chunk_id=p.chunk_id, position=p.position, start=p.char_start,
-            end=p.char_end, section=p.section, text=p.text, embedding=p.embedding,
+            end=p.char_end, section=p.section, text=p.text, embedding=p.embedding if vectors else None,
         ))
         if p.embedding_model:
             models.add(p.embedding_model)

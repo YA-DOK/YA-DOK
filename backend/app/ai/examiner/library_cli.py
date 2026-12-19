@@ -55,14 +55,33 @@ def selector_llm() -> Any | None:
     return OpenRouterProvider(model=model, timeout=settings.reference_selector_timeout_seconds)
 
 
-def propose_for_case(db: Any, case_code: str, *, use_llm: bool = True) -> tuple[str, list[str]]:
-    from app.ai.rag.retriever import get_retriever
+_SEARCH: tuple[float, Any] | None = None
+_SEARCH_TTL_SECONDS = 600.0
 
+
+def search_retriever() -> Any:
+    """Hybrid search with the vectors left in the database (fast on any link).
+
+    Raises ``KnowledgeSearchUnavailable``; never searches the seed files.
+    Kept for 10 minutes so a reviewer's next suggestion does not reload it.
+    """
+    import time
+
+    from app.ai.rag.db_search import build_database_search
+
+    global _SEARCH
+    now = time.monotonic()
+    if _SEARCH is None or now - _SEARCH[0] > _SEARCH_TTL_SECONDS:
+        _SEARCH = (now, build_database_search())
+    return _SEARCH[1]
+
+
+def propose_for_case(db: Any, case_code: str, *, use_llm: bool = True) -> tuple[str, list[str]]:
     blueprint = published_blueprint(db, case_code)
     llm = selector_llm() if use_llm else None
     from app.core.config import settings
 
-    drafts = lib.propose(blueprint, get_retriever(), llm=llm, model=getattr(llm, "model", ""))
+    drafts = lib.propose(blueprint, search_retriever(), llm=llm, model=getattr(llm, "model", ""))
     return lib.diagnosis_key(blueprint), lib.add_drafts(
         db, drafts, auto_approve_min_sources=settings.reference_auto_approve_min_sources)
 
@@ -89,7 +108,12 @@ def main(argv: list[str] | None = None) -> None:
             added = lib.add_drafts(db, lib.seed_drafts(seed, chunks))
             print(f"{seed['diagnosis_key']}: {len(added)} proposed quotes added")
         elif args.cmd == "propose":
-            dk, added = propose_for_case(db, args.case_code, use_llm=not args.no_llm)
+            from app.ai.rag.db_search import KnowledgeSearchUnavailable
+
+            try:
+                dk, added = propose_for_case(db, args.case_code, use_llm=not args.no_llm)
+            except KnowledgeSearchUnavailable as exc:
+                sys.exit(f"Book search is not available: {exc}\nNothing was added. Try again when the connection is stable.")
             print(f"{dk}: {len(added)} proposed quotes added")
         elif args.cmd == "list":
             from sqlalchemy import select

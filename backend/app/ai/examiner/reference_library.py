@@ -277,6 +277,15 @@ def _entry_from_draft(d: QuoteDraft, status: str = "proposed") -> ReferenceLibra
     )
 
 
+_HEADING_ONLY = re.compile(r"^[A-Za-z][A-Za-z ()/-]{0,40}:?$")
+
+
+def _repeats(lines: list[str], known: set[str]) -> bool:
+    """Every line is already stored, apart from short heading lines ("Diagnosis")."""
+    content = [ln for ln in lines if not (_HEADING_ONLY.match(ln) and len(ln.split()) <= 3)]
+    return bool(known) and bool(content) and all(ln in known for ln in content)
+
+
 def add_drafts(db: Any, drafts: Iterable[QuoteDraft], *, skip_reviewed_items: bool = True,
                auto_approve_min_sources: int = 0) -> list[str]:
     """Store drafts as ``proposed``; the same quote is never stored twice.
@@ -293,6 +302,11 @@ def add_drafts(db: Any, drafts: Iterable[QuoteDraft], *, skip_reviewed_items: bo
     existing = db.scalars(select(ReferenceLibraryEntry).where(
         ReferenceLibraryEntry.diagnosis_key.in_({k[0] for k in keys}))).all()
     quotes = {(e.diagnosis_key, e.item_key, e.chunk_id, e.lines_hash) for e in existing}
+    # Lines already stored for an item (any status): a draft repeating them adds
+    # nothing to review ("Diagnosis" + an approved line is the same quote).
+    stored_lines: dict[tuple[str, str], set[str]] = {}
+    for e in existing:
+        stored_lines.setdefault((e.diagnosis_key, e.item_key), set()).update(clean_lines(e.lines))
     reviewed = {(e.diagnosis_key, e.item_key) for e in existing if e.status == "approved"}
     added: list[str] = []
     for d in drafts:
@@ -302,7 +316,11 @@ def add_drafts(db: Any, drafts: Iterable[QuoteDraft], *, skip_reviewed_items: bo
         marker = (entry.diagnosis_key, entry.item_key, entry.chunk_id, entry.lines_hash)
         if marker in quotes:
             continue
+        known = stored_lines.setdefault((entry.diagnosis_key, entry.item_key), set())
+        if _repeats(clean_lines(entry.lines), known):
+            continue
         quotes.add(marker)
+        known.update(clean_lines(entry.lines))
         if auto_approve_min_sources > 0 and len(entry.agreeing_sources) >= auto_approve_min_sources \
                 and (d.diagnosis_key, d.item_key) not in reviewed:
             entry.status = "approved"
@@ -463,9 +481,22 @@ def search_candidates(blueprint: Mapping[str, Any], retriever: Any, *, per_item:
         # Diagnosis and management span several pages of each book: more candidates.
         wanted = per_item + 2 if key in (DIAGNOSIS_KEY, MANAGEMENT_KEY) else per_item
         hits = _spread_sources(finder.find(query, category, limit=wanted * 3, semantic_text=sem), wanted)
-        out.append(Candidate(key, category, desc, [
-            (h.chunk, clean_lines(h.passage.split("\n"))) for h in hits]))
+        passages = [(h.chunk, quotable_lines(h.chunk, h.passage)) for h in hits]
+        out.append(Candidate(key, category, desc, [(c, ls) for c, ls in passages if ls]))
     return out
+
+
+def quotable_lines(chunk: KnowledgeChunk, passage: str) -> list[str]:
+    """Lines a student can read as a sentence.  In a prose book a table row or
+    figure caption (columns kept apart by " | ") is not quoted, and what is left
+    of such a passage must still say something (>= 6 words)."""
+    from app.ai.rag.passages import is_chart
+
+    lines = clean_lines(passage.split("\n"))
+    if is_chart(chunk) or not any(" | " in ln for ln in lines):
+        return lines
+    kept = [ln for ln in lines if " | " not in ln]
+    return kept if sum(len(ln.split()) for ln in kept) >= 6 else []
 
 
 def _spread_sources(hits: list[Any], limit: int) -> list[Any]:
@@ -482,12 +513,14 @@ def _spread_sources(hits: list[Any], limit: int) -> list[Any]:
 
 SELECTOR_SYSTEM = (
     "You choose evidence quotes for a pediatric clinical-skills evaluator. For each case item you get "
-    "numbered candidate passages from a textbook or the WHO IMCI chart booklet, each line numbered. "
+    "numbered candidate passages from medical books (a textbook, WHO guidelines), each line numbered. "
     "Pick the passage lines that directly support what the item asks the student to do or know, for a "
-    "child with the stated diagnosis. Use only line numbers you were given; choose the fewest lines that "
-    "make a complete, readable statement; never pick a line that is cut off or about another topic. "
-    "Then list in \"agree\" the other passages (any source) that state the same point, so a reviewer "
-    "sees how many sources agree; list none you are unsure of. "
+    "child with the stated diagnosis itself: not its complications or another condition (for pneumonia, "
+    "never empyema or effusion signs), not a figure caption or a table fragment. Use only line numbers you "
+    "were given; choose the fewest lines that make a complete, readable statement; never pick a line that "
+    "is cut off or about another topic. "
+    "Then list in \"agree\" the other passages (any source) that state the same clinical point for this "
+    "item and this diagnosis, so a reviewer sees how many sources agree; list none you are unsure of. "
     "If no candidate directly supports the item, answer none. Return JSON only."
 )
 

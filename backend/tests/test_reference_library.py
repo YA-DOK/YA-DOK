@@ -282,3 +282,24 @@ def test_candidates_take_each_source_best_first():
 
     hits = [hit("book", 1), hit("book", 2), hit("book", 3), hit("pocket", 4), hit("imci", 5)]
     assert [h.n for h in _spread_sources(hits, 4)] == [1, 4, 5, 2]
+
+
+def test_prose_book_never_suggests_figure_captions_or_table_rows():
+    from app.ai.examiner.reference_library import quotable_lines
+
+    pocket = _chunk("pb:1", "z", source_id="who-pocket-book-hospital-care-children", source_type="guideline")
+    caption = "Normal chest X-ray | Lobar pneumonia of the right lower zone\nindicated by a consolidation (X-ray)"
+    assert quotable_lines(pocket, caption) == []
+    prose = "- Measure oxygen saturation with pulse oximetry in all children suspected\nof having pneumonia."
+    assert quotable_lines(pocket, prose) == prose.split("\n")
+    chart = _chunk("imci:9", "z", source_id="who-imci-chart-booklet", source_type="guideline")
+    assert quotable_lines(chart, "Age | Fast breathing") == ["Age | Fast breathing"]
+
+
+def test_a_quote_already_stored_for_the_item_is_not_suggested_again():
+    from app.ai.examiner.reference_library import _repeats
+
+    known = {"1. A case of right (or left) upper (or lower) lobar pneumonia, not complicated."}
+    assert _repeats(["Diagnosis", *known], known)
+    assert not _repeats(["Diagnosis", "2. A case of bronchopneumonia, not complicated."], known)
+    assert not _repeats(["Diagnosis"], set())

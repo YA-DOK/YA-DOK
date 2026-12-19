@@ -106,7 +106,7 @@ class LocalKnowledgeRetriever:
 
     @property
     def semantic(self) -> bool:
-        return bool(self.chunk_vectors) and self.query_vectors.embedder is not None
+        return self._has_vectors() and self.query_vectors.embedder is not None
 
     def __len__(self) -> int:
         return len(self.index)
@@ -122,20 +122,39 @@ class LocalKnowledgeRetriever:
         self, chunk: KnowledgeChunk, terms: list[str], query_vector: list[float] | None,
         prefer_section: str | None,
     ) -> tuple[str, float | None, str | None]:
-        candidates = [p for p in self.passages.get(chunk.chunk_id, []) if p.embedding is not None]
-        if query_vector is None or not candidates:
+        scored = [] if query_vector is None else [
+            (p, sim) for p in self.passages.get(chunk.chunk_id, [])
+            if (sim := self._passage_similarity(p, query_vector)) is not None
+        ]
+        if not scored:
             return best_passage(chunk.text, terms), None, None
         if prefer_section:
-            in_section = [p for p in candidates if p.section == prefer_section]
-            candidates = in_section or candidates
+            in_section = [(p, sim) for p, sim in scored if p.section == prefer_section]
+            scored = in_section or scored
         wanted = set(terms)
+        # Meaning first; shared keywords break near-ties.
+        best, sim = max(scored, key=lambda ps: ps[1] + 0.01 * len(wanted & set(tokenize(ps[0].text))))
+        return best.text, round(sim, 4), best.section
 
-        def rank(p: Passage) -> float:
-            # Meaning first; shared keywords break near-ties.
-            return dot(query_vector, p.embedding) + 0.01 * len(wanted & set(tokenize(p.text)))
+    # Vector hooks: in memory here; db_search.DatabaseSearchRetriever asks
+    # PostgreSQL instead, so the vectors never leave the database.
+    def _has_vectors(self) -> bool:
+        return bool(self.chunk_vectors)
 
-        best = max(candidates, key=rank)
-        return best.text, round(dot(query_vector, best.embedding), 4), best.section
+    def _chunk_similarities(self, query_vector: list[float], pool: int) -> list[tuple[int, float]]:
+        similarity = [
+            (position, dot(query_vector, vector))
+            for position, chunk in enumerate(self.index.chunks)
+            if (vector := self.chunk_vectors.get(chunk.chunk_id)) is not None
+        ]
+        similarity.sort(key=lambda item: item[1], reverse=True)
+        return similarity[:pool]
+
+    def _prepare_passages(self, chunk_ids: list[str], query_vector: list[float] | None) -> None:
+        """Called once per lookup with the chunks that may be quoted."""
+
+    def _passage_similarity(self, passage: Passage, query_vector: list[float]) -> float | None:
+        return None if passage.embedding is None else dot(query_vector, passage.embedding)
 
     def retrieve(
         self,
@@ -164,17 +183,12 @@ class LocalKnowledgeRetriever:
         fused: dict[int, float] = {}
         for rank, position in enumerate(sorted(lexical, key=lambda p: lexical[p][0], reverse=True)):
             fused[position] = 1.0 / (RRF_K + rank + 1)
-        if query_vector is not None and self.chunk_vectors:
-            similarity = [
-                (position, dot(query_vector, vector))
-                for position, chunk in enumerate(self.index.chunks)
-                if (vector := self.chunk_vectors.get(chunk.chunk_id)) is not None
-            ]
-            similarity.sort(key=lambda item: item[1], reverse=True)
-            for rank, (position, sim) in enumerate(similarity[:pool]):
+        if query_vector is not None and self._has_vectors():
+            for rank, (position, sim) in enumerate(self._chunk_similarities(query_vector, pool)):
                 if position in lexical or sim >= SEMANTIC_ONLY_MIN:
                     fused[position] = fused.get(position, 0.0) + 1.0 / (RRF_K + rank + 1)
         ordered = sorted(fused, key=lambda p: fused[p], reverse=True)
+        self._prepare_passages([self.index.chunks[p].chunk_id for p in ordered], query_vector)
 
         evidence: list[RetrievedEvidence] = []
         used_pages: set[tuple[str, int | None]] = set()

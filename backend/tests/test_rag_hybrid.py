@@ -540,3 +540,44 @@ def test_layout_page_cleaning_drops_page_furniture():
            "                        80\n\nPB2_ch4.indd 80                         5/06/13 10:06 AM")
     page = join_hyphenation([clean_page(raw), "pneumonia"])[0]
     assert page.split("\n") == ["4.2 Pneumonia", "- Admit the child to hospital.", "Classification of pneumonia"]
+
+
+@pytest.mark.skipif(not PG_URL, reason="set YADOK_PGVECTOR_TEST_URL to a migrated pgvector database")
+def test_database_search_matches_in_memory_search(hybrid):
+    """Vectors compared inside PostgreSQL give the same hits as in memory."""
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import sessionmaker
+
+    from app.ai.rag.db_search import DatabaseSearchRetriever, vector_schema
+    from app.ai.rag.store import load_knowledge, replace_source
+
+    embedder = FakeEmbedder()
+    chunks = [c.model_copy(update={"source_id": "zz-dbsearch", "chunk_id": f"zzs-{c.chunk_id}"}) for c in CHUNKS]
+    passages, vectors = ingest.prepare(chunks, embedder)
+    factory = sessionmaker(create_engine(PG_URL))
+    try:
+        with factory() as db:
+            replace_source(db, chunks=chunks, passages=passages, chunk_vectors=vectors,
+                           embedding_model=embedder.model, status="active")
+            db.commit()
+            schema = vector_schema(db)
+            kb = load_knowledge(db, vectors=False)
+        assert not kb.chunk_vectors  # nothing but text was downloaded
+        mine = [c for c in kb.chunks if c.source_id == "zz-dbsearch"]
+        mine_passages = {c.chunk_id: kb.passages.get(c.chunk_id, []) for c in mine}
+        assert all(p.embedding is None for ps in mine_passages.values() for p in ps)
+        db_search = DatabaseSearchRetriever(
+            mine, passages=mine_passages, session_factory=factory, vector_schema=schema,
+            query_vectors=QueryVectorCache(embedder), embedding_model=embedder.model)
+        memory = hybrid
+        for query in ("oxygen saturation pulse oximetry", "treatment amoxicillin", "history fever cough"):
+            qv = embedder.embed([query])[0]
+            a = db_search.retrieve(query, limit=3, query_vector=qv)
+            b = memory.retrieve(query, limit=3, query_vector=qv)
+            assert [(h.chunk.chunk_id.removeprefix("zzs-"), h.passage) for h in a] == \
+                   [(h.chunk.chunk_id, h.passage) for h in b]
+            assert [h.semantic for h in a] == pytest.approx([h.semantic for h in b], abs=1e-4)
+    finally:
+        with factory() as db:
+            db.execute(text("DELETE FROM knowledge_sources WHERE id = 'zz-dbsearch'"))
+            db.commit()
