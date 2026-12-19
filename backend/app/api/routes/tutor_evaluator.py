@@ -17,9 +17,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 
 from app.ai.examiner import AIEvaluatorService, SimulationEvaluationReport
+from app.ai.examiner.pinned import pinned_references
 from app.ai.examiner.service import EVALUATOR_VERSION
 from app.ai.llm.openrouter import OpenRouterProvider
-from app.ai.rag.retriever import knowledge_status
 from app.core.config import settings
 from app.core.security import get_current_user
 
@@ -169,12 +169,11 @@ async def get_simulation_evaluation(
 
 
 def _still_current(report: SimulationEvaluationReport) -> bool:
-    """A cached report is served unless the evaluator changed or its references
-    were found by keywords only (database/embeddings were down) and semantic
-    search works again: then the report is rebuilt with better citations."""
+    """A cached report is served unless the evaluator or the case's approved
+    references changed since it was built (a reviewer approved new pins)."""
     if report.evaluator_version != EVALUATOR_VERSION:
         return False
-    return not (report.knowledge_search == "keyword" and knowledge_status().get("semantic"))
+    return report.references_version == pinned_references(report.case_id).fingerprint
 
 
 # A completed session never changes, so it is loaded from the database once

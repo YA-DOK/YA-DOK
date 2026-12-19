@@ -43,7 +43,7 @@ def load_session() -> tuple[SimulationSession, dict]:
 def report():
     session, bp = load_session()
     return asyncio.run(
-        AIEvaluatorService(retriever=NoEvidence()).evaluate_session(session, full_blueprint=bp)
+        AIEvaluatorService().evaluate_session(session, full_blueprint=bp)
     )
 
 
@@ -117,7 +117,7 @@ def load_mixed(extra_events: list[dict] | None = None) -> tuple[SimulationSessio
 
 
 def evaluate(session, bp):
-    return asyncio.run(AIEvaluatorService(retriever=NoEvidence()).evaluate_session(session, full_blueprint=bp))
+    return asyncio.run(AIEvaluatorService().evaluate_session(session, full_blueprint=bp))
 
 
 @pytest.fixture(scope="module")

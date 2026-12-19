@@ -218,6 +218,9 @@ CURATED_TEXT_FIXES: dict[str, list[tuple[str, str]]] = {
         ("* Inthe first 2 months ===” >60 cycles/min.", "* In the first 2 months: > 60 cycles/min."),
         ("* 2m-ly ===> >50 cycles/min.", "* 2 months - 1 year: > 50 cycles/min."),
         ("* >Lly= _-=-==> >40 cycles/min.", "* > 1 year: > 40 cycles/min."),
+        # A sentence wrapped over two lines, and an OCR bullet.
+        ("inverted breathing\nin addition to the tachypnoea", "inverted breathing in addition to the tachypnoea"),
+        ("Pulse :\n. Tachycardia.", "Pulse :\n- Tachycardia."),
     ],
     # History list (book p. 14): each line's wrap came out on its own line,
     # after the next item; lines rebuilt from those fragments (the word cut at
@@ -229,6 +232,29 @@ CURATED_TEXT_FIXES: dict[str, list[tuple[str, str]]] = {
          ("- History of preceding diseases as measles, or skin infection.\n"
           "- History of contact with anyone having tuberculosis (especially family members).\n"
           "- History of similar condition in the past, and the response to treatment.\n")),
+        # The symptom line and the preceding-diseases line were split the same
+        # way; their wraps sat at the end of the chunk.  OCR bullets ("a", "e",
+        # "=", ":") read as "-".
+        ("a Age of the patient.\n‘ The symptoms (fever, cou\nthey begin?\n",
+         ("- Age of the patient.\n- The symptoms (fever, cough, tachypnoea, abdominal or chest pain), "
+          "when did they begin?\n")),
+        ("\ngh, tachypnoea, abdominal or chest pain), when did\ngastroenteritis, rickets, malnutrition,", ""),
+        ("- History of preceding diseases as measles, or skin infection.",
+         ("- History of preceding diseases as measles, gastroenteritis, rickets, malnutrition, "
+          "or skin infection.")),
+        ("e The presence of noisy breathing (grunting, or wheezes), dyspnoea (unable to\nfeed,",
+         "- The presence of noisy breathing (grunting, or wheezes), dyspnoea (unable to feed,"),
+        ("\n= History of foreign body aspiration.", "\n- History of foreign body aspiration."),
+        ("\n: Vaccination and nutritional history", "\n- Vaccination and nutritional history"),
+    ],
+    # The diagnosis list (book p. 18): wrapped lines rejoined.
+    "clinical-cases-paediatrics:0024": [
+        (("1. A case of right (or left) upper (or lower\n) lobar pneumonia,\nnot complicated.\n"
+          "2. Acase of bronchopneumonia, not complicated,\n3. If the case is complicated by empyema :\n"
+          "Right (or left) sided synpneumonic empyema"),
+         ("1. A case of right (or left) upper (or lower) lobar pneumonia, not complicated.\n"
+          "2. A case of bronchopneumonia, not complicated.\n"
+          "3. If the case is complicated by empyema: right (or left) sided synpneumonic empyema.")),
     ],
     # The lobar / bronchopneumonia auscultation table (book p. 16) came out as
     # column fragments; rows rebuilt from those fragments, same words.

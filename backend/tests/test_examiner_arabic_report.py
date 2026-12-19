@@ -13,7 +13,7 @@ import pytest
 from app.ai.examiner import AIEvaluatorService
 from app.ai.examiner.i18n_ar import translate
 from tests.test_examiner_judge import FIRST_RUN_VERDICT, FakeJudge
-from tests.test_examiner_phase1 import NoEvidence, load_session
+from tests.test_examiner_phase1 import load_session
 
 ARABIC = re.compile(r"[\u0600-\u06FF]")
 
@@ -24,7 +24,7 @@ def report(lang, *, judge=None, plan=None, diagnosis=None):
         session.treatment_plan = plan
     if diagnosis is not None:
         session.diagnosis = diagnosis
-    service = AIEvaluatorService(retriever=NoEvidence(), judge_llm=judge)
+    service = AIEvaluatorService(judge_llm=judge)
     return asyncio.run(service.evaluate_session(session, full_blueprint=bp, language=lang))
 
 
@@ -88,11 +88,11 @@ def test_item_names_are_labels_not_ids_and_arabic_in_arabic():
     import asyncio
 
     from app.ai.examiner import AIEvaluatorService
-    from tests.test_examiner_phase1 import NoEvidence, load_session
+    from tests.test_examiner_phase1 import load_session
 
     session, bp = load_session()
-    en = asyncio.run(AIEvaluatorService(retriever=NoEvidence()).evaluate_session(session, full_blueprint=bp))
-    ar = asyncio.run(AIEvaluatorService(retriever=NoEvidence()).evaluate_session(
+    en = asyncio.run(AIEvaluatorService().evaluate_session(session, full_blueprint=bp))
+    ar = asyncio.run(AIEvaluatorService().evaluate_session(
         session, full_blueprint=bp, language="ar"))
     names = [i.label for d in en.domain_scores for i in d.items] + [m.action_name for m in en.missed_critical_and_high_actions]
     assert not [n for n in names if "_" in n], names

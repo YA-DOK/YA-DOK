@@ -22,13 +22,13 @@ from app.ai.examiner.matrix import (
     weighted_overall,
 )
 from app.simulation.engine import SimulationEvent, SimulationPhase
-from tests.test_examiner_phase1 import NoEvidence, load_session
+from tests.test_examiner_phase1 import load_session
 
 MIXED = Path(__file__).parent / "fixtures" / "evaluator" / "syn_ped_resp_001_mixed_session.json"
 
 
 def run(session, bp):
-    return asyncio.run(AIEvaluatorService(retriever=NoEvidence()).evaluate_session(session, full_blueprint=bp))
+    return asyncio.run(AIEvaluatorService().evaluate_session(session, full_blueprint=bp))
 
 
 @pytest.fixture(scope="module")

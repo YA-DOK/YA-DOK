@@ -6,7 +6,7 @@ import json
 
 from app.ai.examiner import AIEvaluatorService
 from app.ai.examiner.judge import JudgeInput, parse_and_verify, quote_in
-from tests.test_examiner_phase1 import NoEvidence, load_session
+from tests.test_examiner_phase1 import load_session
 
 
 class FakeJudge:
@@ -46,7 +46,7 @@ def run(judge, *, plan: str | None = None, diagnosis: str | None = None):
         session.treatment_plan = plan
     if diagnosis is not None:
         session.diagnosis = diagnosis
-    service = AIEvaluatorService(retriever=NoEvidence(), judge_llm=judge)
+    service = AIEvaluatorService(judge_llm=judge)
     return asyncio.run(service.evaluate_session(session, full_blueprint=bp))
 
 
@@ -168,7 +168,7 @@ def test_plain_language_is_judged_on_the_whole_conversation():
     comm = {i.item_id: i for i in domain(report, "communication").items}
     assert comm["plain_language"].done and comm["plain_language"].evidence == WHOLE_CONVERSATION
     session, bp = load_session()
-    ar = asyncio.run(AIEvaluatorService(retriever=NoEvidence(), judge_llm=FakeJudge(FIRST_RUN_VERDICT))
+    ar = asyncio.run(AIEvaluatorService(judge_llm=FakeJudge(FIRST_RUN_VERDICT))
                      .evaluate_session(session, full_blueprint=bp, language="ar"))
     comm_ar = {i.item_id: i for i in domain(ar, "communication").items}
     assert comm_ar["plain_language"].evidence == "(طوال المحادثة)"
@@ -215,7 +215,7 @@ def test_one_llm_call_per_evaluation_with_coaching():
     summary_llm = FakeJudge("should not be called")
     judge = FakeJudge({**FIRST_RUN_VERDICT, "coaching": "Ask about danger signs before ordering tests."})
     session, bp = load_session()
-    report = asyncio.run(AIEvaluatorService(retriever=NoEvidence(), llm=summary_llm, judge_llm=judge)
+    report = asyncio.run(AIEvaluatorService(llm=summary_llm, judge_llm=judge)
                          .evaluate_session(session, full_blueprint=bp))
     assert (judge.calls, summary_llm.calls) == (1, 0)
     assert report.summary_feedback.endswith("Ask about danger signs before ordering tests.")
@@ -232,7 +232,7 @@ def test_teaching_points_follow_the_ui_language_and_switch_reuses_verdicts():
 
     judge_module.TEACHING_POINTS_AR.clear()
     session, bp = load_session()
-    service = AIEvaluatorService(retriever=NoEvidence())
+    service = AIEvaluatorService()
     points = []
     for item in bp["history_items"] + bp["exam_items"] + bp.get("investigations", []) + bp.get("imaging", []):
         tp = item.get("teaching_point")

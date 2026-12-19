@@ -47,7 +47,9 @@ class Settings(BaseSettings):
     knowledge_store: str = "auto"
     # Load the knowledge base in the background at startup; when the database
     # cannot be read the files serve and a background retry swaps it in later.
-    knowledge_warm_up: bool = True
+    # Off by default: evaluator reports use pinned references (no search), so
+    # only the offline pin proposer (app.ai.examiner.pinned) reads it.
+    knowledge_warm_up: bool = False
     rag_knowledge_dir: str = ""
     # Semantic recall: multilingual embeddings through OpenRouter.  bge-m3:
     # Arabic + English, 1024 dims, open weights, ~$0.01 per 1M tokens (Dec 2026).

@@ -187,6 +187,8 @@ class SimulationEvaluationReport(BaseModel):
     # True on the quick rules-only report while the AI judge layer is still
     # to come: the client then asks again without judge=false.
     ai_review_pending: bool = False
-    # How the references were found: "hybrid" (keywords + meaning) or
-    # "keyword" (database or embeddings unreachable; see /api/health/knowledge).
+    # How the references were found: "pinned" (reviewed per case item, looked
+    # up, never searched).  Older reports: "hybrid" / "keyword" search.
     knowledge_search: str = ""
+    # Fingerprint of the case's approved pinned references ("" = none).
+    references_version: str = ""

@@ -351,23 +351,6 @@ def test_health_knowledge_endpoint(monkeypatch):
     assert body["status"] == "degraded" and body["origin"] == "files"
 
 
-def test_keyword_report_is_rebuilt_once_semantic_is_back(monkeypatch):
-    from app.ai.examiner.service import EVALUATOR_VERSION
-    from app.api.routes import tutor_evaluator as route
-
-    class R:
-        evaluator_version = EVALUATOR_VERSION
-        knowledge_search = "keyword"
-
-    monkeypatch.setattr(route, "knowledge_status", lambda: {"semantic": True})
-    assert not route._still_current(R())
-    monkeypatch.setattr(route, "knowledge_status", lambda: {"semantic": False})
-    assert route._still_current(R())
-    R.knowledge_search = "hybrid"
-    monkeypatch.setattr(route, "knowledge_status", lambda: {"semantic": True})
-    assert route._still_current(R())
-
-
 def test_finder_reports_search_mode(hybrid):
     finder = ReferenceFinder(hybrid, "pneumonia", age_months=18)
     assert finder.search_mode == "keyword"
@@ -497,7 +480,8 @@ def test_history_list_fragments_are_rebuilt():
 
     chunk = next(c for c in load_chunks(default_knowledge_dir())
                  if c.chunk_id == "clinical-cases-paediatrics:0018")
-    assert "- History of preceding diseases as measles, or skin infection.\n" in chunk.text
+    assert "- History of preceding diseases as measles, gastroenteritis, rickets, malnutrition, or skin infection.\n" in chunk.text
+    assert "when did they begin?" in chunk.text
     assert "\nto treatment.\n" not in chunk.text
 
 
