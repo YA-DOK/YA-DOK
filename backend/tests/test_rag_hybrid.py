@@ -284,3 +284,92 @@ def test_store_round_trip_in_postgres():
             assert sum(len(kb.passages.get(c.chunk_id, [])) for c in mine) == len(passages)
         finally:
             db.rollback()
+
+
+# ---- resilience: a database blip must not disable semantic search ---------
+
+def test_db_failure_falls_back_then_recovers_in_background(monkeypatch, hybrid):
+    from app.core.config import settings
+
+    calls = {"n": 0}
+
+    def flaky(_vectors):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise OSError("dns lookup failed")
+        return hybrid
+
+    monkeypatch.setattr(retriever_module, "_from_database", flaky)
+    monkeypatch.setattr(retriever_module, "RETRY_BACKOFF", (0.01,))
+    monkeypatch.setattr(settings, "knowledge_store", "auto")
+    retriever_module.reset_retriever()
+    try:
+        first = retriever_module.get_retriever()
+        assert first.origin == "files"
+        status = retriever_module.knowledge_status()
+        assert status["degraded"] and status["reason"] == "database_unavailable"
+        assert status["last_error"] == "OSError"
+        thread = retriever_module._retry_thread
+        assert thread is not None
+        thread.join(timeout=5)
+        assert retriever_module.get_retriever() is hybrid
+        status = retriever_module.knowledge_status()
+        assert status["origin"] == "test" and status["semantic"] and not status["degraded"]
+        assert calls["n"] == 3
+    finally:
+        retriever_module.reset_retriever()
+
+
+def test_reset_stops_a_pending_retry(monkeypatch):
+    from app.core.config import settings
+
+    def down(_vectors):
+        raise OSError("down")
+
+    monkeypatch.setattr(retriever_module, "_from_database", down)
+    monkeypatch.setattr(retriever_module, "RETRY_BACKOFF", (0.05,))
+    monkeypatch.setattr(settings, "knowledge_store", "auto")
+    retriever_module.reset_retriever()
+    retriever_module.get_retriever()
+    thread = retriever_module._retry_thread
+    retriever_module.reset_retriever()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert retriever_module.knowledge_status() == {"loaded": False}
+
+
+def test_health_knowledge_endpoint(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.api.routes import health
+    from app.main import app
+
+    monkeypatch.setattr(health, "knowledge_status", lambda: {
+        "loaded": True, "origin": "files", "semantic": False, "degraded": True,
+        "reason": "database_unavailable"})
+    body = TestClient(app).get("/api/health/knowledge").json()
+    assert body["status"] == "degraded" and body["origin"] == "files"
+
+
+def test_keyword_report_is_rebuilt_once_semantic_is_back(monkeypatch):
+    from app.ai.examiner.service import EVALUATOR_VERSION
+    from app.api.routes import tutor_evaluator as route
+
+    class R:
+        evaluator_version = EVALUATOR_VERSION
+        knowledge_search = "keyword"
+
+    monkeypatch.setattr(route, "knowledge_status", lambda: {"semantic": True})
+    assert not route._still_current(R())
+    monkeypatch.setattr(route, "knowledge_status", lambda: {"semantic": False})
+    assert route._still_current(R())
+    R.knowledge_search = "hybrid"
+    monkeypatch.setattr(route, "knowledge_status", lambda: {"semantic": True})
+    assert route._still_current(R())
+
+
+def test_finder_reports_search_mode(hybrid):
+    finder = ReferenceFinder(hybrid, "pneumonia", age_months=18)
+    assert finder.search_mode == "keyword"
+    asyncio.run(finder.prefetch(["Physical examination: oxygen saturation"]))
+    assert finder.search_mode == "hybrid"

@@ -115,6 +115,7 @@ class ReferenceFinder:
         self.vectors = getattr(rag, "query_vectors", None)
         self.used: Counter[str] = Counter()
         self.quoted: set[str] = set()
+        self.semantic_ready = False
         self.topic_chapters = topic_chapters(rag, english_words(diagnosis_query))
         # The diagnosis words that name a chapter ("pneumonia"), for short
         # treatment/diagnosis queries; generic words ("community acquired")
@@ -147,7 +148,15 @@ class ReferenceFinder:
         """Embed every semantic text of this evaluation in one batch call."""
         if self.vectors is None or not getattr(self.rag, "semantic", False):
             return 0
-        return await self.vectors.prefetch(texts)
+        count = await self.vectors.prefetch(texts)
+        wanted = [t for t in texts if t]
+        self.semantic_ready = bool(wanted) and all(self.vectors.get(t) is not None for t in wanted)
+        return count
+
+    @property
+    def search_mode(self) -> str:
+        """``hybrid`` when every lookup of this report had its embedding, else ``keyword``."""
+        return "hybrid" if self.semantic_ready else "keyword"
 
     def find(
         self, query: str, category: str, *, limit: int = 1, semantic_text: str | None = None

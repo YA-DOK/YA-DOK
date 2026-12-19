@@ -1,17 +1,19 @@
 """Retrieval facade used by the AI Tutor and AI Evaluator.
 
-The corpus is small (a few textbooks and guidelines), so retrieval is a local
-BM25 index loaded from versioned JSONL files under ``data/knowledge``.  The
-``KnowledgeRetriever`` protocol keeps callers independent from that choice: a
-pgvector or hybrid retriever can replace it without touching the Tutor/Evaluator.
+The knowledge base lives in Postgres (knowledge_* tables, pgvector) and is
+held in memory: the corpus is a few books, so search is a local hybrid of
+BM25 and embeddings.  The versioned JSONL files under ``data/knowledge`` are
+the seed and the fallback when the database cannot be read.
 """
 from __future__ import annotations
 
 import json
 import logging
 import re
+import threading
+import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from .embeddings import QueryVectorCache, dot
 from .index import BM25Index
@@ -269,33 +271,148 @@ def _from_database(query_vectors: QueryVectorCache) -> LocalKnowledgeRetriever |
     )
 
 
+# Retry schedule (seconds) after the database could not be read; the last
+# value repeats until it works.  Evaluations meanwhile use the seed files.
+RETRY_BACKOFF = (15.0, 30.0, 60.0, 120.0, 300.0, 600.0)
+
+_lock = threading.Lock()
+_status: dict[str, Any] = {}
+_retry_thread: threading.Thread | None = None
+_generation = 0  # bumped by reset_retriever(); stale retry threads stop
+
+
+def knowledge_status() -> dict[str, Any]:
+    """Where the knowledge base came from and whether semantic search is on (for /health)."""
+    with _lock:
+        status = dict(_status)
+    if not status:
+        return {"loaded": False}
+    return {"loaded": True, **status}
+
+
+def _set_status(retriever: LocalKnowledgeRetriever, store: str, *, degraded_reason: str | None = None,
+                error: str | None = None, retry_in: float | None = None) -> None:
+    from app.core.config import settings
+
+    semantic_wanted = bool(settings.embeddings_enabled and settings.embedding_model)
+    reason = degraded_reason
+    if reason is None and semantic_wanted and not retriever.semantic:
+        if retriever.query_vectors.embedder is None:
+            reason = "no_embedding_key"
+        elif retriever.origin == "database":
+            reason = "embeddings_missing_or_model_mismatch"
+    _status.clear()
+    _status.update({
+        "store": store,
+        "origin": retriever.origin,
+        "chunks": len(retriever),
+        "semantic": retriever.semantic,
+        "degraded": reason is not None,
+        "reason": reason,
+        "last_error": error,
+        "next_retry_seconds": retry_in,
+        "updated_at": time.time(),
+    })
+
+
+def _load(store: str, query_vectors: QueryVectorCache) -> tuple[LocalKnowledgeRetriever | None, str | None]:
+    """The database copy, or (None, error class) when it cannot be read."""
+    try:
+        return _from_database(query_vectors), None
+    except Exception as exc:
+        if store == "database":
+            raise
+        return None, type(exc).__name__
+
+
+def _retry_database(store: str, query_vectors: QueryVectorCache, generation: int) -> None:
+    """Background: keep trying the database until it answers, then swap it in."""
+    global _retriever, _retry_thread
+    attempt = 0
+    while True:
+        delay = RETRY_BACKOFF[min(attempt, len(RETRY_BACKOFF) - 1)]
+        time.sleep(delay)
+        with _lock:
+            if generation != _generation:
+                return
+        retriever, error = _load(store, query_vectors)
+        attempt += 1
+        with _lock:
+            if generation != _generation:
+                return
+            if retriever is not None:
+                _retriever = retriever
+                _set_status(retriever, store)
+                _retry_thread = None
+                logger.info("knowledge_base_recovered origin=database chunks=%d semantic=%s attempts=%d",
+                            len(retriever), retriever.semantic, attempt)
+                return
+            if error is None:
+                # Reachable but no active source: nothing to recover; stay on files.
+                _status.update({"reason": "no_active_source_in_database", "next_retry_seconds": None})
+                _retry_thread = None
+                return
+            next_delay = RETRY_BACKOFF[min(attempt, len(RETRY_BACKOFF) - 1)]
+            _status.update({"last_error": error, "next_retry_seconds": next_delay})
+        logger.warning("knowledge_db_retry_failed error=%s attempt=%d next_in=%.0fs", error, attempt, next_delay)
+
+
 def get_retriever() -> LocalKnowledgeRetriever:
-    """The knowledge base: Supabase tables (production) or the seed files."""
-    global _retriever
-    if _retriever is None:
+    """The knowledge base: Supabase tables (production) or the seed files.
+
+    In ``auto`` mode a database that cannot be read (network blip, DNS) does
+    not disable semantic search for the life of the process: the seed files
+    serve meanwhile, a background thread retries with backoff, and
+    ``knowledge_status()`` (``GET /api/health/knowledge``) says so.
+    """
+    global _retriever, _retry_thread
+    with _lock:
+        if _retriever is not None:
+            return _retriever
         from app.core.config import settings
 
         store = (settings.knowledge_store or "auto").lower()
         query_vectors = _query_vectors()
         retriever: LocalKnowledgeRetriever | None = None
+        error: str | None = None
         if store in ("auto", "database"):
-            try:
-                retriever = _from_database(query_vectors)
-            except Exception as exc:
-                if store == "database":
-                    raise
-                logger.warning("knowledge_db_unavailable error=%s; using files", type(exc).__name__)
+            retriever, error = _load(store, query_vectors)
             if retriever is None and store == "database":
                 raise RuntimeError("KNOWLEDGE_STORE=database but no active knowledge source is stored.")
         if retriever is None:
             retriever = LocalKnowledgeRetriever(load_chunks(default_knowledge_dir()),
                                                 query_vectors=query_vectors)
+        if error is not None:
+            logger.warning("knowledge_db_unavailable error=%s; using files, retrying in background", error)
+            _set_status(retriever, store, degraded_reason="database_unavailable", error=error,
+                        retry_in=RETRY_BACKOFF[0])
+            _retry_thread = threading.Thread(
+                target=_retry_database, args=(store, query_vectors, _generation),
+                name="knowledge-db-retry", daemon=True)
+            _retry_thread.start()
+        else:
+            _set_status(retriever, store)
         logger.info("knowledge_base origin=%s chunks=%d semantic=%s", retriever.origin,
                     len(retriever), retriever.semantic)
         _retriever = retriever
-    return _retriever
+        return _retriever
+
+
+def warm_up() -> None:
+    """Load the knowledge base in the background at startup (first report is not delayed)."""
+    def run() -> None:
+        try:
+            get_retriever()
+        except Exception as exc:  # noqa: BLE001 - logged; the first evaluation retries
+            logger.warning("knowledge_warm_up_failed error=%s", type(exc).__name__)
+
+    threading.Thread(target=run, name="knowledge-warm-up", daemon=True).start()
 
 
 def reset_retriever() -> None:
-    global _retriever
-    _retriever = None
+    global _retriever, _retry_thread, _generation
+    with _lock:
+        _retriever = None
+        _retry_thread = None
+        _generation += 1
+        _status.clear()

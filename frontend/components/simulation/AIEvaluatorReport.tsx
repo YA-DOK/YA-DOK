@@ -392,6 +392,15 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
         </p>
       )}
 
+      {report.knowledge_search === "keyword" && !report.ai_review_pending && (
+        <p role="note" style={{ margin: "6px 0 0", fontSize: 11, color: "#bfd4c8" }}>
+          {tr(
+            "References were matched by keywords only this time (the knowledge base search was unavailable); they improve automatically when it is back.",
+            "المراجع اتطابقت بالكلمات فقط هذه المرة (البحث في قاعدة المعرفة لم يكن متاحًا)؛ وستتحسّن تلقائيًا عند عودته."
+          )}
+        </p>
+      )}
+
       {/* Approved evaluation matrix: weighted domains with evidence per item */}
       {domains.length > 0 && (
         <div style={{ marginTop: 14 }}>

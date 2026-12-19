@@ -21,6 +21,10 @@ async def lifespan(app: FastAPI):
     ) as auth_client:
         app.state.f04_http_client = client
         app.state.yadok_auth_http_client = auth_client
+        if settings.knowledge_warm_up:
+            from app.ai.rag.retriever import warm_up
+
+            warm_up()
         try:
             yield
         finally:

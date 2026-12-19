@@ -1321,6 +1321,7 @@ class AIEvaluatorService:
             pass_mark_percent=PASS_MARK,
             review_flags=flags,
             scoring_method="rules+judge" if judged is not None else "rules",
+            knowledge_search=self._finder.search_mode if self._finder else "keyword",
         )
         if language == "ar":
             report = localize_report(report, teaching_points=TEACHING_POINTS_AR)

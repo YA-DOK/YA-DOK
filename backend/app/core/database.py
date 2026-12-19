@@ -15,7 +15,11 @@ if settings.database_url:
     engine = create_engine(
         settings.database_url,
         pool_pre_ping=True,
-        connect_args={"sslmode": ("disable" if make_url(settings.database_url).host in ("localhost", "127.0.0.1", "::1") else "require")},
+        connect_args={
+            "sslmode": ("disable" if make_url(settings.database_url).host in ("localhost", "127.0.0.1", "::1") else "require"),
+            # Fail fast on a network/DNS blip instead of hanging a request for minutes.
+            "connect_timeout": 10,
+        },
     )
 
     # Database sessions

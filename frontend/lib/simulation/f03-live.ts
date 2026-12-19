@@ -337,4 +337,6 @@ export type SimulationEvaluationReport = {
   scoring_method?: string;
   language?: "en" | "ar";
   ai_review_pending?: boolean;
+  /** "hybrid" (keywords + meaning) or "keyword" (semantic search was unavailable). */
+  knowledge_search?: "hybrid" | "keyword" | "";
 };

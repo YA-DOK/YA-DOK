@@ -19,6 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from app.ai.examiner import AIEvaluatorService, SimulationEvaluationReport
 from app.ai.examiner.service import EVALUATOR_VERSION
 from app.ai.llm.openrouter import OpenRouterProvider
+from app.ai.rag.retriever import knowledge_status
 from app.core.config import settings
 from app.core.security import get_current_user
 
@@ -113,10 +114,10 @@ async def get_simulation_evaluation(
     # The finished (judged) report, when there is one, is always the answer.
     if not refresh:
         cached = _LOCAL_EVALUATIONS.get(key)
-        if cached is not None and cached.evaluator_version == EVALUATOR_VERSION:
+        if cached is not None and _still_current(cached):
             return cached
         stored = await run_in_threadpool(_stored_report, pg, session.session_id, user, lang)
-        if stored is not None:
+        if stored is not None and _still_current(stored):
             _LOCAL_EVALUATIONS[key] = stored
             return stored
 
@@ -158,6 +159,15 @@ async def get_simulation_evaluation(
     logger.info("evaluator_report session=%s method=%s load=%.1fs total=%.1fs", session.session_id,
                 report.scoring_method, loaded - started, time.monotonic() - started)
     return report
+
+
+def _still_current(report: SimulationEvaluationReport) -> bool:
+    """A cached report is served unless the evaluator changed or its references
+    were found by keywords only (database/embeddings were down) and semantic
+    search works again: then the report is rebuilt with better citations."""
+    if report.evaluator_version != EVALUATOR_VERSION:
+        return False
+    return not (report.knowledge_search == "keyword" and knowledge_status().get("semantic"))
 
 
 # A completed session never changes, so it is loaded from the database once

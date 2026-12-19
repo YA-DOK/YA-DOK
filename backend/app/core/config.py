@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     # "files" (data/knowledge JSONL seed files; tests and offline work) or
     # "auto" (database when it has active sources, otherwise files).
     knowledge_store: str = "auto"
+    # Load the knowledge base in the background at startup; when the database
+    # cannot be read the files serve and a background retry swaps it in later.
+    knowledge_warm_up: bool = True
     rag_knowledge_dir: str = ""
     # Semantic recall: multilingual embeddings through OpenRouter.  bge-m3:
     # Arabic + English, 1024 dims, open weights, ~$0.01 per 1M tokens (Dec 2026).
