@@ -45,8 +45,12 @@ _UNSCOPED_MIN_COVERAGE = 0.7
 # rheumatic fever) also say "complete blood picture", so look past them.
 _CANDIDATES = 25
 # For these items a textbook passage must come from the matching section: a
-# history page is no reference for a treatment plan.
-_STRICT_SECTION = frozenset({"treatments_and_management", "final_diagnosis"})
+# history page is no reference for a treatment plan, nor for taking a
+# temperature ("foreign body aspiration" shares only the word "body").
+_STRICT_SECTION = frozenset({
+    "treatments_and_management", "final_diagnosis",
+    "physical_examination", "laboratory_tests", "imaging",
+})
 
 
 def english_words(text: str) -> str:

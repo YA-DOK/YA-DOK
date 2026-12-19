@@ -499,3 +499,17 @@ def test_history_list_fragments_are_rebuilt():
                  if c.chunk_id == "clinical-cases-paediatrics:0018")
     assert "- History of preceding diseases as measles, or skin infection.\n" in chunk.text
     assert "\nto treatment.\n" not in chunk.text
+
+
+def test_exam_item_never_cites_a_history_passage():
+    from app.ai.examiner.references import ReferenceFinder as RF
+
+    finder = RF.__new__(RF)
+    finder.skip_young_infant = False
+    finder.topic_chapters = {}
+    history = _chunk("h", "History of foreign body aspiration.", section="History taking")
+    exam = _chunk("e", "Temperature : Increased.", section="Physical examination")
+    hit = lambda c: RetrievedEvidence(chunk=c, score=1, coverage=1, passage=c.text)
+    assert not finder._eligible(hit(history), "physical_examination")
+    assert finder._eligible(hit(exam), "physical_examination")
+    assert finder._eligible(hit(history), "history_taking")
