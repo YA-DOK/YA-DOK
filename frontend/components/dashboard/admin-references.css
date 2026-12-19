@@ -31,3 +31,4 @@
 .yd-ref-progress{display:grid;gap:8px;border-radius:18px;padding:16px 20px;margin:12px 0}.yd-ref-progress progress{width:100%;height:12px;accent-color:#168a6f}.yd-ref-progress small{opacity:.75}
 .yd-ref-empty{padding:24px;text-align:center;opacity:.8}
 .yd-ref-admin{border-radius:18px;padding:16px 20px;margin-top:24px}.yd-ref-admin summary{cursor:pointer;font-weight:700}.yd-ref-admin p{opacity:.8;margin:8px 0}
+.yd-ref-auto{color:#24456b}

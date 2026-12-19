@@ -4,6 +4,8 @@
     python -m app.ai.examiner.library_cli propose SYN-PED-RESP-001 [--no-llm]
     python -m app.ai.examiner.library_cli list community_acquired_pneumonia
     python -m app.ai.examiner.library_cli revalidate
+    python -m app.ai.examiner.library_cli measure SYN-PED-RESP-001      # AI reviewer vs your reviews
+    python -m app.ai.examiner.library_cli auto-review SYN-PED-RESP-001  # AI reviews what is still proposed
 
 Everything written here is ``proposed``: a reviewer approves it on the admin
 References page before any student sees it.
@@ -82,8 +84,25 @@ def propose_for_case(db: Any, case_code: str, *, use_llm: bool = True) -> tuple[
     from app.core.config import settings
 
     drafts = lib.propose(blueprint, search_retriever(), llm=llm, model=getattr(llm, "model", ""))
-    return lib.diagnosis_key(blueprint), lib.add_drafts(
-        db, drafts, auto_approve_min_sources=settings.reference_auto_approve_min_sources)
+    dk = lib.diagnosis_key(blueprint)
+    added = lib.add_drafts(db, drafts, auto_approve_min_sources=settings.reference_auto_approve_min_sources)
+    if settings.reference_auto_review and added:
+        auto_review_case(db, case_code)
+    return dk, added
+
+
+def auto_review_case(db: Any, case_code: str) -> dict[str, int]:
+    from app.core.config import settings
+
+    from . import reference_review as review
+
+    llm = review.reviewer_llm()
+    if llm is None:
+        raise RuntimeError("No reviewer model: set OPENROUTER_API_KEY (and REFERENCE_REVIEWER_MODEL).")
+    blueprint = published_blueprint(db, case_code)
+    return review.apply(db, lib.diagnosis_key(blueprint), blueprint, llm,
+                        min_confidence=settings.reference_auto_review_min_confidence,
+                        model=getattr(llm, "model", "llm"))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -95,6 +114,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--no-llm", action="store_true")
     sub.add_parser("list").add_argument("diagnosis_key")
     sub.add_parser("revalidate")
+    sub.add_parser("measure").add_argument("case_code")
+    sub.add_parser("auto-review").add_argument("case_code")
     args = parser.parse_args(argv)
     with _db() as db:
         if args.cmd == "seed":
@@ -123,6 +144,23 @@ def main(argv: list[str] | None = None) -> None:
             for e in db.scalars(select(E).where(E.diagnosis_key.in_([args.diagnosis_key, lib.GENERIC]))
                                 .order_by(E.item_key, E.position)):
                 print(f"{e.status:9} {e.diagnosis_key[:30]:30} {e.item_key:22} {e.chunk_id} | {e.lines[0][:70]}")
+        elif args.cmd == "measure":
+            from . import reference_review as review
+
+            llm = review.reviewer_llm()
+            if llm is None:
+                sys.exit("No reviewer model: set OPENROUTER_API_KEY (and REFERENCE_REVIEWER_MODEL).")
+            blueprint = published_blueprint(db, args.case_code)
+            result = review.measure(db, lib.diagnosis_key(blueprint), blueprint, llm)
+            for r in result["rows"]:
+                mark = "OK  " if r["ai"] == r["human"] else "DIFF"
+                conf = "-" if r["confidence"] is None else f"{r['confidence']:.2f}"
+                print(f"{mark} {r['item']:22} you={r['human']:8} ai={r['ai'] or '-':8} conf={conf} | "
+                      f"{r['line']} | {r['reason'] or ''}")
+            print(f"model={getattr(llm, 'model', '')} decisions={result['human_decisions']} "
+                  f"answered={result['answered']} agree={result['agree']} agreement={result['agreement']}")
+        elif args.cmd == "auto-review":
+            print(auto_review_case(db, args.case_code))
         else:
             print(lib.revalidate(db))
 

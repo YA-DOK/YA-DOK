@@ -93,6 +93,10 @@ function QuoteCard({ quote, itemName, busy, onReview, onReplace, t }: {
   const [generic, setGeneric] = useState(quote.generic);
   const chosen = quote.lines.filter((_, i) => picked[i]);
   const open = quote.status === "proposed" || quote.status === "stale";
+  const auto = (quote.reviewer_name || "").startsWith("AI reviewer");
+  const autoMatch = /([01](?:\.\d+)?)\)$/.exec(quote.reviewer_name || "");
+  const autoConfidence = auto && autoMatch ? `${Math.round(parseFloat(autoMatch[1]) * 100)}%` : "";
+  const unsure = open && (quote.note || "").startsWith("AI reviewer unsure");
   return <article className={`yd-ref-quote yd-ref-${quote.status}`}>
     <header>
       <strong className={`yd-admin-pill yd-ref-pill-${quote.status}`}>{t(...STATUS_TEXT[quote.status])}</strong>
@@ -100,6 +104,7 @@ function QuoteCard({ quote, itemName, busy, onReview, onReplace, t }: {
       {quote.generic && <em>{t("نفس المرجع لكل الأمراض", "Same quote for every diagnosis")}</em>}
     </header>
     {open && <p className="yd-ref-question">{t(`هل الكلام ده مرجع مناسب لـ «${itemName}»؟`, `Is this a good reference for “${itemName}”?`)}</p>}
+    {unsure && <p className="yd-ref-meta">{t("الذكاء الاصطناعي مش متأكد من ده، عشان كده مستني رأيك:", "The AI reviewer was not sure, so it waits for you:")} <bdi dir="ltr">{(quote.note || "").replace(/^AI reviewer unsure \([^)]*\):\s*/, "")}</bdi></p>}
     {quote.status === "stale" && <p className="yd-ref-meta">{t("الكتاب اتحدّث والسطور دي اتغيرت، فمحتاجة نظرة تانية.", "The book was updated and these lines changed, so they need another look.")}</p>}
     {editing
       ? <LinePicker name={quote.id} lines={quote.lines} picked={picked} onToggle={i => setPicked(p => p.map((v, j) => (j === i ? !v : v)))} />
@@ -121,7 +126,9 @@ function QuoteCard({ quote, itemName, busy, onReview, onReplace, t }: {
       <p className="yd-ref-meta">{t("اقترحه", "Suggested by")}: {quote.proposed_by}{quote.note ? ` · ${quote.note}` : ""}</p>
     </details>}
     {!open && <div className="yd-ref-actions">
-      {quote.reviewer_name && <span className="yd-ref-meta">{t("راجعه", "Reviewed by")} {quote.reviewer_name}</span>}
+      {quote.reviewer_name && (auto
+        ? <span className="yd-ref-meta"><strong className="yd-ref-auto">{t("اتراجع أوتوماتيك", "Reviewed automatically")}</strong>{autoConfidence ? ` · ${t("ثقة", "confidence")} ${autoConfidence}` : ""}{quote.note ? ` · ${quote.note}` : ""}</span>
+        : <span className="yd-ref-meta">{t("راجعه", "Reviewed by")} {quote.reviewer_name}</span>)}
       <button className="yd-ref-link" disabled={busy} onClick={() => onReview(quote, "reopen")}>{t("غيّرت رأيي، رجّعه للمراجعة", "Changed my mind: review again")}</button>
     </div>}
   </article>;

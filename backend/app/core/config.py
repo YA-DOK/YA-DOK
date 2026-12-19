@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     # agree on it.  0 = off (every quote needs a reviewer).  Turn on only after
     # auto picks have been measured against human reviews.
     reference_auto_approve_min_sources: int = 0
+    # AI reviewer of proposed quotes (app/ai/examiner/reference_review.py).
+    # Off until `library_cli measure` shows it agrees with human reviews.
+    reference_reviewer_model: str = ""
+    reference_auto_review: bool = False
+    reference_auto_review_min_confidence: float = 0.9
 
     # Pediatric RAG knowledge base.
     # knowledge_store: "database" (Supabase tables, see app/models/knowledge.py),

@@ -1,0 +1,93 @@
+"""AI reviewer of proposed reference quotes (measured first, then applied)."""
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+
+import pytest
+
+from app.ai.examiner import reference_review as review
+from tests.test_reference_library import _entry, pg_db  # noqa: F401 - fixture
+
+FIXTURE = Path(__file__).parent / "fixtures" / "evaluator" / "syn_ped_resp_001_arabic_session.json"
+BLUEPRINT = json.loads(FIXTURE.read_text(encoding="utf-8"))["blueprint"]
+PG_URL = os.environ.get("YADOK_PGVECTOR_TEST_URL")
+
+
+class FakeReviewer:
+    """Answers from a table keyed by the quote's first line."""
+
+    model = "fake/reviewer"
+
+    def __init__(self, answers: dict[str, tuple[str, float]]) -> None:
+        self.answers = answers
+        self.prompts: list[str] = []
+
+    async def generate(self, messages, **_kw) -> str:
+        prompt = messages[-1]["content"]
+        self.prompts.append(prompt)
+        out = {}
+        for n, first in re.findall(r"QUOTE (\d+) for ITEM .*?\n  from .*?\n    \| (.*)", prompt):
+            verdict, confidence = self.answers.get(first, ("approve", 0.5))
+            out[n] = {"verdict": verdict, "confidence": confidence, "reason": f"{verdict} because test"}
+        return json.dumps({"quotes": out})
+
+
+def test_parse_review_keeps_only_valid_answers():
+    text = 'ok {"quotes": {"1": {"verdict": "approve", "confidence": 0.93, "reason": "fits"}, ' \
+           '"2": {"verdict": "maybe", "confidence": 0.9}, "3": {"verdict": "reject", "confidence": 2}, ' \
+           '"9": {"verdict": "reject", "confidence": 0.9}}}'
+    verdicts = review.parse_review(text, 3)
+    assert list(verdicts) == [1]
+    assert verdicts[1].approve and verdicts[1].confidence == 0.93
+    assert review.parse_review("not json", 3) == {}
+
+
+def test_prompt_names_the_item_and_the_diagnosis_rule():
+    entry = _entry("zz_dx", "respiratory_rate", ["Respiratory rate: tachypnoea."], status="proposed")
+    prompt = review.review_prompt("Pneumonia", 18, [entry], review.item_descriptions(BLUEPRINT))
+    assert "QUOTE 1 for ITEM respiratory_rate" in prompt and "| Respiratory rate: tachypnoea." in prompt
+    assert "not a complication" in review.REVIEWER_SYSTEM
+
+
+@pytest.mark.skipif(not PG_URL, reason="set YADOK_PGVECTOR_TEST_URL to a pgvector database")
+def test_apply_records_sure_verdicts_and_leaves_the_rest(pg_db):  # noqa: F811
+    sure = _entry("zz_dx", "respiratory_rate", ["Respiratory rate: tachypnoea."], status="proposed")
+    surer = _entry("zz_dx", "respiratory_rate", ["Tachypnoea > 40/min over 1 year."], status="proposed",
+                   chunk_id="book:2")
+    wrong = _entry("zz_dx", "chest_auscultation", ["Distant bronchial breathing."], status="proposed")
+    unsure = _entry("zz_dx", "heart_rate", ["Pulse: tachycardia."], status="proposed")
+    pg_db.add_all([sure, surer, wrong, unsure])
+    pg_db.commit()
+    llm = FakeReviewer({
+        "Respiratory rate: tachypnoea.": ("approve", 0.92),
+        "Tachypnoea > 40/min over 1 year.": ("approve", 0.97),
+        "Distant bronchial breathing.": ("reject", 0.95),
+        "Pulse: tachycardia.": ("approve", 0.6),
+    })
+    counts = review.apply(pg_db, "zz_dx", BLUEPRINT, llm, min_confidence=0.9, model="fake/reviewer")
+    assert counts == {"approved": 1, "rejected": 1, "left_for_a_person": 2}
+    for e in (sure, surer, wrong, unsure):
+        pg_db.refresh(e)
+    assert surer.status == "approved" and surer.reviewer_name.startswith("AI reviewer (fake/reviewer, 0.97")
+    assert sure.status == "proposed"  # one automatic approval per item
+    assert wrong.status == "rejected"
+    assert unsure.status == "proposed" and unsure.note.startswith("AI reviewer unsure (0.60)")
+
+
+@pytest.mark.skipif(not PG_URL, reason="set YADOK_PGVECTOR_TEST_URL to a pgvector database")
+def test_measure_compares_with_human_reviews_only(pg_db):  # noqa: F811
+    human_ok = _entry("zz_dx", "respiratory_rate", ["Respiratory rate: tachypnoea."])
+    human_ok.reviewer_name = "Ashraf Amr"
+    human_no = _entry("zz_dx", "chest_auscultation", ["Distant bronchial breathing."], status="rejected")
+    human_no.reviewer_name = "Ashraf Amr"
+    machine = _entry("zz_dx", "heart_rate", ["Pulse: tachycardia."])
+    machine.reviewer_name = "AI reviewer (x, 0.95)"
+    pg_db.add_all([human_ok, human_no, machine])
+    pg_db.commit()
+    llm = FakeReviewer({"Respiratory rate: tachypnoea.": ("approve", 0.9),
+                        "Distant bronchial breathing.": ("approve", 0.8)})
+    result = review.measure(pg_db, "zz_dx", BLUEPRINT, llm)
+    assert result["human_decisions"] == 2 and result["agree"] == 1 and result["agreement"] == 0.5
