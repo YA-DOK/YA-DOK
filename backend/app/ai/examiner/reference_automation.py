@@ -58,7 +58,10 @@ def references_for_published_case(case_code: str, session_factory: Any = None) -
                 diagnosis, added, review = propose_for_case(db, case_code, use_llm=True)
                 db.commit()
                 lib.clear_cache()  # students see newly approved quotes at once
-                outcome = {"status": "proposed", "diagnosis": diagnosis, "missing": len(missing),
+                # "no_new_quotes": the books have nothing new for those items (lines
+                # already suggested or rejected are never suggested again).
+                outcome = {"status": "proposed" if added else "no_new_quotes", "diagnosis": diagnosis,
+                           "missing": len(missing), "missing_items": missing,
                            "proposed": len(added), "review": review}
     except Exception as exc:  # noqa: BLE001 - a failed run leaves the admin page as it was
         from .library_cli import describe_error

@@ -80,6 +80,8 @@ def test_translate_keeps_case_text():
     out = translate(text)
     assert out.startswith("سؤال تاريخ مرضي مناسب عن: fever.")
     assert out.endswith("Ask about fever duration, severity and medications.")
+    assert translate("Overall clinical score: 77.3% (Not Passed — Safety-Critical Error).") == (
+        "الدرجة الإكلينيكية الكلية: 77.3% (غير ناجح بسبب خطأ حرج).")
     assert translate("Overall clinical score: 45.4% (Unsatisfactory — Critical Gaps Identified).") == (
         "الدرجة الإكلينيكية الكلية: 45.4% (أداء غير مُرضٍ، توجد ثغرات مهمة).")
 

@@ -94,6 +94,8 @@ def test_first_run_fails_on_oxygen_only(first_run):
     assert first_run.passed is False
     assert first_run.areas_for_improvement[0].startswith("Oxygen saturation was never measured")
     assert "not passed" in first_run.summary_feedback
+    # The headline never calls a failed, unsafe attempt good performance.
+    assert first_run.clinical_competency_band == "Not Passed — Safety-Critical Error"
 
 
 def test_mixed_run_passes(mixed_run):

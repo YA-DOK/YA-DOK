@@ -122,3 +122,13 @@ def test_a_blocked_publish_schedules_nothing(monkeypatch):
     response = client_for(FakeDB(version_exists=False)).post(uri("/versions/1/publish"))
     assert response.status_code == 404
     assert ran == []
+
+
+def test_nothing_new_in_the_books_is_reported_as_such(monkeypatch):
+    monkeypatch.setattr(lib, "load_snapshot", lambda db, dx: Snapshot(set()))
+    monkeypatch.setattr(library_cli, "propose_for_case",
+                        lambda db, code, *, use_llm: ("community_acquired_pneumonia", [], None))
+    monkeypatch.setattr(lib, "clear_cache", lambda: None)
+    out = auto.references_for_published_case("CASE-1", Session)
+    assert out["status"] == "no_new_quotes" and out["proposed"] == 0
+    assert set(out["missing_items"]) == _all_keys()

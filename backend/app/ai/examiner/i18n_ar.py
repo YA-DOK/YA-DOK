@@ -29,6 +29,7 @@ _BAND = {
     "Proficient Clinical Performance": "أداء إكلينيكي جيد",
     "Developing — Needs Targeted Practice": "أداء في طور التحسن، يحتاج إلى تدريب موجه",
     "Unsatisfactory — Critical Gaps Identified": "أداء غير مُرضٍ، توجد ثغرات مهمة",
+    "Not Passed — Safety-Critical Error": "غير ناجح بسبب خطأ حرج",
 }
 _DIAG = {"correct": "صحيح", "partially correct": "صحيح جزئيًا", "incorrect": "غير صحيح",
          "not submitted": "لم يُكتب"}

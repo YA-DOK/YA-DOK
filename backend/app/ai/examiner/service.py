@@ -200,7 +200,7 @@ _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|bre
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
 logger = logging.getLogger(__name__)
 
-EVALUATOR_VERSION = "2026.12.20-ar23"
+EVALUATOR_VERSION = "2026.12.20-ar24"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -714,6 +714,8 @@ def _judged_diagnosis_explanation(
                 "by the history, physical signs, and investigations.")
     return f"{base} Semantic check: {verdict.replace('_', ' ')}" + (f" ({reason.rstrip('.')})." if reason else ".")
 
+
+CRITICAL_BAND = "Not Passed — Safety-Critical Error"
 
 _PLAN_CREDIT = {"appropriate": 1.0, "partly_appropriate": 0.6, "inappropriate": 0.0}
 # With generic expected steps: share of the plan grade from the guideline review.
@@ -1470,7 +1472,11 @@ class AIEvaluatorService:
         flags = review_flags(gt, full_blueprint or case_data, management_reference=bool(
             judged is not None and judged.plan_verdict and self._library.for_item(MANAGEMENT_KEY)))
         band = (
-            "Exemplary Clinical Performance"
+            # A safety-critical error fails the attempt whatever the score: the
+            # headline must not call it good performance.
+            CRITICAL_BAND
+            if crit
+            else "Exemplary Clinical Performance"
             if overall_score >= 85
             else "Proficient Clinical Performance"
             if overall_score >= 70
