@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 
 from app.ai.examiner import AIEvaluatorService, SimulationEvaluationReport
+from app.ai.examiner.judge import judge_from_settings
 from app.ai.examiner.reference_library import (
     LibrarySnapshot,
     diagnosis_key,
@@ -50,10 +51,7 @@ def _optional_llm() -> OpenRouterProvider | None:
 
 def _optional_judge() -> OpenRouterProvider | None:
     """The evaluator's rubric judge; None (rules only) without a key or when disabled."""
-    model = settings.evaluator_judge_model.strip()
-    if settings.evaluator_judge_enabled and settings.openrouter_api_key.strip() and model:
-        return OpenRouterProvider(model=model, timeout=settings.evaluator_judge_timeout_seconds)
-    return None
+    return judge_from_settings()
 
 
 def _load_owned_session_and_blueprint(
@@ -278,6 +276,12 @@ async def _evaluate_and_store(
     evaluator = AIEvaluatorService(llm=None if judge_llm else _optional_llm(), judge_llm=judge_llm)
     report = await evaluator.evaluate_session(session, full_blueprint=full_blueprint, language=lang,
                                               references=library)
+    if judge_llm is not None and report.scoring_method != "rules+judge":
+        # The judge failed this time: a rules-only grade is not the final word
+        # (it reads Arabic less well). Nothing is cached or stored, so the
+        # client's next request runs the judge again.
+        logger.warning("evaluator_judge_unavailable session=%s", session.session_id)
+        return report.model_copy(update={"ai_review_pending": True, "ai_review_failed": True})
     _LOCAL_EVALUATIONS[f"{session.session_id}:{lang}"] = report
     _QUICK_REPORTS.pop(f"{session.session_id}:{lang}", None)
     await run_in_threadpool(_persist_report, pg, session.session_id, user, report)

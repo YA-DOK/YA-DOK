@@ -69,6 +69,8 @@ class EvaluatedAction(BaseModel):
     # Exact share of the credit (0..1) when it is graded finer than the status
     # (the management plan); None = from evaluation_status.
     credit_share: float | None = None
+    # The case item it answers (blueprint id, e.g. "oxygen_saturation"); None = no case item.
+    item_id: str | None = None
 
 
 class MissedExpectedAction(BaseModel):
@@ -192,6 +194,10 @@ class SimulationEvaluationReport(BaseModel):
     # True on the quick rules-only report while the AI judge layer is still
     # to come: the client then asks again without judge=false.
     ai_review_pending: bool = False
+    # True when the AI judge was asked but gave no usable answer this time: the
+    # report is rules-only and provisional, nothing is stored, and the client
+    # asks again a little later (a new judge call).
+    ai_review_failed: bool = False
     # Where the references come from: "library" (reviewed quotes per diagnosis
     # and item, looked up, never searched).  Older reports: "hybrid" / "keyword".
     knowledge_search: str = ""

@@ -246,6 +246,10 @@ export type EvaluatedAction = {
   explanation: string;
   clinical_importance: string;
   references: EvidenceReference[];
+  /** Exact share of the credit (0..1) when graded finer than the status. */
+  credit_share?: number | null;
+  /** The case item it answers (e.g. "oxygen_saturation"). */
+  item_id?: string | null;
 };
 
 export type MissedExpectedAction = {
@@ -341,6 +345,8 @@ export type SimulationEvaluationReport = {
   scoring_method?: string;
   language?: "en" | "ar";
   ai_review_pending?: boolean;
+  /** The AI reviewer gave no usable answer this time; ask again later. */
+  ai_review_failed?: boolean;
   /** "hybrid" (keywords + meaning) or "keyword" (semantic search was unavailable). */
   knowledge_search?: "hybrid" | "keyword" | "";
 };

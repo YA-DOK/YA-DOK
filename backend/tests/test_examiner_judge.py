@@ -185,8 +185,12 @@ def test_unsafe_plan_is_a_critical_error_only_with_a_real_quote():
     report = run(FakeJudge(unsafe), plan=plan)
     assert "unsafe_management" in [c.code for c in report.critical_errors]
     assert report.passed is False
+    # The age limit is checked in code too, whatever the judge says.
+    report = run(FakeJudge(FIRST_RUN_VERDICT), plan=plan)
+    assert "unsafe_management" in [c.code for c in report.critical_errors]
+    # A quote the plan does not contain is not trusted.
     invented = {**FIRST_RUN_VERDICT, "unsafe_management": {"present": True, "quote": "give codeine"}}
-    report = run(FakeJudge(invented), plan=plan)
+    report = run(FakeJudge(invented), plan="Give paracetamol for the fever and send home.")
     assert "unsafe_management" not in [c.code for c in report.critical_errors]
 
 
@@ -298,10 +302,23 @@ def test_judge_has_one_total_time_budget():
 
 
 def test_arabic_plan_gets_credit_without_the_judge():
-    report = run(None, plan="حجز، أوكسجين، أموكسيسيلين")
+    """With concrete expected steps the rules match an Arabic plan by meaning."""
+    session, bp = load_session()
+    bp = {**bp, "ground_truth": {**bp["ground_truth"], "expected_management": [
+        "Give supplemental oxygen.", "Start oral amoxicillin.", "Admit to the ward."]}}
+    session.case_data = bp
+    session.treatment_plan = "حجز، أوكسجين، أموكسيسيلين"
+    report = asyncio.run(AIEvaluatorService().evaluate_session(session, full_blueprint=bp))
     plan = next(a for a in report.evaluated_actions if a.action_category == "treatments_and_management")
     assert plan.evaluation_status in ("approved", "partially_approved")
     assert domain(report, "management").score_percent > 0
+
+
+def test_generic_expected_steps_leave_the_plan_to_the_ai_review():
+    report = run(None, plan="حجز، أوكسجين، أموكسيسيلين")
+    plan = next(a for a in report.evaluated_actions if a.action_category == "treatments_and_management")
+    assert plan.evaluation_status == "not_applicable"
+    assert domain(report, "management").applicable is False
 
 
 def test_arabic_punctuation_and_counts():

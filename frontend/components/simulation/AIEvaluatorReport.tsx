@@ -150,6 +150,9 @@ function ReferenceCard({ reference, ar = false }: { reference: EvidenceReference
  * chronological action-by-action audit (priority, status, timing, explanation,
  * verified textbook/guideline citations), and missed essential actions.
  */
+const AI_RETRIES = 2;
+const AI_RETRY_DELAY_MS = 4000;
+
 export default function AIEvaluatorReport({ sessionId, language = "en" }: Props) {
   // Everything loaded is tagged with the session+language it belongs to, so a
   // language switch shows the loading state without resetting state in the effect.
@@ -175,8 +178,28 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
         if (cancelled) return;
         setLoaded({ key, report: quick, error: "", aiNote: "" });
         if (!quick.ai_review_pending) return;
-        const full = await f03Live.evaluation(sessionId, false, language, true);
-        if (!cancelled) setLoaded({ key, report: full, error: "", aiNote: "" });
+        let full = await f03Live.evaluation(sessionId, false, language, true);
+        // The AI reviewer sometimes gives no usable answer: try again a few
+        // times before showing the rules-only grade as provisional.
+        for (let attempt = 1; full.ai_review_failed && attempt <= AI_RETRIES && !cancelled; attempt += 1) {
+          setLoaded({ key, report: quick, error: "", aiNote: "" });
+          await new Promise((done) => setTimeout(done, AI_RETRY_DELAY_MS));
+          if (cancelled) return;
+          full = await f03Live.evaluation(sessionId, false, language, true);
+        }
+        if (cancelled) return;
+        if (full.ai_review_failed) {
+          setLoaded({
+            key,
+            report: { ...full, ai_review_pending: false },
+            error: "",
+            aiNote: language === "ar"
+              ? "تقييم مبدئي بالقواعد فقط: المُقيِّم الذكي مش متاح دلوقتي. افتح التقرير تاني بعد شوية للتقييم الكامل."
+              : "Provisional, rules-only grade: the AI reviewer is not available right now. Open the report again later for the full evaluation.",
+          });
+          return;
+        }
+        setLoaded({ key, report: full, error: "", aiNote: "" });
       } catch (reason: unknown) {
         if (cancelled) return;
         if (quick) {

@@ -32,6 +32,7 @@ from app.ai.rag.models import RetrievedEvidence
 from app.simulation.engine import SimulationEvent, SimulationSession
 
 from .diagnosis_terms import english_diagnosis_terms, matches_synonym
+from .drug_safety import unsafe_drugs
 from .history_topics import (
     items_asked_by_question,
     items_mentioned_in_reply,
@@ -39,6 +40,7 @@ from .history_topics import (
 )
 from .i18n_ar import localize_report
 from .judge import (
+    JUDGE_COMMUNICATION,
     TEACHING_POINTS_AR,
     JudgeInput,
     JudgeResult,
@@ -162,6 +164,7 @@ from .contracts import (
     CategoryBreakdown,
     CriticalError,
     DiagnosisEvaluation,
+    DomainItem,
     EvaluatedAction,
     EvaluationStatus,
     EvidenceReference,
@@ -197,7 +200,7 @@ _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|bre
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
 logger = logging.getLogger(__name__)
 
-EVALUATOR_VERSION = "2026.12.20-ar20"
+EVALUATOR_VERSION = "2026.12.20-ar21"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -539,6 +542,16 @@ def _volunteered_items(
     }
 
 
+def _communication(questions: list[str], judged: JudgeResult | None) -> list[DomainItem]:
+    """The judge decides every communication item it answered (any wording or
+    dialect); the word rules only fill in what it did not answer."""
+    judged_items = {i.item_id: i for i in (judged.communication if judged else [])}
+    rules = [i for i in communication_items(questions) if i.item_id not in judged_items]
+    merged = {i.item_id: i for i in [*rules, *judged_items.values()]}
+    order = list(JUDGE_COMMUNICATION)
+    return sorted(merged.values(), key=lambda i: order.index(i.item_id) if i.item_id in order else len(order))
+
+
 def _assessed_steps(
     steps: list[str], findings: list[dict[str, str]], covered: set[str], indexed: dict[str, Any],
 ) -> list[str]:
@@ -765,6 +778,54 @@ def _apply_judge_to_actions(
                                      "credit_share": round(share, 3)})
         out.append(a)
     return out
+
+
+def _age_months(case_data: dict[str, Any], full_blueprint: dict[str, Any] | None) -> float | None:
+    for source in (full_blueprint or {}, case_data):
+        patient = source.get("patient") if isinstance(source.get("patient"), dict) else {}
+        age = patient.get("age_months")
+        if isinstance(age, (int, float)):
+            return float(age)
+    return None
+
+
+PLAN_AWAITS_REVIEW = ("This plan is graded by the AI reviewer against the guideline; "
+                      "it is not graded in this provisional report.")
+
+
+def _plan_awaits_review(actions: list[EvaluatedAction]) -> list[EvaluatedAction]:
+    return [
+        a.model_copy(update={"evaluation_status": "not_applicable", "credit_share": None,
+                             "explanation": PLAN_AWAITS_REVIEW})
+        if a.action_category == "treatments_and_management" and a.actual_status != "not_submitted" else a
+        for a in actions
+    ]
+
+
+def _unsafe_plan_not_approved(actions: list[EvaluatedAction], reasons: list[str]) -> list[EvaluatedAction]:
+    """A plan with a harmful instruction earns no credit, whatever else it gets right."""
+    out = []
+    for a in actions:
+        if a.action_category == "treatments_and_management" and a.actual_status != "not_submitted":
+            note = " ".join(f"Unsafe instruction in the plan: {r.rstrip('.')}." for r in reasons[:2])
+            a = a.model_copy(update={"evaluation_status": "not_approved", "credit_share": 0.0,
+                                     "explanation": f"{note} {a.explanation}".strip()})
+        out.append(a)
+    return out
+
+
+# Score credit of an action by its status, when it has no finer credit_share.
+STATUS_CREDIT: dict[EvaluationStatus, float] = {
+    "approved": 1.0,
+    "partially_approved": 0.55,
+    "not_approved": 0.0,
+    "unnecessary": 0.15,
+    "not_applicable": 1.0,
+}
+
+
+def action_credit(action: EvaluatedAction) -> float:
+    return action.credit_share if action.credit_share is not None else STATUS_CREDIT[action.evaluation_status]
 
 
 class AIEvaluatorService:
@@ -1052,6 +1113,7 @@ class AIEvaluatorService:
                 evaluated_actions.append(
                     EvaluatedAction(
                         action_id=ev.event_id,
+                        item_id=str((item or {}).get("id") or "") or None,
                         simulation_id=session.session_id,
                         case_id=case_id,
                         sequence_index=len(evaluated_actions) + 1,
@@ -1141,6 +1203,7 @@ class AIEvaluatorService:
                 evaluated_actions.append(
                     EvaluatedAction(
                         action_id=ev.event_id,
+                        item_id=str((item or {}).get("id") or "") or None,
                         simulation_id=session.session_id,
                         case_id=case_id,
                         sequence_index=len(evaluated_actions) + 1,
@@ -1293,8 +1356,10 @@ class AIEvaluatorService:
             # judge (quote verified) or the question named it (glossary).
             covered_history_ids = set(judged.history) | set(keyword_history_ids)
             history_evidence = {**keyword_history_ids, **judged.history}
+            # What the caregiver told unasked: the judge's reading, plus the facts
+            # the simulator cited for her answers.
             volunteered = _volunteered_items(
-                indexed, [reply for _, reply in transcript], reply_fact_items, covered_history_ids)
+                indexed, [], reply_fact_items | judged.caregiver_told, covered_history_ids)
             generic_expected = not gt["gradable_management"] or any(
                 f.code in GENERIC_MANAGEMENT_FLAGS for f in review_flags(gt, full_blueprint or case_data))
             evaluated_actions = _apply_judge_to_actions(
@@ -1305,6 +1370,21 @@ class AIEvaluatorService:
                 evaluated_actions, turn_items, keyword_history_ids, judged, indexed["history_by_id"],
                 refs_for=lambda items: self._retrieve_for_action(*(self._key(it) for it in items[:2])),
             )
+
+        # Patient safety: the code's age limits always apply; the judge adds what it finds.
+        unsafe_found = unsafe_drugs(session.treatment_plan, _age_months(case_data, full_blueprint))
+        unsafe_reasons = [d.reason for d in unsafe_found]
+        if judged is not None and judged.unsafe_quote and not unsafe_found:
+            unsafe_reasons.append(judged.unsafe_reason or judged.unsafe_quote)
+        if unsafe_reasons:
+            evaluated_actions = _unsafe_plan_not_approved(evaluated_actions, unsafe_reasons)
+        elif (judged is None or not (judged.management_steps or judged.plan_verdict)) and (
+                not gt["gradable_management"]
+                or any(f.code in GENERIC_MANAGEMENT_FLAGS for f in review_flags(gt, full_blueprint or case_data))):
+            # Without the guideline review a plan can only be matched to the case's
+            # expected steps; when those are generic that would grade a correct
+            # plan as wrong, so the plan waits for the review instead.
+            evaluated_actions = _plan_awaits_review(evaluated_actions)
 
         missed = self._collect_missed_actions(
             indexed=indexed,
@@ -1343,7 +1423,7 @@ class AIEvaluatorService:
             raw=raw_scores,
             actions=evaluated_actions,
             missed=missed,
-            communication=communication_items(student_questions) + (judged.communication if judged else []),
+            communication=_communication(student_questions, judged),
             history_evidence=history_evidence,
             coverage=coverage,
             history_labels={iid: item_label(iid, it) for iid, it in indexed["history_by_id"].items()},
@@ -1357,7 +1437,12 @@ class AIEvaluatorService:
             emergency_signals=emergency_signals,
             respiratory_case=bool(_RESPIRATORY.search(f"{case_topic} {' '.join(gt.get('diagnosis_terms', []))}")),
         )
-        if judged is not None and judged.unsafe_quote:
+        crit.extend(CriticalError(
+            code="unsafe_management",
+            message=f"The plan orders a drug that is unsafe at this age: {d.reason}.",
+            evidence=d.quote,
+        ) for d in unsafe_found)
+        if judged is not None and judged.unsafe_quote and not unsafe_found:
             crit.append(CriticalError(
                 code="unsafe_management",
                 message=f"The management plan contains an unsafe instruction: {judged.unsafe_reason or 'see quote'}.",
@@ -1384,7 +1469,8 @@ class AIEvaluatorService:
         ]
         improvements = improvements[:6]
         comm = next(d for d in domains if d.domain == "communication")
-        if comm.items and all(i.done for i in comm.items if i.method == "deterministic"):
+        opening = [i for i in comm.items if i.item_id in ("greeting", "open_question", "identity")]
+        if opening and all(i.done for i in opening):
             strengths.append("Opened the encounter well: greeted the caregiver, asked an open question and confirmed the child's identity.")
         if any(not i.done for i in comm.items) and len(improvements) < 6:
             missing = [COMMUNICATION_ADVICE.get(i.item_id, i.label.lower()) for i in comm.items if not i.done]
@@ -1717,13 +1803,6 @@ class AIEvaluatorService:
             "medium": 2.0,
             "low": 1.0,
         }
-        status_credit: dict[EvaluationStatus, float] = {
-            "approved": 1.0,
-            "partially_approved": 0.55,
-            "not_approved": 0.0,
-            "unnecessary": 0.15,
-            "not_applicable": 1.0,
-        }
 
         earned = 0.0
         possible = 0.0
@@ -1753,7 +1832,7 @@ class AIEvaluatorService:
                     if a.evaluation_status == "not_applicable":
                         continue
                     w = weights[a.priority_level]
-                    credit = a.credit_share if a.credit_share is not None else status_credit[a.evaluation_status]
+                    credit = action_credit(a)
                     cat_earned += w * credit
                     cat_possible += w
                 for m in cat_missed:

@@ -43,14 +43,23 @@ from .history_topics import _normalize
 logger = logging.getLogger(__name__)
 
 JUDGE_COMMUNICATION: dict[str, str] = {
+    # Same ids and labels as the rules (matrix.communication_items), which are
+    # only the fallback: the judge understands any wording or dialect.
+    "greeting": "Greeted the caregiver / introduced self",
+    "open_question": "Opened with an open-ended question",
+    "identity": "Confirmed the child's identity (name / age)",
     "empathy": "Acknowledged the caregiver's worry or feelings",
     "plain_language": "Used plain language the caregiver could follow (no unexplained jargon)",
     "explained_next_steps": "Explained to the caregiver what happens next (examination, tests or plan)",
 }
+# Items the rules also check (matrix.communication_items).
+RULE_CHECKED_COMMUNICATION = ("greeting", "open_question", "identity")
 _VERDICTS = ("correct", "partially_correct", "incorrect")
 _PLAN_VERDICTS = ("appropriate", "partly_appropriate", "inappropriate")
 # plain_language needs this many student turns to be judged at all.
 PLAIN_LANGUAGE_MIN_TURNS = 3
+# The open question should come among the first student turns.
+OPEN_QUESTION_WINDOW = 3
 WHOLE_CONVERSATION = "(whole conversation)"
 # Process-wide caches.  Teaching points are fixed per case, so each is
 # translated once; verdicts are kept per session so a language switch reuses them.
@@ -97,6 +106,8 @@ class JudgeResult:
     unsafe_quote: str = ""
     unsafe_reason: str = ""
     dropped_quotes: int = 0
+    # History items whose information the caregiver gave without being asked.
+    caregiver_told: set[str] = field(default_factory=set)
     coaching: dict[str, str] = field(default_factory=dict)  # language -> note
 
 
@@ -138,6 +149,7 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
         payload["teaching_points_to_translate"] = inp.teaching_points
     schema = {
         "history": [{"item_id": "str", "asked": "bool", "turn": "int", "quote": "student's exact words"}],
+        "caregiver_told": [{"item_id": "str", "turn": "int"}],
         "communication": [{"item_id": "str", "done": "bool", "turn": "int", "quote": "student's exact words"}],
         "diagnosis": {"verdict": "correct|partially_correct|incorrect", "reason": "one short sentence"},
         "management": [{"step": "expected step, copied", "covered": "bool", "quote": "exact words from the plan"}],
@@ -159,6 +171,14 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
         "- history: asked=true ONLY if the student's own question explicitly asks about that item. "
         "Information the caregiver volunteered does not count. A broad opening question "
         "('what brings you here?') counts only for the chief complaint.\n"
+        "- caregiver_told: every history item whose information the caregiver's answer gave although "
+        "the student's question of that turn did not ask about it (e.g. onset and cough told in "
+        "answer to 'what is wrong?').\n"
+        "- communication greeting / open_question / identity: judge meaning in any dialect or language. "
+        "open_question = within the first three turns, a question inviting the caregiver to describe the "
+        "problem in her own words ('ايه المشكلة؟', 'بنتك مالها؟', 'بتشتكي من ايه؟', 'خير؟', "
+        "'what brings you in?'); a question naming a symptom ('عندها كحة؟') is closed. identity = the "
+        "student asked or confirmed the child's name or age.\n"
         "- Every true item needs 'turn' and a 'quote' copied character-for-character from that "
         "student turn (not from the caregiver). No quote, no credit.\n"
         "- communication plain_language is about the WHOLE conversation, not one turn: done=true if no "
@@ -181,7 +201,9 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
         "the findings do not call for (e.g. oxygen when SpO2 is 90% or above, admission for non-severe "
         "disease) is not 'appropriate', and the reason says so plainly. A plan that leaves out the indicated "
         "first-line treatment (e.g. the antibiotic for pneumonia) is 'inappropriate', even if it contains a "
-        "safe element. List each correct concrete "
+        "safe element. A plan built for severe disease when this child's findings are not severe (intensive "
+        "care, intubation, IV broad-spectrum antibiotics) exposes the child to harm and is 'inappropriate'. "
+        "List each correct concrete "
         "intervention in appropriate_items with the plan's exact words. expected_plan states, in one "
         "sentence, what guidance recommends for this child (drug, route, setting, follow-up). "
         "Empty plan: 'inappropriate'.\n"
@@ -333,6 +355,8 @@ def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
     comm = {str(e.get("item_id")): e for e in data.get("communication") or [] if isinstance(e, dict)}
     for item_id, label in JUDGE_COMMUNICATION.items():
         entry = comm.get(item_id) or {}
+        if not entry and item_id in RULE_CHECKED_COMMUNICATION:
+            continue  # not answered: the rule's check of the same item stands
         if item_id == "plain_language":
             # Whole-conversation judgement: one greeting is no evidence of plain
             # language, so it needs a real conversation and quotes no single turn.
@@ -345,8 +369,17 @@ def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
         quote = _verified_student_quote(inp, entry.get("turn"), entry.get("quote")) if entry.get("done") else ""
         if entry.get("done") and not quote:
             result.dropped_quotes += 1
+        if item_id == "open_question" and quote and not any(
+                quote_in(quote, q) for q, _ in inp.turns[:OPEN_QUESTION_WINDOW]):
+            quote = ""  # an open question late in the interview is not an opening
         result.communication.append(DomainItem(
             item_id=item_id, label=label, done=bool(quote), evidence=quote[:160], method="judge"))
+    for entry in data.get("caregiver_told") or []:
+        if not isinstance(entry, dict):
+            continue
+        item_id, turn = str(entry.get("item_id") or ""), entry.get("turn")
+        if item_id in known and isinstance(turn, int) and 1 <= turn <= len(inp.turns):
+            result.caregiver_told.add(item_id)
     diag = data.get("diagnosis") if isinstance(data.get("diagnosis"), dict) else {}
     verdict = str(diag.get("verdict") or "").strip().lower()
     if verdict in _VERDICTS and inp.submitted_diagnosis.strip():
@@ -488,3 +521,14 @@ async def run_judge(llm: Any, inp: JudgeInput, *, max_tokens: int = 3200) -> Jud
     elif result.dropped_quotes:
         logger.info("evaluator_judge_dropped_quotes count=%d", result.dropped_quotes)
     return result
+
+
+def judge_from_settings(model: str | None = None) -> Any | None:
+    """The configured judge (OpenRouter); None (rules only) without a key, a model, or when disabled."""
+    from app.ai.llm.openrouter import OpenRouterProvider
+    from app.core.config import settings
+
+    model = (model or settings.evaluator_judge_model).strip()
+    if settings.evaluator_judge_enabled and settings.openrouter_api_key.strip() and model:
+        return OpenRouterProvider(model=model, timeout=settings.evaluator_judge_timeout_seconds)
+    return None

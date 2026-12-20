@@ -14,9 +14,13 @@ import re
 from collections.abc import Callable
 
 from .contracts import SimulationEvaluationReport
+from .drug_safety import RULES as DRUG_RULES
 from .judge import WHOLE_CONVERSATION
 from .labels import ITEM_LABELS, arabic_label
 from .matrix import UNNECESSARY_EVIDENCE, VOLUNTEERED_EVIDENCE
+
+# Drug-safety reasons (drug_safety.RULES) inside the unsafe-plan sentences.
+_DRUG_REASON_AR = {rule.reason: rule.reason_ar for rule in DRUG_RULES}
 
 _Rep = str | Callable[[re.Match[str]], str]
 
@@ -139,6 +143,12 @@ _T: list[tuple[str, _Rep]] = [
      r"فاتتك خطوة تعتبرها الحالة حرجة: \1."),
     (r"The management plan contains an unsafe instruction: (.+?)\.(?=\s|$)",
      r"خطة العلاج فيها تعليمات غير آمنة: \1."),
+    (r"The plan orders a drug that is unsafe at this age: (.+?)\.(?=\s|$)",
+     lambda m: f"خطة العلاج فيها دواء غير آمن لهذا السن: {_DRUG_REASON_AR.get(m.group(1), m.group(1))}."),
+    (r"This plan is graded by the AI reviewer against the guideline; it is not graded in this provisional report\.",
+     "تُقيَّم هذه الخطة بواسطة المُقيِّم الذكي مقارنةً بالدليل العلاجي؛ ولا تُقيَّم في هذا التقرير المبدئي."),
+    (r"Unsafe instruction in the plan: (.+?)\.(?=\s|$)",
+     lambda m: f"تعليمات غير آمنة في الخطة: {_DRUG_REASON_AR.get(m.group(1), m.group(1))}."),
     # --- review flags ------------------------------------------------------------
     (r"The case has no expected management, so the plan cannot be graded\.",
      "الحالة لا تحتوي على علاج متوقع، لذلك لا يمكن تقييم الخطة."),

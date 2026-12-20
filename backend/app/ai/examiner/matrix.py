@@ -59,11 +59,19 @@ _GREETING = re.compile(
     r"|معاكي الدكتور|معاك الدكتور|اتفضلي|اتفضل)"
 )
 _OPEN_QUESTION = re.compile(
-    r"\b(what brings|what brought|how can i help|what can i do for you|tell me (about|what)"
+    r"\b(what brings|what brought|how can i help|what can i do for you|tell me what"
+    # "tell me about her" opens; "tell me about the cough" names a symptom (focused, not the opening).
+    r"|tell me about (her|him|your (daughter|son|child|baby|kid))(?=\s*[?.!]|\s*$)"
     r"|what (is|seems to be) the (problem|matter|issue)|what happened|what's wrong|how is she|how is he)\b"
     r"|(ايه اللي جابك|ايه اللي جابكم|ايه اللي جابها|ايه اللي جابه|ايه المشكله|مالها|ماله|مالك|خير ان شاء الله"
     r"|خير يا|احكيلي|احكي لي|قوليلي|قولي ايه|بتشتكي من ايه|بيشتكي من ايه|بتشتكي من إيه|شكوتها|الشكوى|ايه الحكايه"
-    r"|حصل ايه|اقدر اساعدك|ازاي اقدر اساعد)"
+    r"|حصل ايه|اقدر اساعدك|ازاي اقدر اساعد"
+    # Modern Standard Arabic.
+    r"|ما (?:الذي|اللذي|الي) (?:اتى|اتي|جاء|احضر)\s*(?:بكم|بك|بها|به|كم)|ما المشكله|مم تشكو|مما تشكو|ماذا تشكو|ماذا حدث"
+    r"|ما الامر|كيف يمكنني مساعدتك|كيف استطيع مساعدتك)"
+    # Arabizi / Franco-Arabic.
+    r"|\b(malha|maleha|malhash|eh el ?moshkela|eih el ?moshkela|eh elly gabko|eh elli gabko|gabkom eh"
+    r"|bteshteki (men|b) ?eh|btshteki (men|b) ?eh|e7kili|ehkili|7aslaha eh|7asal eh)\b"
     # "بنتك بتشتكي؟" with nothing after the verb asks for the complaint itself;
     # "بتشتكي من كحه؟" names a symptom and is a closed question.
     # "بتشتكي بايه / ب ايه / من ايه / من إيه" asks the same thing.
@@ -72,6 +80,7 @@ _OPEN_QUESTION = re.compile(
 _IDENTITY = re.compile(
     r"\b(name|how old|age|years old|months old)\b"
     r"|(اسمها|اسمه|اسمك|اسم البنت|اسم الولد|اسم الطفل|عندها كام|عنده كام|عمرها|عمره|سنها|سنه كام|سنها كام)"
+    r"|\b(esmaha|esmo|esmak|esmek|3ndaha kam|3andaha kam|3ando kam|3ndo kam|3omraha|3omro|sinaha|sennaha)\b"
 )
 COMMUNICATION_ADVICE: dict[str, str] = {
     "greeting": "greet the caregiver and introduce yourself",
@@ -136,14 +145,14 @@ def _items_for(domain: str, actions: list[EvaluatedAction], missed: list[MissedE
                 continue
             if a.evaluation_status == "unnecessary":
                 # Shown, so a low score is explained (e.g. only unindicated tests ordered).
-                items.append(DomainItem(item_id=a.action_id, label=a.action_name, done=False,
+                items.append(DomainItem(item_id=a.item_id or a.action_id, label=a.action_name, done=False,
                                         evidence=UNNECESSARY_EVIDENCE))
                 continue
             done = a.evaluation_status in ("approved", "partially_approved")
             evidence = ""
             if done:
                 evidence = (a.related_findings or a.action_name)[:160]
-            items.append(DomainItem(item_id=a.action_id, label=a.action_name, done=done,
+            items.append(DomainItem(item_id=a.item_id or a.action_id, label=a.action_name, done=done,
                                     partial=a.evaluation_status == "partially_approved",
                                     evidence=evidence))
     for m in missed:
