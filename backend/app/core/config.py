@@ -50,9 +50,11 @@ class Settings(BaseSettings):
     # auto picks have been measured against human reviews.
     reference_auto_approve_min_sources: int = 0
     # AI reviewer of proposed quotes (app/ai/examiner/reference_review.py).
-    # Off until `library_cli measure` shows it agrees with human reviews.
-    reference_reviewer_model: str = ""
-    reference_auto_review: bool = False
+    # Measured 2026-12-20 against 22 human decisions (`library_cli measure`):
+    # gpt-6.3-astra 22/22, claude-fable-5.2 21/22, gpt-6-luna 19-20/22. It runs once per
+    # new diagnosis (not per student), so the stronger model costs cents.
+    reference_reviewer_model: str = "openai/gpt-6.3-astra"
+    reference_auto_review: bool = True
     reference_auto_review_min_confidence: float = 0.9
 
     # Pediatric RAG knowledge base.

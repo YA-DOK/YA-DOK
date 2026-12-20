@@ -255,12 +255,12 @@ async def propose_for_case(body: ProposeIn, db: Db) -> dict[str, Any]:
     from app.ai.rag.db_search import KnowledgeSearchUnavailable
 
     try:
-        dk, added = await run_in_threadpool(run, db, body.case_code, use_llm=body.use_llm)
+        dk, added, review = await run_in_threadpool(run, db, body.case_code, use_llm=body.use_llm)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except KnowledgeSearchUnavailable as exc:
         raise HTTPException(503, f"Book search is not available: {exc}") from exc
-    return {"diagnosis_key": dk, "proposed": len(added)}
+    return {"diagnosis_key": dk, "proposed": len(added), "auto_review": review}
 
 
 @router.get("/chunks/{chunk_id}", response_model=ChunkOut)

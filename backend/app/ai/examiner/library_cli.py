@@ -78,7 +78,8 @@ def search_retriever() -> Any:
     return _SEARCH[1]
 
 
-def propose_for_case(db: Any, case_code: str, *, use_llm: bool = True) -> tuple[str, list[str]]:
+def propose_for_case(db: Any, case_code: str, *, use_llm: bool = True
+                     ) -> tuple[str, list[str], dict[str, Any] | None]:
     blueprint = published_blueprint(db, case_code)
     llm = selector_llm() if use_llm else None
     from app.core.config import settings
@@ -86,9 +87,15 @@ def propose_for_case(db: Any, case_code: str, *, use_llm: bool = True) -> tuple[
     drafts = lib.propose(blueprint, search_retriever(), llm=llm, model=getattr(llm, "model", ""))
     dk = lib.diagnosis_key(blueprint)
     added = lib.add_drafts(db, drafts, auto_approve_min_sources=settings.reference_auto_approve_min_sources)
-    if settings.reference_auto_review and added:
-        auto_review_case(db, case_code)
-    return dk, added
+    review = None
+    if settings.reference_auto_review:
+        # The suggestions are already saved: a reviewer failure only leaves them for a person.
+        try:
+            review = auto_review_case(db, case_code)
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            review = {"error": describe_error(exc)}
+    return dk, added, review
 
 
 def auto_review_case(db: Any, case_code: str) -> dict[str, int]:
@@ -150,10 +157,12 @@ def main(argv: list[str] | None = None) -> None:
             from app.ai.rag.db_search import KnowledgeSearchUnavailable
 
             try:
-                dk, added = propose_for_case(db, args.case_code, use_llm=not args.no_llm)
+                dk, added, review = propose_for_case(db, args.case_code, use_llm=not args.no_llm)
             except KnowledgeSearchUnavailable as exc:
                 sys.exit(f"Book search is not available: {exc}\nNothing was added. Try again when the connection is stable.")
             print(f"{dk}: {len(added)} proposed quotes added")
+            if review is not None:
+                print(f"AI reviewer: {review}")
         elif args.cmd == "list":
             from sqlalchemy import select
 

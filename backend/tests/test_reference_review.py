@@ -125,3 +125,47 @@ def test_measure_failure_names_http_status_and_message():
     )
     assert describe_error(plain) == "HTTP 404: no such model"
     assert describe_error(TimeoutError("read timed out")) == "TimeoutError: read timed out"
+
+
+def test_propose_keeps_suggestions_when_the_auto_review_fails(monkeypatch):
+    import httpx
+
+    from app.ai.examiner import library_cli
+    from app.core.config import settings
+
+    class FakeDb:
+        rolled_back = False
+
+        def rollback(self):
+            self.rolled_back = True
+
+    monkeypatch.setattr(settings, "reference_auto_review", True)
+    monkeypatch.setattr(library_cli, "published_blueprint", lambda db, code: BLUEPRINT)
+    monkeypatch.setattr(library_cli, "search_retriever", lambda: None)
+    monkeypatch.setattr(library_cli.lib, "propose", lambda *a, **k: ["draft"])
+    monkeypatch.setattr(library_cli.lib, "add_drafts", lambda db, drafts, **k: ["id-1"])
+
+    request = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    response = httpx.Response(402, request=request, json={"error": {"message": "More credits needed"}})
+
+    def failing_review(db, code):
+        raise httpx.HTTPStatusError("402", request=request, response=response)
+
+    monkeypatch.setattr(library_cli, "auto_review_case", failing_review)
+    db = FakeDb()
+    _, added, review = library_cli.propose_for_case(db, "CASE", use_llm=False)
+    assert added == ["id-1"]
+    assert review == {"error": "HTTP 402: More credits needed"}
+    assert db.rolled_back
+
+    monkeypatch.setattr(library_cli, "auto_review_case",
+                        lambda db, code: {"approved": 1, "rejected": 0, "left_for_a_person": 2})
+    assert library_cli.propose_for_case(FakeDb(), "CASE", use_llm=False)[2]["approved"] == 1
+
+
+def test_reviewer_defaults_to_the_measured_model():
+    from app.core.config import Settings
+
+    fields = Settings.model_fields
+    assert fields["reference_reviewer_model"].default == "openai/gpt-6.3-astra"
+    assert fields["reference_auto_review"].default is True

@@ -25,6 +25,7 @@ type Chunk = {
   previous_chunk_id: string | null; next_chunk_id: string | null;
 };
 type Notice = { text: string; error: boolean } | null;
+type AutoReview = { approved: number; rejected: number; left_for_a_person: number } | { error: string };
 
 const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
@@ -231,9 +232,14 @@ export function AdminReferences() {
   const pick = (body: { diagnosis_key: string; item_key: string; chunk_id: string; lines: string[]; replaces: string | null }) =>
     void act(async () => { await request("", "POST", { ...body, approve: true }); setPicker(null); }, t("اتحفظ المرجع الجديد واتوافق عليه.", "New quote saved and approved."));
   const propose = () => void act(async () => {
-    const r = await request<{ diagnosis_key: string; proposed: number }>("/propose", "POST", { case_code: caseCode.trim(), use_llm: useLlm });
+    const r = await request<{ diagnosis_key: string; proposed: number; auto_review: AutoReview | null }>("/propose", "POST", { case_code: caseCode.trim(), use_llm: useLlm });
     setSelected(r.diagnosis_key);
-    setNotice({ text: t(`اتعمل ${r.proposed} اقتراح جديد.`, `${r.proposed} new suggestion(s).`), error: false });
+    const ar = r.auto_review;
+    const reviewText = !ar ? "" : "error" in ar
+      ? t(` المراجعة الأوتوماتيك موقفة: ${ar.error}`, ` Automatic review failed: ${ar.error}`)
+      : t(` المراجعة الأوتوماتيك: ${ar.approved} اتوافق، ${ar.rejected} اترفض، ${ar.left_for_a_person} مستني رأيك.`,
+        ` Automatic review: ${ar.approved} approved, ${ar.rejected} rejected, ${ar.left_for_a_person} left for you.`);
+    setNotice({ text: t(`اتعمل ${r.proposed} اقتراح جديد.`, `${r.proposed} new suggestion(s).`) + reviewText, error: !!ar && "error" in ar });
   }, t("خلص الاقتراح.", "Suggestions ready."));
 
   const current = diagnoses.find(d => d.diagnosis_key === selected);

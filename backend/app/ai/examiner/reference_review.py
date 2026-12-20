@@ -16,8 +16,8 @@ Two uses:
   book lines either way (checked when stored), so the reviewer only judges
   relevance.  A person can reopen any automatic decision on the review page.
 
-Settings: REFERENCE_REVIEWER_MODEL (empty = EVALUATOR_JUDGE_MODEL),
-REFERENCE_AUTO_REVIEW (off), REFERENCE_AUTO_REVIEW_MIN_CONFIDENCE (0.9).
+Settings: REFERENCE_REVIEWER_MODEL (openai/gpt-6.3-astra; empty = EVALUATOR_JUDGE_MODEL),
+REFERENCE_AUTO_REVIEW (on), REFERENCE_AUTO_REVIEW_MIN_CONFIDENCE (0.9).
 """
 from __future__ import annotations
 
