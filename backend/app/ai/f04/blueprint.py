@@ -121,6 +121,15 @@ def project_history(blueprint: dict[str, Any]) -> HistoryProjection:
             "id": "demographic_sex__0", "category": "demographic",
             "fact": f"The patient's biological sex in the case is {sex.lower()}.",
         })
+    # The synthetic display name is public case data the student may ask about in a
+    # compound question ("her name and what is wrong?"). Without a citable fact the
+    # verifier must reject the whole answer, so expose it like age and sex.
+    display_name = _bounded(patient.get("display_name"), 80)
+    if display_name:
+        demographic_facts.append({
+            "id": "demographic_name__0", "category": "demographic",
+            "fact": f"The patient's name is {display_name}.",
+        })
     # An authored history item must not be able to collide with reserved facts.
     if any(f["id"] in seen_ids for f in demographic_facts):
         raise failure(409, "INVALID_BLUEPRINT", "Reserved demographic fact ID collision.")

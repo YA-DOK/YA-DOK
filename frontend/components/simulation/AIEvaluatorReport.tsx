@@ -65,12 +65,12 @@ const STATUS_META: Record<
 
 const PRIORITY_META: Record<
   EvaluatedAction["priority_level"],
-  { label: string; bg: string; color: string }
+  { label: string; labelAr: string; bg: string; color: string }
 > = {
-  critical: { label: "CRITICAL", bg: "rgba(190, 48, 44, 0.45)", color: "#ffd4cf" },
-  high: { label: "HIGH", bg: "rgba(184, 115, 32, 0.40)", color: "#ffe4b5" },
-  medium: { label: "MEDIUM", bg: "rgba(44, 118, 104, 0.40)", color: "#bdf2df" },
-  low: { label: "LOW", bg: "rgba(80, 98, 92, 0.38)", color: "#d5e4dc" },
+  critical: { label: "CRITICAL", labelAr: "حرجة", bg: "rgba(190, 48, 44, 0.45)", color: "#ffd4cf" },
+  high: { label: "HIGH", labelAr: "عالية", bg: "rgba(184, 115, 32, 0.40)", color: "#ffe4b5" },
+  medium: { label: "MEDIUM", labelAr: "متوسطة", bg: "rgba(44, 118, 104, 0.40)", color: "#bdf2df" },
+  low: { label: "LOW", labelAr: "منخفضة", bg: "rgba(80, 98, 92, 0.38)", color: "#d5e4dc" },
 };
 
 function StatusIcon({ status }: { status: EvaluatedAction["evaluation_status"] }) {
@@ -80,7 +80,8 @@ function StatusIcon({ status }: { status: EvaluatedAction["evaluation_status"] }
   return <MinusCircle size={15} color="#d6cab8" />;
 }
 
-function ReferenceCard({ reference }: { reference: EvidenceReference }) {
+function ReferenceCard({ reference, ar = false }: { reference: EvidenceReference; ar?: boolean }) {
+  const t = (en: string, arText: string) => (ar ? arText : en);
   const isGuideline = reference.source_type === "guideline";
   return (
     <div
@@ -108,24 +109,25 @@ function ReferenceCard({ reference }: { reference: EvidenceReference }) {
           }}
         >
           {isGuideline ? <FileText size={11} /> : <BookOpen size={11} />}
-          {isGuideline ? "Clinical Guideline" : "Pediatric Textbook"}
+          {isGuideline ? t("Clinical Guideline", "دليل إكلينيكي") : t("Pediatric Textbook", "كتاب أطفال")}
         </span>
         <strong style={{ color: "#f2f7f2" }}>{reference.source_title}</strong>
         {reference.edition && <span style={{ color: "#b7cec2" }}>({reference.edition})</span>}
       </div>
       <div style={{ color: "#cde0d4", fontSize: 11, marginBottom: 5 }}>
         <span>
-          <strong>Chapter / Section:</strong>{" "}
+          <strong>{t("Chapter / Section:", "الفصل / القسم:")}</strong>{" "}
           {reference.chapter
             ? `${reference.chapter}${reference.section ? ` — ${reference.section}` : ""}`
             : reference.section || "Section unavailable"}
         </span>
         {" · "}
         <span>
-          <strong>Page:</strong> {reference.page_label || "page unavailable"}
+          <strong>{t("Page:", "الصفحة:")}</strong> <span dir="ltr">{reference.page_label || "page unavailable"}</span>
         </span>
       </div>
       <blockquote
+        dir="ltr"
         style={{
           margin: 0,
           paddingLeft: 9,
@@ -148,29 +150,81 @@ function ReferenceCard({ reference }: { reference: EvidenceReference }) {
  * chronological action-by-action audit (priority, status, timing, explanation,
  * verified textbook/guideline citations), and missed essential actions.
  */
+const AI_RETRIES = 2;
+const AI_RETRY_DELAY_MS = 4000;
+
 export default function AIEvaluatorReport({ sessionId, language = "en" }: Props) {
-  const [report, setReport] = useState<SimulationEvaluationReport | null>(null);
-  const [error, setError] = useState("");
+  // Everything loaded is tagged with the session+language it belongs to, so a
+  // language switch shows the loading state without resetting state in the effect.
+  const key = `${sessionId}:${language}`;
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    report: SimulationEvaluationReport | null;
+    error: string;
+    aiNote: string;
+  }>({ key: "", report: null, error: "", aiNote: "" });
   const [activeFilter, setActiveFilter] = useState<string>("all");
+  const current = loaded.key === key ? loaded : { key, report: null, error: "", aiNote: "" };
+  const { report, error, aiNote } = current;
 
   useEffect(() => {
     let cancelled = false;
-    setReport(null);
-    setError("");
-    void f03Live
-      .evaluation(sessionId)
-      .then((res) => {
-        if (!cancelled) setReport(res);
-      })
-      .catch((reason: unknown) => {
-        if (!cancelled) {
-          setError(reason instanceof Error ? reason.message : "AI Evaluation unavailable.");
+    // 1) The rules report comes back in about a second; show it at once.
+    // 2) When an AI judge layer follows, ask again and swap it in.
+    void (async () => {
+      let quick: SimulationEvaluationReport | null = null;
+      try {
+        quick = await f03Live.evaluation(sessionId, false, language, false);
+        if (cancelled) return;
+        setLoaded({ key, report: quick, error: "", aiNote: "" });
+        if (!quick.ai_review_pending) return;
+        let full = await f03Live.evaluation(sessionId, false, language, true);
+        // The AI reviewer sometimes gives no usable answer: try again a few
+        // times before showing the rules-only grade as provisional.
+        for (let attempt = 1; full.ai_review_failed && attempt <= AI_RETRIES && !cancelled; attempt += 1) {
+          setLoaded({ key, report: quick, error: "", aiNote: "" });
+          await new Promise((done) => setTimeout(done, AI_RETRY_DELAY_MS));
+          if (cancelled) return;
+          full = await f03Live.evaluation(sessionId, false, language, true);
         }
-      });
+        if (cancelled) return;
+        if (full.ai_review_failed) {
+          setLoaded({
+            key,
+            report: { ...full, ai_review_pending: false },
+            error: "",
+            aiNote: language === "ar"
+              ? "تقييم مبدئي بالقواعد فقط: المُقيِّم الذكي مش متاح دلوقتي. افتح التقرير تاني بعد شوية للتقييم الكامل."
+              : "Provisional, rules-only grade: the AI reviewer is not available right now. Open the report again later for the full evaluation.",
+          });
+          return;
+        }
+        setLoaded({ key, report: full, error: "", aiNote: "" });
+      } catch (reason: unknown) {
+        if (cancelled) return;
+        if (quick) {
+          setLoaded({
+            key,
+            report: { ...quick, ai_review_pending: false },
+            error: "",
+            aiNote: language === "ar"
+              ? "تعذّر الوصول للمُقيِّم الذكي؛ هذا هو التقييم بالقواعد فقط."
+              : "The AI reviewer could not be reached; this is the rules-based evaluation.",
+          });
+        } else {
+          setLoaded({
+            key,
+            report: null,
+            error: reason instanceof Error ? reason.message : "AI Evaluation unavailable.",
+            aiNote: "",
+          });
+        }
+      }
+    })();
     return () => {
       cancelled = true;
     };
-  }, [sessionId]);
+  }, [sessionId, language, key]);
 
   const tr = (en: string, ar: string) => (language === "ar" ? ar : en);
 
@@ -219,17 +273,26 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
   }
 
   const diagMeta = STATUS_META[report.diagnosis_evaluation.evaluation_status];
+  const isArabic = language === "ar";
+  const domains = (report.domain_scores ?? []).filter((d) => d.applicable);
+  // Quick rules-only report while the AI judge runs: its grade is provisional.
+  const scorePending = Boolean(report.ai_review_pending);
+  const criticalErrors = report.critical_errors ?? [];
+  const reviewFlags = report.review_flags ?? [];
+  const activeDomain = domains.find((d) => d.domain === activeFilter);
   const filteredActions =
-    activeFilter === "all"
+    activeFilter === "all" || !activeDomain
       ? report.evaluated_actions
-      : report.evaluated_actions.filter((a) => a.action_category === activeFilter);
+      : report.evaluated_actions.filter((a) => (activeDomain.categories ?? []).includes(a.action_category));
 
   return (
     <section
       aria-label="AI Clinical Evaluation Report"
+      dir={isArabic ? "rtl" : "ltr"}
+      lang={language}
       style={{
         marginTop: 16,
-        textAlign: "left",
+        textAlign: isArabic ? "right" : "left",
         background: "rgba(15, 40, 34, 0.92)",
         border: "1px solid rgba(140, 191, 169, 0.36)",
         borderRadius: 16,
@@ -255,11 +318,15 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
             {tr("EVIDENCE-BASED PERFORMANCE DEBRIEF", "تقرير الأداء الإكلينيكي المبني على الأدلة")}
           </small>
           <h3 style={{ margin: "4px 0 3px", fontSize: 18 }}>
-            {report.clinical_competency_band}
+            {scorePending ? tr("Grading in progress…", "جارٍ حساب التقييم…") : report.clinical_competency_band}
           </h3>
-          <p style={{ margin: 0, fontSize: 12, color: "#cde0d4", maxWidth: 560 }}>
-            {report.summary_feedback}
-          </p>
+          {/* The quick rules-only numbers change when the AI review lands, so no
+              grade is shown until then (only what was done, below). */}
+          {!scorePending && (
+            <p style={{ margin: 0, fontSize: 12, color: "#cde0d4", maxWidth: 560 }}>
+              {report.summary_feedback}
+            </p>
+          )}
         </div>
         <div
           style={{
@@ -272,57 +339,180 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
           }}
         >
           <div style={{ fontSize: 24, fontWeight: 800, color: "#9ef5d2" }}>
-            {report.overall_score_percent.toFixed(0)}%
+            {scorePending ? "…" : `${report.overall_score_percent.toFixed(0)}%`}
           </div>
           <small style={{ fontSize: 10.5, color: "#cde0d4" }}>
             {tr("Clinical Score", "الدرجة الإكلينيكية")}
           </small>
+          {!scorePending && report.passed != null && (
+            <div
+              style={{
+                marginTop: 6,
+                padding: "2px 8px",
+                borderRadius: 999,
+                fontSize: 10.5,
+                fontWeight: 800,
+                background: report.passed ? "rgba(118,226,185,0.22)" : "rgba(255,120,110,0.22)",
+                color: report.passed ? "#9ef5d2" : "#ffb4ac",
+              }}
+            >
+              {report.passed ? tr("PASS", "ناجح") : tr("NOT PASSED", "غير ناجح")}
+              {report.pass_mark_percent != null ? ` · ${tr("pass mark", "درجة النجاح")} ${report.pass_mark_percent.toFixed(0)}%` : ""}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Category Breakdown */}
-      {report.category_breakdown.length > 0 && (
+      {/* Critical safety errors: fail the attempt whatever the score */}
+      {criticalErrors.length > 0 && (
         <div
+          role="alert"
           style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))",
-            gap: 9,
             marginTop: 14,
+            padding: 12,
+            borderRadius: 12,
+            background: "rgba(140, 30, 25, 0.35)",
+            border: "1px solid rgba(255, 120, 110, 0.6)",
           }}
         >
-          {report.category_breakdown.map((cat) => (
-            <button
-              key={cat.category}
-              type="button"
-              onClick={() =>
-                setActiveFilter((prev) => (prev === cat.category ? "all" : cat.category))
-              }
-              style={{
-                textAlign: "left",
-                padding: "9px 11px",
-                borderRadius: 11,
-                background:
-                  activeFilter === cat.category
-                    ? "rgba(64, 148, 120, 0.38)"
-                    : "rgba(255, 255, 255, 0.05)",
-                border:
-                  activeFilter === cat.category
-                    ? "1px solid rgba(145, 234, 209, 0.65)"
-                    : "1px solid rgba(255, 255, 255, 0.12)",
-                color: "inherit",
-              }}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: 11.5 }}>
-                <span>{cat.label}</span>
-                <span style={{ color: "#91ead1" }}>{cat.score_percent.toFixed(0)}%</span>
-              </div>
-              <div style={{ fontSize: 10.5, color: "#bfd4c8", marginTop: 4 }}>
-                ✓ {cat.approved_count} · ~ {cat.partially_approved_count} · ✕{" "}
-                {cat.not_approved_count + cat.unnecessary_count}
-                {cat.missed_essential_count > 0 ? ` · Missed: ${cat.missed_essential_count}` : ""}
-              </div>
-            </button>
-          ))}
+          <strong style={{ color: "#ffb4ac", fontSize: 12.5 }}>
+            {tr("Critical safety errors (the attempt fails)", "أخطاء حرجة تمس سلامة المريض (المحاولة غير ناجحة)")}
+          </strong>
+          <ul style={{ margin: "6px 0 0", paddingInlineStart: 18, fontSize: 11.5, color: "#ffe1dc" }}>
+            {criticalErrors.map((c) => (
+              <li key={c.code + c.message} style={{ marginBottom: 3 }}>
+                {c.message}
+                {c.evidence ? <em style={{ color: "#ffc9c2" }}> — “{c.evidence}”</em> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Case content a clinician should check before the grade is trusted */}
+      {reviewFlags.length > 0 && (
+        <div
+          style={{
+            marginTop: 10,
+            padding: 10,
+            borderRadius: 12,
+            background: "rgba(245, 200, 115, 0.1)",
+            border: "1px dashed rgba(245, 200, 115, 0.55)",
+            fontSize: 11.5,
+            color: "#ffe9bd",
+          }}
+        >
+          <strong>{tr("Needs doctor review", "يحتاج مراجعة طبيب")}: </strong>
+          {reviewFlags.map((f) => f.message).join(" ")}
+        </div>
+      )}
+
+      {(report.ai_review_pending || aiNote) && (
+        <p
+          role="status"
+          style={{ margin: "10px 0 0", fontSize: 11.5, color: "#cde0d4", fontStyle: "italic" }}
+        >
+          {report.ai_review_pending
+            ? tr(
+                "The AI reviewer is checking your answers; the report updates in a few seconds…",
+                "المُقيِّم الذكي يراجع إجاباتك؛ سيتحدّث التقرير خلال ثوانٍ…"
+              )
+            : aiNote}
+        </p>
+      )}
+
+      {report.knowledge_search === "keyword" && !report.ai_review_pending && (
+        <p role="note" style={{ margin: "6px 0 0", fontSize: 11, color: "#bfd4c8" }}>
+          {tr(
+            "References were matched by keywords only this time (the knowledge base search was unavailable); they improve automatically when it is back.",
+            "المراجع اتطابقت بالكلمات فقط هذه المرة (البحث في قاعدة المعرفة لم يكن متاحًا)؛ وستتحسّن تلقائيًا عند عودته."
+          )}
+        </p>
+      )}
+
+      {/* Approved evaluation matrix: weighted domains with evidence per item */}
+      {domains.length > 0 && (
+        <div style={{ marginTop: 14 }}>
+          <strong style={{ fontSize: 13 }}>
+            {tr("Evaluation matrix", "مصفوفة التقييم")}
+            {report.scoring_method === "rules+judge" ? (
+              <small style={{ fontWeight: 400, color: "#bfd4c8" }}>
+                {" "}· {tr("rules + AI judge (quotes verified)", "قواعد + مُقيِّم ذكي (الاقتباسات متحقق منها)")}
+              </small>
+            ) : null}
+          </strong>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+              gap: 9,
+              marginTop: 8,
+            }}
+          >
+            {domains.map((d) => {
+              const filterable = (d.categories ?? []).length > 0;
+              const selected = activeFilter === d.domain;
+              const hasEssentials = d.essential_total != null && d.essential_done != null;
+              return (
+                <div
+                  key={d.domain}
+                  style={{
+                    padding: "9px 11px",
+                    borderRadius: 11,
+                    background: selected ? "rgba(64, 148, 120, 0.38)" : "rgba(255, 255, 255, 0.05)",
+                    border: selected
+                      ? "1px solid rgba(145, 234, 209, 0.65)"
+                      : "1px solid rgba(255, 255, 255, 0.12)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    disabled={!filterable}
+                    onClick={() => setActiveFilter((prev) => (prev === d.domain ? "all" : d.domain))}
+                    title={filterable ? tr("Show this domain's actions below", "اعرض إجراءات هذا الجزء بالأسفل") : undefined}
+                    style={{
+                      all: "unset",
+                      display: "block",
+                      width: "100%",
+                      cursor: filterable ? "pointer" : "default",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: 11.5 }}>
+                      <span>{d.label}</span>
+                      <span style={{ color: "#91ead1" }}>{scorePending ? "…" : `${d.score_percent.toFixed(0)}%`}</span>
+                    </div>
+                    <div style={{ fontSize: 10.5, color: "#bfd4c8", marginTop: 3 }}>
+                      {tr("Weight", "الوزن")} {d.weight.toFixed(0)}%
+                      {hasEssentials
+                        ? ` · ${tr("Essential items", "البنود الأساسية")} ${d.essential_done} / ${d.essential_total}`
+                        : ""}
+                    </div>
+                  </button>
+                  {d.items.length > 0 ? (
+                    <ul style={{ margin: "6px 0 0", paddingInlineStart: 16, fontSize: 10.8, color: "#dcebe2" }}>
+                      {d.items.map((i) => (
+                        <li key={i.item_id} style={{ marginBottom: 3, listStyle: "none" }}>
+                          <span
+                            style={{ color: i.partial ? "#ffd98a" : i.done ? "#9ef5d2" : "#ffb4ac" }}
+                            title={i.partial ? tr("Partly done", "مُنجز جزئيًا") : undefined}
+                          >
+                            {i.partial ? "◐" : i.done ? "✓" : "✕"}
+                          </span>{" "}
+                          {i.label || i.item_id.replace(/_/g, " ")}
+                          {i.evidence && i.evidence !== i.label ? (
+                            <div dir="auto" style={{ color: "#bfd4c8", fontStyle: "italic" }}>
+                              {/* "(whole conversation)" is a note, not a quote */}
+                              {i.evidence.startsWith("(") ? i.evidence : `“${i.evidence}”`}
+                            </div>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -339,7 +529,7 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
         <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8 }}>
           <strong>
             {tr("Final Diagnosis Evaluation", "تقييم التشخيص النهائي")}:{" "}
-            <span style={{ color: diagMeta.text }}>{diagMeta.label}</span>
+            <span style={{ color: diagMeta.text }}>{language === "ar" ? diagMeta.labelAr : diagMeta.label}</span>
           </strong>
           <span
             style={{
@@ -351,13 +541,13 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
               color: PRIORITY_META.critical.color,
             }}
           >
-            PRIORITY: CRITICAL
+            {tr("PRIORITY: CRITICAL", "الأولوية: حرجة")}
           </span>
         </div>
         <div style={{ marginTop: 6, fontSize: 12 }}>
           <span>
             <strong>{tr("Submitted:", "تشخيصك:")}</strong>{" "}
-            {report.diagnosis_evaluation.submitted_diagnosis || "Not submitted"}
+            {report.diagnosis_evaluation.submitted_diagnosis || tr("Not submitted", "لم يُكتب")}
           </span>
           {report.diagnosis_evaluation.expected_diagnosis && (
             <>
@@ -387,7 +577,7 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
           {report.strengths.length > 0 && (
             <div style={{ padding: 11, borderRadius: 11, background: "rgba(255,255,255,0.04)", border: "1px solid rgba(118,226,185,0.25)" }}>
               <strong style={{ color: "#9ef5d2", fontSize: 12 }}>{tr("Clinical Strengths", "نقاط القوة")}</strong>
-              <ul style={{ margin: "6px 0 0", paddingLeft: 18, color: "#dcebe2", fontSize: 11.5 }}>
+              <ul style={{ margin: "6px 0 0", paddingInlineStart: 18, color: "#dcebe2", fontSize: 11.5 }}>
                 {report.strengths.map((s, i) => <li key={i} style={{ marginBottom: 3 }}>{s}</li>)}
               </ul>
             </div>
@@ -395,7 +585,7 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
           {report.areas_for_improvement.length > 0 && (
             <div style={{ padding: 11, borderRadius: 11, background: "rgba(255,255,255,0.04)", border: "1px solid rgba(245,200,115,0.28)" }}>
               <strong style={{ color: "#ffe3a3", fontSize: 12 }}>{tr("Areas for Improvement", "نقاط التحسين")}</strong>
-              <ul style={{ margin: "6px 0 0", paddingLeft: 18, color: "#dcebe2", fontSize: 11.5 }}>
+              <ul style={{ margin: "6px 0 0", paddingInlineStart: 18, color: "#dcebe2", fontSize: 11.5 }}>
                 {report.areas_for_improvement.map((s, i) => <li key={i} style={{ marginBottom: 3 }}>{s}</li>)}
               </ul>
             </div>
@@ -456,7 +646,7 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                       color: pr.color,
                     }}
                   >
-                    {pr.label} PRIORITY
+                    {language === "ar" ? `الأولوية: ${pr.labelAr}` : `${pr.label} PRIORITY`}
                   </span>
                   <span
                     style={{
@@ -480,12 +670,12 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                 <div style={{ marginTop: 5, fontSize: 11, color: "#b7cec2" }}>
                   <span>{act.clinical_context}</span>
                   {" · "}
-                  <span><strong>Expected:</strong> {act.expected_status}</span>
+                  <span><strong>{tr("Expected:", "المتوقع:")}</strong> {act.expected_status}</span>
                 </div>
 
                 {!act.timing_appropriate && act.timing_note && (
                   <p style={{ margin: "6px 0 0", color: "#ffd996", fontSize: 11.5 }}>
-                    ⚠ <strong>Timing / Sequence:</strong> {act.timing_note}
+                    ⚠ <strong>{tr("Timing / Sequence:", "التوقيت / الترتيب:")}</strong> {act.timing_note}
                   </p>
                 )}
 
@@ -493,17 +683,17 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                   {act.explanation}
                 </p>
                 <p style={{ margin: 0, fontSize: 11, color: "#c2d8cc" }}>
-                  <strong>Clinical Importance:</strong> {act.clinical_importance}
+                  <strong>{tr("Clinical Importance:", "الأهمية الإكلينيكية:")}</strong> {act.clinical_importance}
                 </p>
 
                 {act.related_findings && (
                   <p style={{ margin: "4px 0 0", fontSize: 11, color: "#9ee5ca" }}>
-                    <strong>Recorded Result / Response:</strong> {act.related_findings}
+                    <strong>{tr("Recorded Result / Response:", "النتيجة / الرد المسجل:")}</strong> {act.related_findings}
                   </p>
                 )}
 
-                {act.references.map((ref) => (
-                  <ReferenceCard key={`${act.action_id}-${ref.chunk_id}`} reference={ref} />
+                {act.references.map((ref, i) => (
+                  <ReferenceCard key={`${act.action_id}-${ref.chunk_id}-${i}`} reference={ref} ar={language === "ar"} />
                 ))}
               </article>
             );
@@ -531,7 +721,12 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                   }}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
-                    <strong>{m.action_name}</strong>
+                    <strong>
+                      {m.volunteered && (
+                        <span style={{ color: "#ffd98a" }} title={tr("Mentioned by the caregiver", "ذكرته الأم/المرافق")}>◐ </span>
+                      )}
+                      {m.action_name}
+                    </strong>
                     <span
                       style={{
                         padding: "2px 8px",
@@ -542,14 +737,14 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                         color: pr.color,
                       }}
                     >
-                      {pr.label} PRIORITY
+                      {language === "ar" ? `الأولوية: ${pr.labelAr}` : `${pr.label} PRIORITY`}
                     </span>
                   </div>
                   <p style={{ margin: "5px 0 0", fontSize: 11.5, color: "#f0dfd9" }}>
                     {m.clinical_rationale}
                   </p>
-                  {m.references.slice(0, 1).map((ref) => (
-                    <ReferenceCard key={`${m.item_id}-${ref.chunk_id}`} reference={ref} />
+                  {m.references.slice(0, 1).map((ref, i) => (
+                    <ReferenceCard key={`${m.item_id}-${ref.chunk_id}-${i}`} reference={ref} ar={language === "ar"} />
                   ))}
                 </div>
               );

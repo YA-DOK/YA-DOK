@@ -252,7 +252,8 @@ async def test_clinical_action_guard_speaks_without_gender_assumption(respondent
     ("السلام عليكم", "وعليكم السلام، أهلاً يا دكتور."),
     ("مساء الخير", "مساء النور يا دكتور."),
     ("شكراً", "العفو يا دكتور."),
-    ("Hello", "أهلاً يا دكتور، اتفضل."),
+    # The respondent answers in the student's language (decision 2026-12-18).
+    ("Hello", "Hello, doctor."),
 ])
 @pytest.mark.asyncio
 async def test_general_courtesy_is_persisted_without_an_llm_call(text, expected):

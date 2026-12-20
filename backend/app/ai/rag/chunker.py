@@ -22,15 +22,15 @@ MAX_CHARS = 900
 MIN_CHARS = 120
 
 _SECTION_PATTERNS = (
-    ("History taking", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?history\s+taking\b", re.I)),
+    ("History taking", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?history\s+taking\b", re.IGNORECASE)),
     ("Physical examination", re.compile(
-        r"^\W*(?:[IVX0-9]+[.,)]\s*)?(?:general\s+|local\s+|clinical\s+|physical\s+)?examination\b", re.I)),
-    ("Investigations", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?investigations?\b", re.I)),
-    ("Differential diagnosis", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?differential\s+diagnosis\b", re.I)),
-    ("Diagnosis", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?(?:diagnosis|criteria)\b", re.I)),
-    ("Complications", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?complications?\b", re.I)),
+        r"^\W*(?:[IVX0-9]+[.,)]\s*)?(?:general\s+|local\s+|clinical\s+|physical\s+)?examination\b", re.IGNORECASE)),
+    ("Investigations", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?investigations?\b", re.IGNORECASE)),
+    ("Differential diagnosis", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?differential\s+diagnosis\b", re.IGNORECASE)),
+    ("Diagnosis", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?(?:diagnosis|criteria)\b", re.IGNORECASE)),
+    ("Complications", re.compile(r"^\W*(?:[IVX0-9]+[.,)]\s*)?complications?\b", re.IGNORECASE)),
     ("Treatment and management", re.compile(
-        r"^\W*(?:[IVX0-9]+[.,)]\s*)?(?:treatment|management|prophylaxis|prevention)\b", re.I)),
+        r"^\W*(?:[IVX0-9]+[.,)]\s*)?(?:treatment|management|prophylaxis|prevention)\b", re.IGNORECASE)),
 )
 
 
@@ -58,6 +58,13 @@ def detect_section(line: str) -> str | None:
     return None
 
 
+_NUMBERED = re.compile(r"^(?:\d+|A\d+)(?:\.\d+)+\s")
+
+
+def _heading_key(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
 def _chapter_for_page(page: int, chapters: list[dict[str, Any]]) -> tuple[str | None, int | None]:
     chosen: tuple[str | None, int | None] = (None, None)
     for chapter in sorted(chapters, key=lambda c: c["start_page"]):
@@ -69,7 +76,7 @@ def _chapter_for_page(page: int, chapters: list[dict[str, Any]]) -> tuple[str | 
 def _normalize_pages(data: dict[str, Any]) -> list[dict[str, Any]]:
     pages = data.get("pages")
     if not isinstance(pages, list):
-        raise ValueError("Source JSON must contain a 'pages' list.")
+        raise ValueError("Source JSON must contain a 'pages' list.")  # noqa: TRY004 - callers catch ValueError
     result = []
     for entry in pages:
         if not isinstance(entry, dict) or not isinstance(entry.get("page"), int):
@@ -129,15 +136,26 @@ def chunk_pages(
         buffer.clear()
         buffer_pages.clear()
 
+    # Numbered section titles ("4.2.1 Severe pneumonia") are also found as
+    # heading lines in the text, so a section that starts mid-page starts at its
+    # heading, not at the top of the page.
+    headings = {_heading_key(c["title"]): c["title"] for c in chapter_table if _NUMBERED.match(c["title"])}
     for page in _normalize_pages(data):
+        lines = clean_ocr_text(page["text"]).split("\n")
         chapter, _ = _chapter_for_page(page["page"], chapter_table)
-        if chapter != state["chapter"]:
+        found_here = {headings[k] for k in map(_heading_key, lines) if k in headings}
+        if chapter != state["chapter"] and chapter not in found_here:
             flush()
             state["chapter"] = chapter
             state["section"] = None
-        for line in clean_ocr_text(page["text"]).split("\n"):
+        for line in lines:
             if not line.strip():
                 continue
+            heading = headings.get(_heading_key(line))
+            if heading and heading != state["chapter"]:
+                flush()
+                state["chapter"] = heading
+                state["section"] = None
             section = detect_section(line)
             if section and section != state["section"]:
                 flush()

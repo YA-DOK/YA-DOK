@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.ai.examiner.reference_automation import references_for_published_case
 from app.api.routes.cases import require_admin
 from app.core.database import get_db
 from app.services.case_lifecycle import (
@@ -65,10 +66,14 @@ def publish(
     case_code: str,
     version_number: int,
     db: Annotated[Session, Depends(get_db)],
+    background: BackgroundTasks,
 ):
     if version_number < 1:
         raise HTTPException(status_code=422, detail="version_number must be >= 1")
-    return _apply(db, lambda: publish_case_version(db, case_code, version_number))
+    result = _apply(db, lambda: publish_case_version(db, case_code, version_number))
+    # After the commit: find and review references for items that have none.
+    background.add_task(references_for_published_case, case_code)
+    return result
 
 
 @router.post("/{case_code}/archive", response_model=CaseLifecycleResponse)

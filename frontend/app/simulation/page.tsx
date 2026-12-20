@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import AIEvaluatorReport from "@/components/simulation/AIEvaluatorReport";
+import { readUiLanguage } from "@/lib/ui-language";
 import { createClient } from "@/lib/supabase/client";
 
 type Phase =
@@ -124,6 +125,14 @@ function getResponseText(data: unknown): string {
 }
 
 export default function SimulationPage() {
+  // The report follows the app's UI language (see lib/ui-language).
+  const [reportLanguage, setReportLanguage] = useState<"en" | "ar" | null>(null);
+  useEffect(() => {
+    const read = () => setReportLanguage(readUiLanguage());
+    read();
+    window.addEventListener("storage", read);
+    return () => window.removeEventListener("storage", read);
+  }, []);
   const [publishedCases, setPublishedCases] = useState<PublishedCase[]>([]);
   const [selectedCaseCode, setSelectedCaseCode] = useState("");
   const [restoring, setRestoring] = useState(true);
@@ -1038,8 +1047,8 @@ export default function SimulationPage() {
               </div>
             </div>
 
-            {isCompleted && session && (
-              <AIEvaluatorReport sessionId={session.session_id} language="en" />
+            {isCompleted && session && reportLanguage && (
+              <AIEvaluatorReport sessionId={session.session_id} language={reportLanguage} />
             )}
           </>
         )}

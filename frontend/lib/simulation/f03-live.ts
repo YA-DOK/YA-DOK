@@ -188,9 +188,17 @@ export const f03Live = {
       requestId
     );
   },
-  evaluation(sessionId: string, refresh = false) {
+  /** `lang` follows the UI language: "ar" returns the report in Arabic. */
+  /**
+   * judge=false returns the rules-only report at once (ai_review_pending=true
+   * when an AI judge layer will follow); ask again with judge=true for it.
+   */
+  evaluation(sessionId: string, refresh = false, lang: "en" | "ar" = "en", judge = true) {
+    const params = new URLSearchParams({ lang });
+    if (refresh) params.set("refresh", "true");
+    if (!judge) params.set("judge", "false");
     return request<SimulationEvaluationReport>(
-      `/sessions/${sessionId}/evaluation${refresh ? "?refresh=true" : ""}`
+      `/sessions/${sessionId}/evaluation?${params.toString()}`
     );
   },
 };
@@ -238,6 +246,10 @@ export type EvaluatedAction = {
   explanation: string;
   clinical_importance: string;
   references: EvidenceReference[];
+  /** Exact share of the credit (0..1) when graded finer than the status. */
+  credit_share?: number | null;
+  /** The case item it answers (e.g. "oxygen_saturation"). */
+  item_id?: string | null;
 };
 
 export type MissedExpectedAction = {
@@ -247,6 +259,8 @@ export type MissedExpectedAction = {
   priority_level: "critical" | "high" | "medium" | "low";
   clinical_rationale: string;
   references: EvidenceReference[];
+  /** The caregiver told it without being asked (half credit, details not explored). */
+  volunteered?: boolean;
 };
 
 export type CategoryBreakdown = {
@@ -258,8 +272,45 @@ export type CategoryBreakdown = {
   not_approved_count: number;
   unnecessary_count: number;
   missed_essential_count: number;
+  /** Essential blueprint items covered / required (same numbers as the summary). */
+  essential_done?: number | null;
+  essential_total?: number | null;
   score_percent: number;
 };
+
+export type EvaluationDomain =
+  | "communication"
+  | "history"
+  | "examination"
+  | "investigations"
+  | "diagnosis"
+  | "management";
+
+export type DomainItem = {
+  item_id: string;
+  label: string;
+  done: boolean;
+  /** Done only in part (e.g. a plan covering some expected steps). */
+  partial?: boolean;
+  /** The student's own words (or log entry) that show the item; empty when missed. */
+  evidence: string;
+  method: "deterministic" | "judge";
+};
+
+export type DomainScore = {
+  domain: EvaluationDomain;
+  label: string;
+  weight: number;
+  score_percent: number;
+  applicable: boolean;
+  items: DomainItem[];
+  categories?: string[];
+  essential_done?: number | null;
+  essential_total?: number | null;
+};
+
+export type CriticalError = { code: string; message: string; evidence: string };
+export type ReviewFlag = { code: string; message: string };
 
 export type SimulationEvaluationReport = {
   evaluation_id: string;
@@ -284,4 +335,18 @@ export type SimulationEvaluationReport = {
   evaluated_actions: EvaluatedAction[];
   missed_critical_and_high_actions: MissedExpectedAction[];
   rag_sources_used: string[];
+  evaluator_version?: string;
+  /** Approved matrix: overall_score_percent is the weighted sum of these domains. */
+  domain_scores?: DomainScore[];
+  critical_errors?: CriticalError[];
+  passed?: boolean | null;
+  pass_mark_percent?: number | null;
+  review_flags?: ReviewFlag[];
+  scoring_method?: string;
+  language?: "en" | "ar";
+  ai_review_pending?: boolean;
+  /** The AI reviewer gave no usable answer this time; ask again later. */
+  ai_review_failed?: boolean;
+  /** "hybrid" (keywords + meaning) or "keyword" (semantic search was unavailable). */
+  knowledge_search?: "hybrid" | "keyword" | "";
 };

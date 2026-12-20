@@ -1,0 +1,203 @@
+{
+ "_note": "Second local run on 2026-12-18 (synthetic SYN-PED-RESP-001, after the Phase 1 patch): mixed AR/EN history, all exams, correct diagnosis, no plan. Blueprint is identical to syn_ped_resp_001_arabic_session.json.",
+ "diagnosis": "pneumonia",
+ "treatment_plan": "",
+ "events": [
+  {
+   "type": "session_created",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:20:26+00:00",
+   "details": {
+    "initial_phase": "introduction"
+   }
+  },
+  {
+   "type": "patient_question",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:21:22+00:00",
+   "details": {
+    "question": "What brings you here today?"
+   }
+  },
+  {
+   "type": "patient_response",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:21:22+00:00",
+   "details": {
+    "intent": "history_question",
+    "answerability": "answered",
+    "fact_ids": [
+     "chief_complaint__0",
+     "chief_complaint__1"
+    ],
+    "response": "She's had a fever and cough for three days, and her breathing became faster last night."
+   }
+  },
+  {
+   "type": "patient_question",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:21:53+00:00",
+   "details": {
+    "question": "مريضتك اسمها إيه وبتشتكي من إيه؟"
+   }
+  },
+  {
+   "type": "patient_response",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:21:53+00:00",
+   "details": {
+    "intent": "history_question",
+    "answerability": "answered",
+    "fact_ids": [
+     "demographic_name__0",
+     "chief_complaint__0",
+     "chief_complaint__1"
+    ],
+    "response": "اسمها مريم، عندها سخونية وكحة بقالهم تلات أيام."
+   }
+  },
+  {
+   "type": "patient_question",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:22:21+00:00",
+   "details": {
+    "question": "عندها fever من إمتى؟"
+   }
+  },
+  {
+   "type": "patient_response",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:22:21+00:00",
+   "details": {
+    "intent": "history_question",
+    "answerability": "answered",
+    "fact_ids": [
+     "onset_duration__0"
+    ],
+    "response": "السخونية بدأت من تلات أيام."
+   }
+  },
+  {
+   "type": "examination_requested",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:23:17+00:00",
+   "details": {
+    "kind": "examination",
+    "name": "temperature",
+    "status": "completed",
+    "repeated": false,
+    "available": true
+   }
+  },
+  {
+   "type": "examination_requested",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:23:39+00:00",
+   "details": {
+    "kind": "examination",
+    "name": "respiratory_rate",
+    "status": "completed",
+    "repeated": false,
+    "available": true
+   }
+  },
+  {
+   "type": "examination_requested",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:23:47+00:00",
+   "details": {
+    "kind": "examination",
+    "name": "heart_rate",
+    "status": "completed",
+    "repeated": false,
+    "available": true
+   }
+  },
+  {
+   "type": "examination_requested",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:23:53+00:00",
+   "details": {
+    "kind": "examination",
+    "name": "oxygen_saturation",
+    "status": "completed",
+    "repeated": false,
+    "available": true
+   }
+  },
+  {
+   "type": "examination_requested",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:23:58+00:00",
+   "details": {
+    "kind": "examination",
+    "name": "chest_auscultation",
+    "status": "completed",
+    "repeated": false,
+    "available": true
+   }
+  },
+  {
+   "type": "examination_requested",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:24:03+00:00",
+   "details": {
+    "kind": "examination",
+    "name": "work_of_breathing",
+    "status": "completed",
+    "repeated": false,
+    "available": true
+   }
+  },
+  {
+   "type": "investigation_requested",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:24:13+00:00",
+   "details": {
+    "kind": "investigation",
+    "name": "cbc",
+    "status": "completed",
+    "repeated": false,
+    "available": true
+   }
+  },
+  {
+   "type": "investigation_requested",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:24:19+00:00",
+   "details": {
+    "kind": "investigation",
+    "name": "crp",
+    "status": "completed",
+    "repeated": false,
+    "available": true
+   }
+  },
+  {
+   "type": "diagnosis_submitted",
+   "phase": "introduction",
+   "ts": "2026-12-18T13:24:59+00:00",
+   "details": {
+    "diagnosis": "pneumonia",
+    "treatment_plan": ""
+   }
+  },
+  {
+   "type": "phase_changed",
+   "phase": "completed",
+   "ts": "2026-12-18T13:25:04+00:00",
+   "details": {
+    "to_phase": "completed",
+    "from_phase": "introduction"
+   }
+  },
+  {
+   "type": "session_completed",
+   "phase": "completed",
+   "ts": "2026-12-18T13:25:04+00:00",
+   "details": {
+    "completed": true
+   }
+  }
+ ]
+}

@@ -11,12 +11,7 @@ import unicodedata
 _TOKEN = re.compile(r"[a-z0-9]+")
 
 STOPWORDS = frozenset(
-    """a an and are as at be been being but by can could did do does for from had has have
-    if in into is it its may might more most no not of on or our should so some such than
-    that the their them then there these they this those to was were what when where which
-    while who will with would you your he she his her him we us i also any each other
-    only same very just about after before over under up out per via etc eg ie mention
-    cases case child children patient patients""".split()
+    ["a", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by", "can", "could", "did", "do", "does", "for", "from", "had", "has", "have", "if", "in", "into", "is", "it", "its", "may", "might", "more", "most", "no", "not", "of", "on", "or", "our", "should", "so", "some", "such", "than", "that", "the", "their", "them", "then", "there", "these", "they", "this", "those", "to", "was", "were", "what", "when", "where", "which", "while", "who", "will", "with", "would", "you", "your", "he", "she", "his", "her", "him", "we", "us", "i", "also", "any", "each", "other", "only", "same", "very", "just", "about", "after", "before", "over", "under", "up", "out", "per", "via", "etc", "eg", "ie", "mention", "cases", "case", "child", "children", "patient", "patients"]
 )
 
 # Spellings are folded to a single form on both sides of the index.

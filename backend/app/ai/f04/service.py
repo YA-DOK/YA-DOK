@@ -74,6 +74,46 @@ def conflicting_patient_history(text: str) -> bool:
                for x in _UNKNOWN_BOILERPLATE)
 
 
+_ARABIC_SCRIPT = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
+_LATIN_WORD = re.compile(r"[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*")
+# Arabizi writes Arabic sounds with digits inside words (3ndha, e7na, s5ona, ka7a).
+# Medical tokens such as SpO2, O2, H1N1, B12 or ordinals (2nd) are not Arabizi.
+_ARABIZI_DIGIT = re.compile(r"(?:^|[a-z])[235789](?=[a-z])|^[235789][a-z]", re.IGNORECASE)
+# Ordinals, doses, units and imaging terms (2nd, 5mg, 3d, 7yo) are English, not Arabizi.
+_ORDINAL = re.compile(
+    r"^\d+(?:st|nd|rd|th|d|mg|mcg|ml|kg|g|l|cm|mm|mmhg|bpm|h|hr|hrs|min|mins|m|mo|y|yo|yr|yrs|x)$",
+    re.IGNORECASE,
+)
+_ARABIZI_WORDS = frozenset({
+    "ezay", "ezzay", "izay", "eh", "eih", "leh", "leih", "emta", "imta", "emtaa", "fein",
+    "fen", "feen", "kam", "keda", "kda", "bas", "enty", "enti", "enta", "ento", "howa", "heya",
+    "hya", "ahlan", "ezayek", "ezayik", "3amla", "3amel", "bta3", "beta3", "msh", "mish",
+    "mafeesh", "mafish", "fe", "fi", "mn", "3and", "3ando", "3andaha", "3ndaha", "3ndo",
+    "bnty", "bentak", "bentek", "ebnak", "ebnek", "ebni", "banti", "sokhoneya", "sokhnia",
+    "s5ona", "ka7a", "ke7a", "kohha", "ta3ban", "ta3bana",
+})
+
+
+def student_reply_language(text: str, *, case_language: str) -> str:
+    """Language the respondent should answer in: ``"ar"`` or ``"en"``.
+
+    Arabic script, Arabizi, or mixed Arabic/English -> Egyptian Arabic.
+    Plain English -> English. Nothing language-bearing (digits only) -> case default.
+    """
+    if _ARABIC_SCRIPT.search(text):
+        return "ar"
+    words = _LATIN_WORD.findall(text)
+    if not words:
+        return "ar" if case_language.lower().startswith("ar") else "en"
+    for word in words:
+        lowered = word.lower()
+        if _ORDINAL.match(lowered):
+            continue
+        if lowered in _ARABIZI_WORDS or _ARABIZI_DIGIT.search(lowered):
+            return "ar"
+    return "en"
+
+
 def safe_greeting_reply(text: str, *, arabic: bool) -> str | None:
     """Fast universal courtesies, never symptom/clinical keyword matching.
 
@@ -250,6 +290,7 @@ def literal_history_coverage(question: str, spans: list[str]) -> bool:
 _UNCERTAINTY = re.compile(
     r"(?:مش\s+عارف[هة]?|مش\s+عندي\s+معلوم[ةه]|ما\s*عنديش\s+معلوم[ةه]|"
     r"مش\s+(?:فاكر[هة]?|مت[أا]كد[هة]?)|معرفش|ماعرفش|(?:i\s+don['’]t|i\s+do\s+not)\s+(?:know|have)|"
+    r"(?:i\s+don['’]t|i\s+do\s+not)\s+(?:remember|recall)|not\s+aware|"
     r"not\s+sure|no\s+(?:reliable\s+)?information)", re.IGNORECASE)
 
 
@@ -269,9 +310,10 @@ def _general_allergy_only(projection, ids):
     return bool(evidence) and all(_GENERAL_ALLERGY.fullmatch(f) for f in evidence)
 
 
-def validate_prediction(predicted, projection, *, question=None):
+def validate_prediction(predicted, projection, *, question=None, arabic=None):
     """Structural and conservative grounding checks, NOT semantic entailment."""
-    arabic=projection.language.lower().startswith('ar')
+    if arabic is None:
+        arabic=projection.language.lower().startswith('ar')
     ids=set(projection.ids)
     def check_ids(values):
         if len(values)>24 or any(x not in ids for x in values):
@@ -472,8 +514,9 @@ class ChatService:
             raise failure(409, "MESSAGE_IN_PROGRESS", "This message is already being processed; retry using the same ID.")
         if not reservation.lease_token:
             raise failure(500, "INVALID_RESERVATION", "Missing reservation lease.")
-        # Presentation language follows the case respondent, not the subject of the disease.
-        arabic = projection.language.lower().startswith("ar")
+        # Reply in the student's language: English -> English; Arabic, Arabizi or
+        # mixed Arabic/English -> Egyptian Arabic.
+        arabic = student_reply_language(content, case_language=projection.language) == "ar"
         try:
             # Explicit, self-contained courtesies are independent of clinical facts.
             # Handle after the reservation so retries are idempotent and persisted.
@@ -519,7 +562,15 @@ class ChatService:
                 logging.getLogger("uvicorn.error").info(
                     "f04_stage request_id=%s stage=db_context_from_reservation ms=0", request_id,
                 )
-            policy = SYSTEM_POLICY if arabic else SYSTEM_POLICY.replace('natural, brief Egyptian Arabic', 'natural, brief '+projection.language, 1)
+            if arabic:
+                policy = SYSTEM_POLICY
+            else:
+                policy = SYSTEM_POLICY.replace('natural, brief Egyptian Arabic', 'natural, brief English', 1)
+                policy += (
+                    "\nREPLY LANGUAGE: The latest student message is in English, so every reply "
+                    "(top-level and part replies) must be in plain English, even if the case's "
+                    "speech_language or earlier turns are Arabic. Keep copied spans verbatim."
+                )
             policy += (
                 "\nQUESTION COVERAGE CONTRACT: "
                 "Copy every history part span verbatim from the latest "
@@ -565,11 +616,11 @@ class ChatService:
                     continue
                 messages.append({"role": "user" if turn.role == "student" else "assistant", "content": turn.content[:650]})
             messages.append({"role": "user", "content": _strip_bidi_controls(content)})
-            predicted = straightforward_history(content, projection)
+            predicted = straightforward_history(content, projection) if arabic else None
             validated = None
             if predicted is not None:
                 try:
-                    validated = validate_prediction(predicted, projection, question=content)
+                    validated = validate_prediction(predicted, projection, question=content, arabic=arabic)
                 except InvalidModelOutput:
                     predicted = None
             if predicted is None:
@@ -578,7 +629,7 @@ class ChatService:
                 model_name = "rules:grounded-history"
             try:
                 reply, fact_ids, status = validated or validate_prediction(
-                    predicted, projection, question=content,
+                    predicted, projection, question=content, arabic=arabic,
                 )
             except InvalidModelOutput as exc:
                 if str(exc) != "Incomplete question coverage":
@@ -629,7 +680,7 @@ class ChatService:
                     )
 
                 reply, fact_ids, status = validate_prediction(
-                    predicted, projection, question=content,
+                    predicted, projection, question=content, arabic=arabic,
                 )
 
                 logger.info(
