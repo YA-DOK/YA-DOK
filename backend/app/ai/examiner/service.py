@@ -200,7 +200,7 @@ _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|bre
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
 logger = logging.getLogger(__name__)
 
-EVALUATOR_VERSION = "2026.12.20-ar21"
+EVALUATOR_VERSION = "2026.12.20-ar22"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -780,6 +780,23 @@ def _apply_judge_to_actions(
     return out
 
 
+def _child_condition(indexed: dict[str, Any], gt: dict[str, Any], case_data: dict[str, Any],
+                     full_blueprint: dict[str, Any] | None) -> dict[str, Any]:
+    """The child's real findings (the case's examination items) for grading the plan."""
+    seen: set[str] = set()
+    findings = []
+    for item in indexed["exams"].values():
+        key = str(item.get("id") or item.get("label") or "")
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        text = _format_findings(item)
+        if text:
+            findings.append({"name": str(item.get("label") or key), "finding": text})
+    return {"age_months": _age_months(case_data, full_blueprint), "severity": gt.get("severity"),
+            "examination": findings[:20]}
+
+
 def _age_months(case_data: dict[str, Any], full_blueprint: dict[str, Any] | None) -> float | None:
     for source in (full_blueprint or {}, case_data):
         patient = source.get("patient") if isinstance(source.get("patient"), dict) else {}
@@ -1333,6 +1350,7 @@ class AIEvaluatorService:
                 language=language,
                 findings=[{k: f[k] for k in ("name", "kind", "result")} for f in findings_at_plan],
                 management_reference=[r.supporting_passage for r in self._library.for_item(MANAGEMENT_KEY)],
+                child_condition=_child_condition(indexed, gt, case_data, full_blueprint),
             )
             key = verdict_key(session.session_id, EVALUATOR_VERSION, judge_input)
             judged = cached_verdict(key)

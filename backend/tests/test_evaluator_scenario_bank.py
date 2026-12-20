@@ -146,3 +146,67 @@ def test_exam_items_are_keyed_by_the_case_item():
     report = asyncio.run(AIEvaluatorService().evaluate_session(_scenario("01").session(bp), full_blueprint=bp))
     exam = next(d for d in report.domain_scores if d.domain == "examination")
     assert {"oxygen_saturation", "respiratory_rate"} <= {i.item_id for i in exam.items}
+
+
+# --- From the first live bank run (gpt-6-luna, 39/42) ----------------------------
+
+def _inp(turns, plan=""):
+    return JudgeInput(turns=turns, history_items=[{"id": "fever"}, {"id": "cough"}],
+                      expected_diagnosis="pneumonia", diagnosis_synonyms=[], differentials=[],
+                      submitted_diagnosis="pneumonia", expected_management=["Give oxygen."], submitted_plan=plan)
+
+
+def test_string_booleans_from_the_model_are_read_as_written():
+    """5 of 42 live replies wrote "false" as a string; bool("false") is True."""
+    turns = [("الأعراض دي بدأت من امتى؟", "من ٣ أيام"), ("السخونيه وصلت كام؟", "٣٩"), ("الكحه عامله ازاي؟", "كتير")]
+    reply = {
+        "history": [{"item_id": "fever", "asked": "false", "turn": 2, "quote": "السخونيه وصلت كام"},
+                    {"item_id": "cough", "asked": "true", "turn": "3", "quote": "الكحه عامله ازاي"}],
+        "caregiver_told": [{"item_id": "fever", "turn": "1"}],
+        "communication": [{"item_id": "open_question", "done": "false", "turn": 1, "quote": "الأعراض دي بدأت من امتى؟"},
+                          {"item_id": "plain_language", "done": "false"}],
+        "management": [{"step": "Give oxygen.", "covered": "false", "quote": "oxygen"}],
+        "unsafe_management": {"present": "false", "quote": "oxygen"},
+    }
+    result = parse_and_verify(json.dumps(reply, ensure_ascii=False), _inp(turns, plan="oxygen"))
+    assert set(result.history) == {"cough"}
+    assert result.caregiver_told == {"fever"}
+    comm = {i.item_id: i.done for i in result.communication}
+    assert comm["open_question"] is False and comm["plain_language"] is False
+    assert result.management_steps == [("Give oxygen.", False, "")]
+    assert result.unsafe_quote == ""
+
+
+def test_a_question_naming_a_symptom_is_never_the_open_question():
+    turns = [("الكحه عامله ازاي؟", "كتير"), ("Tell me about the cough.", "dry")]
+    for i, (q, _) in enumerate(turns, 1):
+        reply = {"communication": [{"item_id": "open_question", "done": True, "turn": i, "quote": q}]}
+        result = parse_and_verify(json.dumps(reply, ensure_ascii=False), _inp(turns))
+        assert not next(c for c in result.communication if c.item_id == "open_question").done
+    from app.ai.examiner.matrix import is_open_question
+    assert not is_open_question("الكحه عامله ازاي؟") and is_open_question("بنتك مالها؟")
+
+
+def test_the_judge_sees_the_childs_real_condition_and_the_safety_definition():
+    from app.ai.examiner.judge import build_messages
+
+    captured = {}
+
+    class Capture:
+        timeout = 5.0
+
+        async def generate(self, messages, **kwargs):
+            captured.setdefault("messages", messages)
+            return "{}"
+
+    bp = load_blueprint()
+    asyncio.run(AIEvaluatorService(judge_llm=Capture()).evaluate_session(
+        _scenario("26").session(bp), full_blueprint=bp))
+    payload = json.loads(captured["messages"][1]["content"])
+    condition = payload["child_condition"]
+    assert condition["age_months"] == 18 and condition["severity"] == "low"
+    assert any("93" in f["finding"] for f in condition["examination"])
+    assert not [f for f in payload["examinations_and_tests_done_before_plan"] if f["kind"] == "examination"]
+    system = build_messages(_inp([("hi", "")]))[0]["content"]
+    assert "Over-treatment" in system and "NOT unsafe_management" in system
+    assert "do not lower the plan for them" in system

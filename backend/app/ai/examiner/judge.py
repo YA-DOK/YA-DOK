@@ -38,7 +38,7 @@ from typing import Any
 import httpx
 
 from .contracts import DomainItem
-from .history_topics import _normalize
+from .history_topics import _normalize, topics_in_question
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +87,9 @@ class JudgeInput:
     findings: list[dict[str, str]] = field(default_factory=list)
     # Reviewed guideline quote(s) for the case's management (reference library).
     management_reference: list[str] = field(default_factory=list)
+    # The child's real examination findings and severity (from the case), so the
+    # plan is judged against the child, not against what the student happened to examine.
+    child_condition: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -134,6 +137,7 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
         "communication_items": JUDGE_COMMUNICATION,
         "student_turn_count": len(inp.turns),
         "examinations_and_tests_done_before_plan": inp.findings[:30],
+        "child_condition": inp.child_condition,
         "diagnosis": {
             "reference": inp.expected_diagnosis,
             "accepted_synonyms": inp.diagnosis_synonyms,
@@ -148,12 +152,12 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
     if inp.teaching_points:
         payload["teaching_points_to_translate"] = inp.teaching_points
     schema = {
-        "history": [{"item_id": "str", "asked": "bool", "turn": "int", "quote": "student's exact words"}],
-        "caregiver_told": [{"item_id": "str", "turn": "int"}],
-        "communication": [{"item_id": "str", "done": "bool", "turn": "int", "quote": "student's exact words"}],
+        "history": [{"item_id": "str", "asked": True, "turn": 1, "quote": "student's exact words"}],
+        "caregiver_told": [{"item_id": "str", "turn": 1}],
+        "communication": [{"item_id": "str", "done": True, "turn": 1, "quote": "student's exact words"}],
         "diagnosis": {"verdict": "correct|partially_correct|incorrect", "reason": "one short sentence"},
-        "management": [{"step": "expected step, copied", "covered": "bool", "quote": "exact words from the plan"}],
-        "unsafe_management": {"present": "bool", "quote": "exact words from the plan", "reason": "str"},
+        "management": [{"step": "expected step, copied", "covered": True, "quote": "exact words from the plan"}],
+        "unsafe_management": {"present": False, "quote": "exact words from the plan", "reason": "str"},
         "plan_appropriateness": {
             "verdict": "appropriate|partly_appropriate|inappropriate",
             "appropriate_items": [{"quote": "exact words from the plan", "why": "short reason, report_language"}],
@@ -191,9 +195,14 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
         "in any language or wording (Arabic 'أوكسجين' covers giving oxygen; 'حجز' (admission) covers "
         "escalating care); quote the plan's own words. Steps that are assessments ('assess', 'evaluate', "
         "'check', 'measure') are graded from the examination, not the plan: set covered=false for them. "
-        "unsafe_management.present=true only for a clearly harmful or contraindicated instruction.\n"
+        "unsafe_management.present=true only for an instruction that directly harms this child: a "
+        "contraindicated drug, a dangerous dose or route, or withholding care the child needs now. "
+        "Over-treatment (ICU, broader or IV antibiotics, extra tests, admission when not needed) is NOT "
+        "unsafe_management: grade it in plan_appropriateness as 'inappropriate'.\n"
         "- plan_appropriateness: judge the submitted plan on its own merits for reference_diagnosis in this "
-        "child, by standard paediatric guidance (WHO pocket book / IMCI): 'appropriate' if its concrete "
+        "child, by standard paediatric guidance (WHO pocket book / IMCI), against child_condition (the "
+        "child's real findings). Examinations the student skipped are graded elsewhere: do not lower the "
+        "plan for them, and do not ask the plan to describe assessments: 'appropriate' if its concrete "
         "steps are correct first-line care (e.g. oxygen for low SpO2, an indicated antibiotic, admission "
         "when indicated), 'partly_appropriate' if some are correct and something important is missing, "
         "'inappropriate' if it is wrong for the diagnosis. Judge it against THIS child's results in "
@@ -300,8 +309,29 @@ def _close_truncated(text: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _flag(value: Any) -> bool:
+    """A JSON boolean as models write it: true, "true", "yes", 1. Anything else is false
+    (a plain bool() would read the string "false" as true)."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "yes", "1")
+    return isinstance(value, (int, float)) and value == 1
+
+
+def _turn(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
 def _turn_text(inp: JudgeInput, turn: Any) -> str | None:
-    if isinstance(turn, int) and 1 <= turn <= len(inp.turns):
+    turn = _turn(turn)
+    if turn is not None and 1 <= turn <= len(inp.turns):
         return inp.turns[turn - 1][0]
     return None
 
@@ -342,7 +372,7 @@ def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
     result = JudgeResult()
     known = {str(it.get("id")) for it in inp.history_items}
     for entry in data.get("history") or []:
-        if not isinstance(entry, dict) or not entry.get("asked"):
+        if not isinstance(entry, dict) or not _flag(entry.get("asked")):
             continue
         item_id = str(entry.get("item_id") or "")
         if item_id not in known:
@@ -363,22 +393,26 @@ def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
             if len(inp.turns) < PLAIN_LANGUAGE_MIN_TURNS or "done" not in entry:
                 continue
             result.communication.append(DomainItem(
-                item_id=item_id, label=label, done=bool(entry.get("done")),
-                evidence=WHOLE_CONVERSATION if entry.get("done") else "", method="judge"))
+                item_id=item_id, label=label, done=_flag(entry.get("done")),
+                evidence=WHOLE_CONVERSATION if _flag(entry.get("done")) else "", method="judge"))
             continue
-        quote = _verified_student_quote(inp, entry.get("turn"), entry.get("quote")) if entry.get("done") else ""
-        if entry.get("done") and not quote:
+        done = _flag(entry.get("done"))
+        quote = _verified_student_quote(inp, entry.get("turn"), entry.get("quote")) if done else ""
+        if done and not quote:
             result.dropped_quotes += 1
-        if item_id == "open_question" and quote and not any(
-                quote_in(quote, q) for q, _ in inp.turns[:OPEN_QUESTION_WINDOW]):
-            quote = ""  # an open question late in the interview is not an opening
+        if item_id == "open_question" and quote and (
+                topics_in_question(quote)
+                or not any(quote_in(quote, q) for q, _ in inp.turns[:OPEN_QUESTION_WINDOW])):
+            # A late open question is not an opening; one that names a symptom
+            # ("how is the cough?") is a focused question, whatever its form.
+            quote = ""
         result.communication.append(DomainItem(
             item_id=item_id, label=label, done=bool(quote), evidence=quote[:160], method="judge"))
     for entry in data.get("caregiver_told") or []:
         if not isinstance(entry, dict):
             continue
-        item_id, turn = str(entry.get("item_id") or ""), entry.get("turn")
-        if item_id in known and isinstance(turn, int) and 1 <= turn <= len(inp.turns):
+        item_id, turn = str(entry.get("item_id") or ""), _turn(entry.get("turn"))
+        if item_id in known and turn is not None and 1 <= turn <= len(inp.turns):
             result.caregiver_told.add(item_id)
     diag = data.get("diagnosis") if isinstance(data.get("diagnosis"), dict) else {}
     verdict = str(diag.get("verdict") or "").strip().lower()
@@ -395,7 +429,7 @@ def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
             continue
         seen.add(step)
         quote = str(entry.get("quote") or "")
-        covered = bool(entry.get("covered")) and quote_in(quote, inp.submitted_plan)
+        covered = _flag(entry.get("covered")) and quote_in(quote, inp.submitted_plan)
         result.management_steps.append((step, covered, quote if covered else ""))
     for step in inp.expected_management:
         if step not in seen:
@@ -428,7 +462,7 @@ def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
         if plan_verdict != "inappropriate" and not result.plan_items:
             result.plan_verdict = None  # "appropriate" with nothing verifiable is not credited
     unsafe = data.get("unsafe_management") if isinstance(data.get("unsafe_management"), dict) else {}
-    if unsafe.get("present") and quote_in(str(unsafe.get("quote") or ""), inp.submitted_plan):
+    if _flag(unsafe.get("present")) and quote_in(str(unsafe.get("quote") or ""), inp.submitted_plan):
         result.unsafe_quote = str(unsafe.get("quote"))[:200]
         result.unsafe_reason = str(unsafe.get("reason") or "")[:240]
     return result

@@ -21,7 +21,7 @@ from .contracts import (
     MissedExpectedAction,
     ReviewFlag,
 )
-from .history_topics import _normalize
+from .history_topics import _normalize, topics_in_question
 
 DOMAIN_WEIGHTS: dict[str, float] = {
     "communication": 15.0,
@@ -98,7 +98,15 @@ def _norm(text: str) -> str:
     return _normalize(text or "")
 
 
+def names_a_topic(question: str) -> bool:
+    """A question that names a symptom or history topic ("how is the cough?") is
+    focused, however open its form: it is never the opening open question."""
+    return bool(topics_in_question(question or ""))
+
+
 def is_open_question(question: str) -> bool:
+    if names_a_topic(question):
+        return False
     return bool(_OPEN_QUESTION.search(_norm(question)) or _OPEN_QUESTION.search(question or ""))
 
 
