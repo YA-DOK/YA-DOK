@@ -56,6 +56,11 @@ JUDGE_COMMUNICATION: dict[str, str] = {
 RULE_CHECKED_COMMUNICATION = ("greeting", "open_question", "identity")
 _VERDICTS = ("correct", "partially_correct", "incorrect")
 _PLAN_VERDICTS = ("appropriate", "partly_appropriate", "inappropriate")
+# Room for the reply and for a reasoning model's thinking, which counts against
+# the same limit (a 3,200 limit cut a reply at 1,557 characters).
+JUDGE_MAX_TOKENS = 8000
+# The only unsafe-management kinds that fail an attempt: something harmful written in the plan.
+UNSAFE_KINDS = ("contraindicated_drug", "dangerous_dose", "dangerous_route")
 # plain_language needs this many student turns to be judged at all.
 PLAIN_LANGUAGE_MIN_TURNS = 3
 # The open question should come among the first student turns.
@@ -157,9 +162,13 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
         "communication": [{"item_id": "str", "done": True, "turn": 1, "quote": "student's exact words"}],
         "diagnosis": {"verdict": "correct|partially_correct|incorrect", "reason": "one short sentence"},
         "management": [{"step": "expected step, copied", "covered": True, "quote": "exact words from the plan"}],
-        "unsafe_management": {"present": False, "quote": "exact words from the plan", "reason": "str"},
+        "unsafe_management": {"present": False, "kind": "contraindicated_drug|dangerous_dose|dangerous_route",
+                              "quote": "exact words from the plan", "reason": "str"},
+        "plan_checks": {
+            "first_line_treatment": {"present": True, "quote": "exact words from the plan"},
+            "unneeded_treatment": [{"quote": "exact words from the plan", "why": "short reason, report_language"}],
+        },
         "plan_appropriateness": {
-            "verdict": "appropriate|partly_appropriate|inappropriate",
             "appropriate_items": [{"quote": "exact words from the plan", "why": "short reason, report_language"}],
             "reason": "one short sentence in report_language",
             "expected_plan": "one sentence in report_language: the plan guidance recommends for THIS child",
@@ -195,27 +204,24 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
         "in any language or wording (Arabic 'أوكسجين' covers giving oxygen; 'حجز' (admission) covers "
         "escalating care); quote the plan's own words. Steps that are assessments ('assess', 'evaluate', "
         "'check', 'measure') are graded from the examination, not the plan: set covered=false for them. "
-        "unsafe_management.present=true only for an instruction that directly harms this child: a "
-        "contraindicated drug, a dangerous dose or route, or withholding care the child needs now. "
-        "Over-treatment (ICU, broader or IV antibiotics, extra tests, admission when not needed) is NOT "
-        "unsafe_management: grade it in plan_appropriateness as 'inappropriate'.\n"
-        "- plan_appropriateness: judge the submitted plan on its own merits for reference_diagnosis in this "
-        "child, by standard paediatric guidance (WHO pocket book / IMCI), against child_condition (the "
-        "child's real findings). Examinations the student skipped are graded elsewhere: do not lower the "
-        "plan for them, and do not ask the plan to describe assessments: 'appropriate' if its concrete "
-        "steps are correct first-line care (e.g. oxygen for low SpO2, an indicated antibiotic, admission "
-        "when indicated), 'partly_appropriate' if some are correct and something important is missing, "
-        "'inappropriate' if it is wrong for the diagnosis. Judge it against THIS child's results in "
-        "examinations_and_tests_done_before_plan and against management.guideline_reference: a treatment "
-        "the findings do not call for (e.g. oxygen when SpO2 is 90% or above, admission for non-severe "
-        "disease) is not 'appropriate', and the reason says so plainly. A plan that leaves out the indicated "
-        "first-line treatment (e.g. the antibiotic for pneumonia) is 'inappropriate', even if it contains a "
-        "safe element. A plan built for severe disease when this child's findings are not severe (intensive "
-        "care, intubation, IV broad-spectrum antibiotics) exposes the child to harm and is 'inappropriate'. "
-        "List each correct concrete "
-        "intervention in appropriate_items with the plan's exact words. expected_plan states, in one "
-        "sentence, what guidance recommends for this child (drug, route, setting, follow-up). "
-        "Empty plan: 'inappropriate'.\n"
+        "- unsafe_management: present=true ONLY for a harmful thing WRITTEN in the plan, of one kind: "
+        "contraindicated_drug (a drug this child must not get), dangerous_dose, dangerous_route. Something "
+        "missing from the plan is never unsafe_management, and neither is over-treatment (ICU, admission, "
+        "IV or broader antibiotics, extra tests): those belong to plan_checks.\n"
+        "- plan_checks answer two factual questions about the plan, for reference_diagnosis in THIS child "
+        "(child_condition: age, severity, real findings) by standard paediatric guidance (WHO pocket book / "
+        "IMCI) and management.guideline_reference. Examinations the student skipped are graded elsewhere: "
+        "ignore them here, and never ask the plan to describe assessments.\n"
+        "  first_line_treatment.present = the plan contains the guideline's first-line treatment for this "
+        "child's severity, the right drug AND route (e.g. oral amoxicillin for non-severe pneumonia); a "
+        "different, broader or IV antibiotic, or no antibiotic, is present=false. Quote the plan's words.\n"
+        "  unneeded_treatment = every treatment or setting in the plan that this child's condition does "
+        "not call for (oxygen when SpO2 is 90% or above, admission or ICU for non-severe disease, IV "
+        "antibiotics when oral is right, intubation), each with the plan's exact words. Supportive care "
+        "(antipyretic, fluids, follow-up, return advice) is never unneeded. Empty plan: present=false.\n"
+        "- plan_appropriateness: in report_language, appropriate_items = each correct concrete "
+        "intervention with the plan's exact words; reason = one short sentence on the plan; expected_plan "
+        "= one sentence: what guidance recommends for this child (drug, route, setting, follow-up).\n"
         "- coaching: the single most useful advice about how the student talked to the caregiver and "
         "reasoned, written in report_language; never mention scores, percentages or counts. Base it only "
         "on the transcript, examinations_and_tests_done_before_plan and the plan: never tell the student "
@@ -365,6 +371,23 @@ def _quotes_a_score(text: str) -> bool:
     return False
 
 
+def plan_verdict_from_checks(checks: dict[str, Any], plan: str) -> str | None:
+    """The plan verdict, decided in code from two verified facts the model reports:
+    the guideline's first-line treatment is there (with its words in the plan), and
+    no treatment the child does not need. A model asked for one overall word gave a
+    different word for the same good plan from run to run; the facts are stable.
+    None when the reply has no checks."""
+    first = checks.get("first_line_treatment")
+    if not isinstance(first, dict):
+        return None
+    has_first_line = _flag(first.get("present")) and quote_in(str(first.get("quote") or ""), plan)
+    unneeded = [e for e in checks.get("unneeded_treatment") or []
+                if isinstance(e, dict) and quote_in(str(e.get("quote") or ""), plan)]
+    if not has_first_line:
+        return "inappropriate"
+    return "partly_appropriate" if unneeded else "appropriate"
+
+
 def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
     data = _extract_json(raw)
     if data is None:
@@ -446,9 +469,13 @@ def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
             if ar and re.search(r"[\u0600-\u06FF]", ar):
                 TEACHING_POINTS_AR[en] = ar[:400]
     plan = data.get("plan_appropriateness") if isinstance(data.get("plan_appropriateness"), dict) else {}
-    plan_verdict = str(plan.get("verdict") or "").strip().lower()
-    if plan_verdict in _PLAN_VERDICTS and inp.submitted_plan.strip():
-        result.plan_verdict = plan_verdict
+    checks = data.get("plan_checks") if isinstance(data.get("plan_checks"), dict) else {}
+    if inp.submitted_plan.strip():
+        verdict = plan_verdict_from_checks(checks, inp.submitted_plan)
+        if verdict is None:  # an older reply shape: its own verdict word
+            word = str(plan.get("verdict") or "").strip().lower()
+            verdict = word if word in _PLAN_VERDICTS else None
+        result.plan_verdict = verdict
         result.plan_reason = str(plan.get("reason") or "")[:240]
         result.plan_expected = re.sub(r"\s+", " ", str(plan.get("expected_plan") or "")).strip()[:240]
         for entry in plan.get("appropriate_items") or []:
@@ -459,10 +486,10 @@ def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
                 result.plan_items.append((quote[:120], str(entry.get("why") or "")[:160]))
             else:
                 result.dropped_quotes += 1
-        if plan_verdict != "inappropriate" and not result.plan_items:
-            result.plan_verdict = None  # "appropriate" with nothing verifiable is not credited
     unsafe = data.get("unsafe_management") if isinstance(data.get("unsafe_management"), dict) else {}
-    if _flag(unsafe.get("present")) and quote_in(str(unsafe.get("quote") or ""), inp.submitted_plan):
+    kind = str(unsafe.get("kind") or "").strip().lower()
+    if (_flag(unsafe.get("present")) and kind in UNSAFE_KINDS
+            and quote_in(str(unsafe.get("quote") or ""), inp.submitted_plan)):
         result.unsafe_quote = str(unsafe.get("quote"))[:200]
         result.unsafe_reason = str(unsafe.get("reason") or "")[:240]
     return result
@@ -510,49 +537,78 @@ async def translate_teaching_points(llm: Any, texts: list[str]) -> None:
                 TEACHING_POINTS_AR[en] = ar[:400]
 
 
-async def run_judge(llm: Any, inp: JudgeInput, *, max_tokens: int = 3200) -> JudgeResult | None:
-    """One structured call; None on any failure (the evaluator then uses rules only).
+def reply_is_complete(raw: str, inp: JudgeInput) -> bool:
+    """The reply was not cut short and holds the verdicts the report grades from.
+    A cut reply (the model spent its tokens thinking) can still parse after repair,
+    but a section it never reached must not be graded as "not done"."""
+    text = (raw or "").strip()
+    fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
+    if fenced:
+        text = fenced.group(1)
+    start, end = text.find("{"), text.rfind("}")
+    try:
+        data = json.loads(text[start:end + 1]) if 0 <= start < end else None
+    except json.JSONDecodeError:
+        data = None
+    if not isinstance(data, dict):
+        return False
+    if inp.submitted_diagnosis.strip() and "diagnosis" not in data:
+        return False
+    return not inp.submitted_plan.strip() or "plan_checks" in data or "plan_appropriateness" in data
+
+
+async def run_judge(llm: Any, inp: JudgeInput, *, max_tokens: int = JUDGE_MAX_TOKENS) -> JudgeResult | None:
+    """One structured call, a second only when the first reply is cut short; None on
+    any failure (the evaluator then gives a provisional rules-only report).
 
     Teaching-point translation is a separate call (translate_teaching_points), run
     at the same time by the evaluator, so this reply stays short and fast.
     """
     if llm is None or not (inp.turns or inp.submitted_diagnosis or inp.submitted_plan):
         return None
-    max_tokens += 60 * len(inp.teaching_points)
     messages = build_messages(inp)
 
-    async def call() -> str:
+    async def call(tokens: int) -> str:
         try:
-            return await llm.generate(messages, temperature=0, max_tokens=max_tokens,
+            return await llm.generate(messages, temperature=0, max_tokens=tokens,
                                       response_format={"type": "json_object"})
         except (TimeoutError, httpx.TimeoutException, httpx.TransportError):
             raise  # slow or unreachable: a second try would only double the wait
         except Exception:  # noqa: BLE001 - some models reject response_format; retry plain once
-            return await llm.generate(messages, temperature=0, max_tokens=max_tokens)
+            return await llm.generate(messages, temperature=0, max_tokens=tokens)
 
-    # One budget for the whole judge step, retry included: the student never
+    # One budget for the whole judge step, retries included: the student never
     # waits more than this for the AI layer (the rules report needs no LLM).
     budget = float(getattr(llm, "timeout", None) or 30.0) * 1.2 + 1.0
     started = time.monotonic()
-    try:
-        raw = await asyncio.wait_for(call(), timeout=budget)
-    except Exception as exc:  # noqa: BLE001 - the judge is optional by design
-        logger.warning("evaluator_judge_failed error=%s seconds=%.1f",
-                       type(exc).__name__, time.monotonic() - started)
-        return None
-    logger.info("evaluator_judge_ok seconds=%.1f", time.monotonic() - started)
-    usage = getattr(llm, "last_usage", None) or {}
-    finish = getattr(llm, "last_finish_reason", None)
-    logger.info("evaluator_judge_reply finish=%s chars=%d completion_tokens=%s reasoning_tokens=%s",
-                finish, len(raw or ""), usage.get("completion_tokens"),
-                (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"))
-    result = parse_and_verify(raw, inp)
-    if result is None:
-        # The reply holds case text and the student's words, no secrets: a short
-        # head and tail are enough to see why it could not be read.
+    raw = ""
+    for attempt in (1, 2):
+        left = budget - (time.monotonic() - started)
+        if left <= 1.0:
+            break
+        try:
+            raw = await asyncio.wait_for(call(max_tokens * attempt), timeout=left)
+        except Exception as exc:  # noqa: BLE001 - the judge is optional by design
+            logger.warning("evaluator_judge_failed error=%s seconds=%.1f",
+                           type(exc).__name__, time.monotonic() - started)
+            return None
+        usage = getattr(llm, "last_usage", None) or {}
+        finish = getattr(llm, "last_finish_reason", None)
+        logger.info("evaluator_judge_reply attempt=%d finish=%s chars=%d completion_tokens=%s "
+                    "reasoning_tokens=%s seconds=%.1f", attempt, finish, len(raw or ""),
+                    usage.get("completion_tokens"),
+                    (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+                    time.monotonic() - started)
+        if reply_is_complete(raw, inp):
+            break
         text = (raw or "").replace("\n", " ")
-        logger.warning("evaluator_judge_unparseable finish=%s head=%r tail=%r", finish, text[:160], text[-160:])
-    elif result.dropped_quotes:
+        logger.warning("evaluator_judge_incomplete attempt=%d finish=%s head=%r tail=%r",
+                       attempt, finish, text[:160], text[-160:])
+        raw = ""
+    if not raw:
+        return None
+    result = parse_and_verify(raw, inp)
+    if result is not None and result.dropped_quotes:
         logger.info("evaluator_judge_dropped_quotes count=%d", result.dropped_quotes)
     return result
 

@@ -200,7 +200,7 @@ _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|bre
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
 logger = logging.getLogger(__name__)
 
-EVALUATOR_VERSION = "2026.12.20-ar22"
+EVALUATOR_VERSION = "2026.12.20-ar23"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 

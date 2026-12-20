@@ -112,11 +112,11 @@ def test_without_a_judge_the_quick_path_is_the_full_report(monkeypatch):
 
 
 class FlakyJudge(CountingJudge):
-    """First reply unreadable, then a good one."""
+    """Unreadable twice (the judge's own second try included), then a good one."""
 
     async def generate(self, messages, **kwargs):
         self.calls += 1
-        if self.calls == 1:
+        if self.calls <= 2:
             return "sorry, no JSON today"
         return json.dumps(FIRST_RUN_VERDICT, ensure_ascii=False)
 
@@ -134,4 +134,4 @@ def test_a_failed_judge_is_provisional_and_the_next_request_tries_again(monkeypa
     assert first.ai_review_failed and first.ai_review_pending and first.scoring_method == "rules"
     assert route._LOCAL_EVALUATIONS.get("route-fast-test:en") is not None  # only the good one is kept
     assert second.scoring_method == "rules+judge" and not second.ai_review_failed
-    assert judge.calls == 2
+    assert judge.calls == 3

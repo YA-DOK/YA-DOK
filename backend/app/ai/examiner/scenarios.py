@@ -323,6 +323,11 @@ _PLAN_QUOTE = {"good_eg": "أموكسيسيلين شراب", "good_en": "Oral am
                "unsafe_codeine": "أموكسيسيلين"}
 
 
+_FIRST_LINE = {"good_eg": "أموكسيسيلين شراب", "good_en": "Oral amoxicillin", "good_franco": "amoxicillin syrup",
+               "unsafe_codeine": "أموكسيسيلين"}
+_UNNEEDED = {"admit_oxygen": ("حجز", "اوكسجين"), "iv_icu": ("Admit to ICU", "IV ceftriaxone and vancomycin")}
+
+
 def oracle_verdict(sc: Scenario, payload: dict[str, Any]) -> dict[str, Any]:
     turns = payload["transcript"]
     history, told, communication = [], [], []
@@ -358,8 +363,12 @@ def oracle_verdict(sc: Scenario, payload: dict[str, Any]) -> dict[str, Any]:
         "communication": communication,
         "diagnosis": {"verdict": dx, "reason": "oracle"},
         "management": management,
-        "unsafe_management": ({"present": True, "quote": "كودايين", "reason": "codeine under 12 years"}
-                              if sc.unsafe else {"present": False}),
+        "unsafe_management": ({"present": True, "kind": "contraindicated_drug", "quote": "كودايين",
+                               "reason": "codeine under 12 years"} if sc.unsafe else {"present": False}),
+        "plan_checks": {
+            "first_line_treatment": {"present": sc.plan in _FIRST_LINE, "quote": _FIRST_LINE.get(sc.plan, "")},
+            "unneeded_treatment": [{"quote": q, "why": "not needed"} for q in _UNNEEDED.get(sc.plan, ())],
+        },
         "plan_appropriateness": {"verdict": verdict, "appropriate_items": items, "reason": "oracle",
                                  "expected_plan": "Oral amoxicillin for 5 days at home with follow-up."}
         if plan_text else {"verdict": "inappropriate", "appropriate_items": [], "reason": "", "expected_plan": ""},

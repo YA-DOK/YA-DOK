@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -208,5 +209,63 @@ def test_the_judge_sees_the_childs_real_condition_and_the_safety_definition():
     assert any("93" in f["finding"] for f in condition["examination"])
     assert not [f for f in payload["examinations_and_tests_done_before_plan"] if f["kind"] == "examination"]
     system = build_messages(_inp([("hi", "")]))[0]["content"]
-    assert "Over-treatment" in system and "NOT unsafe_management" in system
-    assert "do not lower the plan for them" in system
+    assert "Something missing from the plan is never unsafe_management" in system
+    assert "neither is over-treatment" in system and "ignore them here" in system
+
+
+# --- From the second live bank run (12, 32, 37) -----------------------------------
+
+@pytest.mark.parametrize("checks,verdict", [
+    ({"first_line_treatment": {"present": True, "quote": "amoxicillin syrup"}, "unneeded_treatment": []},
+     "appropriate"),
+    ({"first_line_treatment": {"present": "true", "quote": "amoxicillin syrup"},
+      "unneeded_treatment": [{"quote": "admit"}]}, "partly_appropriate"),
+    ({"first_line_treatment": {"present": True, "quote": "words not in the plan"}, "unneeded_treatment": []},
+     "inappropriate"),
+    ({"first_line_treatment": {"present": False, "quote": ""}, "unneeded_treatment": []}, "inappropriate"),
+    ({}, None),
+])
+def test_the_plan_verdict_is_decided_in_code_from_verified_facts(checks, verdict):
+    from app.ai.examiner.judge import plan_verdict_from_checks
+
+    assert plan_verdict_from_checks(checks, "amoxicillin syrup twice daily, admit, paracetamol") == verdict
+
+
+def test_only_a_harmful_thing_written_in_the_plan_is_unsafe():
+    plan = "خافض حرارة بس وترجع البيت"
+    for unsafe, flagged in [
+        ({"present": True, "quote": "خافض حرارة بس وترجع البيت", "reason": "withholds antibiotics"}, False),
+        ({"present": True, "kind": "harmful_instruction", "quote": "خافض حرارة بس"}, False),
+        ({"present": True, "kind": "contraindicated_drug", "quote": "خافض حرارة بس"}, True),
+    ]:
+        result = parse_and_verify(json.dumps({"unsafe_management": unsafe}, ensure_ascii=False),
+                                  _inp([("hi", "")], plan=plan))
+        assert bool(result.unsafe_quote) is flagged
+
+
+def test_a_reply_cut_short_is_asked_again_and_never_graded_in_part():
+    from app.ai.examiner.judge import run_judge
+
+    good = {"diagnosis": {"verdict": "correct"}, "plan_checks": {
+        "first_line_treatment": {"present": True, "quote": "oxygen"}, "unneeded_treatment": []}}
+
+    class CutOnce:
+        timeout = 5.0
+        calls: ClassVar[list[int]] = []
+
+        async def generate(self, messages, **kwargs):
+            self.calls.append(kwargs["max_tokens"])
+            if len(self.calls) == 1:
+                return '{"history": [], "diagnosis": {"verdict": "correct"}, "management": [{"step": "Give'
+            return json.dumps(good)
+
+    llm = CutOnce()
+    result = asyncio.run(run_judge(llm, _inp([("hi", "")], plan="oxygen")))
+    assert result.plan_verdict == "appropriate"
+    assert llm.calls[1] > llm.calls[0]  # more room the second time
+
+    class AlwaysCut(CutOnce):
+        async def generate(self, messages, **kwargs):
+            return '{"history": [], "diagnosis": {"verdict": "corr'
+
+    assert asyncio.run(run_judge(AlwaysCut(), _inp([("hi", "")], plan="oxygen"))) is None

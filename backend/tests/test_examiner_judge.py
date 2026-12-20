@@ -110,6 +110,7 @@ MANAGEMENT_VERDICT = {
         {"step": "Escalate care promptly if respiratory effort or oxygenation worsens.",
          "covered": True, "quote": "this text is not in the plan"},
     ],
+    "plan_checks": {"first_line_treatment": {"present": False, "quote": ""}, "unneeded_treatment": []},
 }
 
 
@@ -132,8 +133,10 @@ def test_semantic_diagnosis_and_management():
 
 
 def test_correct_concrete_plan_is_credited_when_expected_steps_are_generic():
-    verdict = {**MANAGEMENT_VERDICT, "plan_appropriateness": {
-        "verdict": "appropriate", "reason": "First-line care for pneumonia with hypoxia.",
+    verdict = {**MANAGEMENT_VERDICT, "plan_checks": {
+        "first_line_treatment": {"present": True, "quote": "start IV ampicillin"}, "unneeded_treatment": []},
+        "plan_appropriateness": {
+        "reason": "First-line care for pneumonia with hypoxia.",
         "appropriate_items": [
             {"quote": "give oxygen to keep SpO2 above 92%", "why": "SpO2 is low"},
             {"quote": "start IV ampicillin", "why": "first-line antibiotic"},
@@ -148,9 +151,12 @@ def test_correct_concrete_plan_is_credited_when_expected_steps_are_generic():
 
 
 def test_partly_right_plan_is_a_partial_item_in_the_matrix():
-    verdict = {**MANAGEMENT_VERDICT, "plan_appropriateness": {
-        "verdict": "partly_appropriate", "reason": "No antibiotic.",
-        "appropriate_items": [{"quote": "Admit to the ward", "why": "hypoxia"}]}}
+    verdict = {**MANAGEMENT_VERDICT, "plan_checks": {
+        "first_line_treatment": {"present": True, "quote": "start IV ampicillin"},
+        "unneeded_treatment": [{"quote": "Admit to the ward", "why": "not severe"}]},
+        "plan_appropriateness": {
+        "reason": "Admission is not needed.",
+        "appropriate_items": [{"quote": "start IV ampicillin", "why": "antibiotic"}]}}
     report = run(FakeJudge(verdict), plan=PLAN, diagnosis="lobar pneumonia RLL")
     assert _mgmt(report).evaluation_status == "partially_approved"
     item = next(i for i in domain(report, "management").items)
