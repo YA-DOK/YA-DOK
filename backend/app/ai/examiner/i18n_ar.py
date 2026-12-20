@@ -16,7 +16,7 @@ from collections.abc import Callable
 from .contracts import SimulationEvaluationReport
 from .judge import WHOLE_CONVERSATION
 from .labels import ITEM_LABELS, arabic_label
-from .matrix import VOLUNTEERED_EVIDENCE
+from .matrix import UNNECESSARY_EVIDENCE, VOLUNTEERED_EVIDENCE
 
 _Rep = str | Callable[[re.Match[str]], str]
 
@@ -392,6 +392,7 @@ def localize_report(
         for item in d.items:
             item.evidence = ("(طوال المحادثة)" if item.evidence == WHOLE_CONVERSATION
                              else "(ذكرته الأم/المرافق، ولم تسأل عن تفاصيله)" if item.evidence == VOLUNTEERED_EVIDENCE
+                             else "(غير ضروري لهذه الحالة)" if item.evidence == UNNECESSARY_EVIDENCE
                              else arabic_label(item.evidence) or item.evidence)
             item.label = _name(item.label)
     for c in r.critical_errors:

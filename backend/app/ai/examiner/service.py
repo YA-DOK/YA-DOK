@@ -20,6 +20,7 @@ Key guarantees:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -31,7 +32,11 @@ from app.ai.rag.models import RetrievedEvidence
 from app.simulation.engine import SimulationEvent, SimulationSession
 
 from .diagnosis_terms import english_diagnosis_terms, matches_synonym
-from .history_topics import items_asked_by_question, items_mentioned_in_reply
+from .history_topics import (
+    items_asked_by_question,
+    items_mentioned_in_reply,
+    topics_in_question,
+)
 from .i18n_ar import localize_report
 from .judge import (
     TEACHING_POINTS_AR,
@@ -57,6 +62,7 @@ from .matrix import (
     communication_items,
     critical_errors,
     domain_scores,
+    is_open_question,
     is_placeholder_step,
     review_flags,
     weighted_overall,
@@ -882,12 +888,22 @@ class AIEvaluatorService:
                     if iid in indexed["history_by_id"]
                 ))
                 reply_fact_items.update(item_ids)
+                if is_open_question(q_text):
+                    # An open question asks for the complaint: what else the caregiver
+                    # tells is hers (half credit later), not asked by the student.
+                    item_ids = [
+                        iid for iid in item_ids
+                        if indexed["history_by_id"][iid].get("volunteer_on_open_question")
+                        or str(indexed["history_by_id"][iid].get("category") or iid) == "chief_complaint"
+                    ]
                 # The question itself is the skill: credit items whose topic the
                 # student named (Arabic, English or mixed), even if the patient's
                 # answer cited a different fact or none.
+                turn_keyword_ids: list[str] = []
                 if intent not in ("examination_request", "investigation_request",
                                   "diagnosis_attempt", "management_attempt"):
-                    for iid in items_asked_by_question(q_text, indexed["history_by_id"]):
+                    turn_keyword_ids = items_asked_by_question(q_text, indexed["history_by_id"])
+                    for iid in turn_keyword_ids:
                         keyword_history_ids.setdefault(iid, q_text)
                         if iid not in item_ids:
                             item_ids.append(iid)
@@ -945,8 +961,13 @@ class AIEvaluatorService:
                         explanation = "Relevant clinical history question."
                     importance = "Focused caregiver history guides differential diagnosis and prevents indiscriminate testing."
 
+                # The quote supports what the question asked: the items it names, or
+                # (a question naming no topic) what the answer is about. A question that
+                # names a topic the case has no item for ("medicines?") cites nothing.
+                asked_items = [indexed["history_by_id"][iid] for iid in turn_keyword_ids]
+                ref_items = asked_items or ([] if topics_in_question(q_text) else matched_items)
                 refs = (
-                    self._retrieve_for_action(*(self._key(it) for it in matched_items[:2]))
+                    self._retrieve_for_action(*(self._key(it) for it in ref_items[:2]))
                     if intent != "other" else []
                 )
                 evaluated_actions.append(
@@ -1229,7 +1250,9 @@ class AIEvaluatorService:
             findings_at_plan, covered_at_plan = list(findings), set(covered_history_ids)
         judged = None
         # Case teaching points and expected management steps are case text in
-        # English; the judge translates them once for the Arabic report.
+        # English; a translation call, run at the same time as the judge, puts them
+        # into Arabic once (kept in memory), so the report stays Arabic even if the
+        # judge fails and the judge's own reply stays short.
         teaching_points = list(dict.fromkeys([*_case_teaching_points(indexed), *gt["gradable_management"]]))
         if self.judge_llm is not None:
             untranslated = (
@@ -1245,20 +1268,26 @@ class AIEvaluatorService:
                 expected_management=gt["gradable_management"],
                 submitted_plan=(session.treatment_plan or "").strip(),
                 language=language,
-                teaching_points=untranslated,
                 findings=[{k: f[k] for k in ("name", "kind", "result")} for f in findings_at_plan],
                 management_reference=[r.supporting_passage for r in self._library.for_item(MANAGEMENT_KEY)],
             )
             key = verdict_key(session.session_id, EVALUATOR_VERSION, judge_input)
             judged = cached_verdict(key)
             if judged is None:
-                judged = await run_judge(self.judge_llm, judge_input)
+                judged, _ = await asyncio.gather(
+                    run_judge(self.judge_llm, judge_input),
+                    translate_teaching_points(self.judge_llm, untranslated),
+                )
                 if judged is not None:
                     remember_verdict(key, judged)
             elif untranslated:
                 # Same session, other language: reuse the verdicts, translate only.
                 await translate_teaching_points(self.judge_llm, untranslated)
         volunteered: set[str] = set()
+        if judged is None:
+            # Rules only: the same half credit for what the caregiver told unasked.
+            volunteered = _volunteered_items(
+                indexed, [reply for _, reply in transcript], reply_fact_items, covered_history_ids)
         if judged is not None:
             # With the judge, an item counts only if the student asked it:
             # judge (quote verified) or the question named it (glossary).

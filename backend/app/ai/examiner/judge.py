@@ -207,10 +207,72 @@ def _extract_json(text: str) -> dict[str, Any] | None:
     if fenced:
         text = fenced.group(1)
     start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
+    if start < 0:
         return None
+    if end <= start:
+        data = _close_truncated(text[start:])
+        return data if isinstance(data, dict) else None
     try:
         data = json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        data = _close_truncated(text[start:])
+    return data if isinstance(data, dict) else None
+
+
+def _close_truncated(text: str) -> dict[str, Any] | None:
+    """A reply cut off by max_tokens: keep every complete value, close the brackets.
+
+    The verdict keys come first in the schema, so a cut usually loses only the
+    coaching note; parse_and_verify treats missing keys as "not given".
+    """
+    stack: list[str] = []
+    in_str = escaped = False
+    cut = -1  # end of the last complete value inside a container
+    for i, ch in enumerate(text):
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]":
+            if not stack:
+                break
+            stack.pop()
+            cut = i
+            if not stack:
+                break
+        elif ch == ",":
+            cut = i - 1
+    if not stack or cut < 0:
+        return None
+    head = text[:cut + 1].rstrip().rstrip(",")
+    # Re-count what is still open at the cut and close it.
+    opened: list[str] = []
+    in_str = escaped = False
+    for ch in head:
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            opened.append("}" if ch == "{" else "]")
+        elif ch in "}]" and opened:
+            opened.pop()
+    try:
+        data = json.loads(head + "".join(reversed(opened)))
     except json.JSONDecodeError:
         return None
     return data if isinstance(data, dict) else None
@@ -355,7 +417,7 @@ def remember_verdict(key: str, result: JudgeResult) -> None:
 
 
 async def translate_teaching_points(llm: Any, texts: list[str]) -> None:
-    """Translation-only call, used when a cached verdict is reused for Arabic."""
+    """Translation-only call, run beside the judge (and alone when a cached verdict is reused)."""
     if llm is None or not texts:
         return
     messages = [
@@ -365,8 +427,10 @@ async def translate_teaching_points(llm: Any, texts: list[str]) -> None:
             '{"teaching_points_ar": ["...", ...]} in the same order.')},
         {"role": "user", "content": json.dumps(texts, ensure_ascii=False)},
     ]
+    budget = float(getattr(llm, "timeout", None) or 30.0) * 1.2 + 1.0
     try:
-        raw = await llm.generate(messages, temperature=0, max_tokens=60 * len(texts) + 100)
+        raw = await asyncio.wait_for(
+            llm.generate(messages, temperature=0, max_tokens=90 * len(texts) + 200), timeout=budget)
     except Exception as exc:  # noqa: BLE001 - optional: English teaching points remain
         logger.warning("evaluator_translation_failed error=%s", type(exc).__name__)
         return
@@ -379,8 +443,12 @@ async def translate_teaching_points(llm: Any, texts: list[str]) -> None:
                 TEACHING_POINTS_AR[en] = ar[:400]
 
 
-async def run_judge(llm: Any, inp: JudgeInput, *, max_tokens: int = 1800) -> JudgeResult | None:
-    """One structured call; None on any failure (the evaluator then uses rules only)."""
+async def run_judge(llm: Any, inp: JudgeInput, *, max_tokens: int = 3200) -> JudgeResult | None:
+    """One structured call; None on any failure (the evaluator then uses rules only).
+
+    Teaching-point translation is a separate call (translate_teaching_points), run
+    at the same time by the evaluator, so this reply stays short and fast.
+    """
     if llm is None or not (inp.turns or inp.submitted_diagnosis or inp.submitted_plan):
         return None
     max_tokens += 60 * len(inp.teaching_points)
@@ -406,9 +474,17 @@ async def run_judge(llm: Any, inp: JudgeInput, *, max_tokens: int = 1800) -> Jud
                        type(exc).__name__, time.monotonic() - started)
         return None
     logger.info("evaluator_judge_ok seconds=%.1f", time.monotonic() - started)
+    usage = getattr(llm, "last_usage", None) or {}
+    finish = getattr(llm, "last_finish_reason", None)
+    logger.info("evaluator_judge_reply finish=%s chars=%d completion_tokens=%s reasoning_tokens=%s",
+                finish, len(raw or ""), usage.get("completion_tokens"),
+                (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"))
     result = parse_and_verify(raw, inp)
     if result is None:
-        logger.warning("evaluator_judge_unparseable")
+        # The reply holds case text and the student's words, no secrets: a short
+        # head and tail are enough to see why it could not be read.
+        text = (raw or "").replace("\n", " ")
+        logger.warning("evaluator_judge_unparseable finish=%s head=%r tail=%r", finish, text[:160], text[-160:])
     elif result.dropped_quotes:
         logger.info("evaluator_judge_dropped_quotes count=%d", result.dropped_quotes)
     return result

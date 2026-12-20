@@ -38,7 +38,8 @@ class Settings(BaseSettings):
     # evaluator_judge_enabled=false = rules only (no LLM call at all).
     evaluator_judge_enabled: bool = True
     evaluator_judge_model: str = "openai/gpt-6-luna"
-    evaluator_judge_timeout_seconds: float = 30.0
+    # The judge writes a few thousand tokens (Arabic reasons); 45 s leaves room on slow links.
+    evaluator_judge_timeout_seconds: float = 45.0
     # Reference library proposals (offline, once per diagnosis): the model that
     # picks which candidate lines support each case item.  Empty = the judge
     # model; any OpenRouter model id.  Its picks are only suggestions: a

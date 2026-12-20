@@ -135,9 +135,11 @@ def test_card_and_summary_use_the_same_history_count(mixed_report):
     history = next(b for b in mixed_report.category_breakdown if b.category == "history_taking")
     assert (history.essential_done, history.essential_total) == (3, 6)
     assert history.missed_essential_count == history.essential_total - history.essential_done
-    assert history.score_percent == 50.0
+    # 3 asked + half credit for cough and breathing, which the caregiver told unasked.
+    assert history.score_percent == 66.7
     assert "history 3/6" in mixed_report.summary_feedback
-    assert any(s.startswith("Missed 3 of 6 essential history items") for s in mixed_report.areas_for_improvement)
+    assert any(s.startswith("The caregiver mentioned on her own:") for s in mixed_report.areas_for_improvement)
+    assert any(s.startswith("Missed 1 of 6 essential history items") for s in mixed_report.areas_for_improvement)
 
 
 def test_repeating_a_question_does_not_change_the_history_score(mixed_report):

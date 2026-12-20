@@ -89,6 +89,10 @@ def _norm(text: str) -> str:
     return _normalize(text or "")
 
 
+def is_open_question(question: str) -> bool:
+    return bool(_OPEN_QUESTION.search(_norm(question)) or _OPEN_QUESTION.search(question or ""))
+
+
 def communication_items(questions: list[str]) -> list[DomainItem]:
     """Deterministic communication checks on the student's own turns, in order."""
     norm = [_norm(q) for q in questions]
@@ -115,6 +119,7 @@ def communication_items(questions: list[str]) -> list[DomainItem]:
 # --- Domain scores -----------------------------------------------------------
 
 VOLUNTEERED_EVIDENCE = "(mentioned by the caregiver, not explored)"
+UNNECESSARY_EVIDENCE = "(not indicated for this case)"
 
 
 def _items_for(domain: str, actions: list[EvaluatedAction], missed: list[MissedExpectedAction],
@@ -127,7 +132,12 @@ def _items_for(domain: str, actions: list[EvaluatedAction], missed: list[MissedE
                                     evidence=question[:160]))
     else:
         for a in actions:
-            if a.action_category not in cats or a.evaluation_status in ("unnecessary", "not_applicable"):
+            if a.action_category not in cats or a.evaluation_status == "not_applicable":
+                continue
+            if a.evaluation_status == "unnecessary":
+                # Shown, so a low score is explained (e.g. only unindicated tests ordered).
+                items.append(DomainItem(item_id=a.action_id, label=a.action_name, done=False,
+                                        evidence=UNNECESSARY_EVIDENCE))
                 continue
             done = a.evaluation_status in ("approved", "partially_approved")
             evidence = ""

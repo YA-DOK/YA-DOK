@@ -16,6 +16,8 @@ from app.ai.examiner.contracts import (
 )
 from app.ai.examiner.matrix import (
     DOMAIN_WEIGHTS,
+    UNNECESSARY_EVIDENCE,
+    VOLUNTEERED_EVIDENCE,
     communication_items,
     critical_errors,
     review_flags,
@@ -106,7 +108,10 @@ def test_every_done_item_has_evidence(first_run, mixed_run):
     for report in (first_run, mixed_run):
         for d in report.domain_scores:
             for item in d.items:
-                assert bool(item.evidence) == item.done, (d.domain, item)
+                if item.done:
+                    assert item.evidence, (d.domain, item)
+                else:  # only a marker: an unindicated order or what the caregiver told unasked
+                    assert item.evidence in ("", UNNECESSARY_EVIDENCE, VOLUNTEERED_EVIDENCE), (d.domain, item)
 
 
 def test_generic_management_is_flagged_for_doctor_review(first_run):
