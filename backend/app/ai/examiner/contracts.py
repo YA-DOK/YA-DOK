@@ -77,6 +77,8 @@ class MissedExpectedAction(BaseModel):
     priority_level: PriorityLevel
     clinical_rationale: str
     references: list[EvidenceReference] = Field(default_factory=list)
+    # The caregiver told it without being asked (half credit, details not explored).
+    volunteered: bool = False
 
 
 class CategoryBreakdown(BaseModel):

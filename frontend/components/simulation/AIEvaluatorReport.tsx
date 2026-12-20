@@ -698,7 +698,12 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                   }}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
-                    <strong>{m.action_name}</strong>
+                    <strong>
+                      {m.volunteered && (
+                        <span style={{ color: "#ffd98a" }} title={tr("Mentioned by the caregiver", "ذكرته الأم/المرافق")}>◐ </span>
+                      )}
+                      {m.action_name}
+                    </strong>
                     <span
                       style={{
                         padding: "2px 8px",

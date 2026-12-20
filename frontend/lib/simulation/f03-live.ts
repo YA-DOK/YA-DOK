@@ -255,6 +255,8 @@ export type MissedExpectedAction = {
   priority_level: "critical" | "high" | "medium" | "low";
   clinical_rationale: string;
   references: EvidenceReference[];
+  /** The caregiver told it without being asked (half credit, details not explored). */
+  volunteered?: boolean;
 };
 
 export type CategoryBreakdown = {

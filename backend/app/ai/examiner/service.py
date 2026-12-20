@@ -31,7 +31,7 @@ from app.ai.rag.models import RetrievedEvidence
 from app.simulation.engine import SimulationEvent, SimulationSession
 
 from .diagnosis_terms import english_diagnosis_terms, matches_synonym
-from .history_topics import items_asked_by_question
+from .history_topics import items_asked_by_question, items_mentioned_in_reply
 from .i18n_ar import localize_report
 from .judge import (
     TEACHING_POINTS_AR,
@@ -45,7 +45,7 @@ from .judge import (
     verdict_key,
 )
 from .labels import display_name, item_label
-from .management_terms import management_concepts
+from .management_terms import assessment_steps_done, management_concepts
 from .matrix import (
     COMMUNICATION_ADVICE,
     PASS_MARK,
@@ -186,7 +186,7 @@ _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|bre
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
 logger = logging.getLogger(__name__)
 
-EVALUATOR_VERSION = "2026.12.20-ar16"
+EVALUATOR_VERSION = "2026.12.20-ar19"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -507,6 +507,39 @@ def _format_findings(result: Any) -> str | None:
     return None
 
 
+# An essential history item the caregiver told on her own (the student did not
+# ask) earns half credit: the open question worked, but the details were not explored.
+VOLUNTEERED_CREDIT = 0.5
+VOLUNTEERED_NOTE = "The caregiver mentioned this on her own; ask about its details."
+
+
+def _volunteered_items(
+    indexed: dict[str, Any], replies: list[str], reply_fact_items: set[str], covered: set[str],
+) -> set[str]:
+    """Essential history items the caregiver's replies told, that the student did not ask."""
+    told = set(reply_fact_items)
+    for reply in replies:
+        told.update(items_mentioned_in_reply(reply, indexed["history_by_id"]))
+    return {
+        hid for hid in told
+        if hid in indexed["history_by_id"] and hid not in covered
+        and indexed["history_by_id"][hid].get("relevance") == "essential"
+        and not indexed["history_by_id"][hid].get("volunteer_on_open_question")
+    }
+
+
+def _assessed_steps(
+    steps: list[str], findings: list[dict[str, str]], covered: set[str], indexed: dict[str, Any],
+) -> list[str]:
+    """Expected "assess ..." steps the student already did by examining before the plan."""
+    done = [f.get("name", "") for f in findings if f.get("kind") == "examination"]
+    done += [f.get("id", "").replace("_", " ") for f in findings if f.get("kind") == "examination"]
+    for hid in covered:
+        item = indexed["history_by_id"].get(hid) or {}
+        done.append(f"{hid} {item.get('category') or ''}".replace("_", " "))
+    return assessment_steps_done(steps, [d for d in done if d.strip()])
+
+
 def _essential_coverage(
     indexed: dict[str, Any],
     covered_history_ids: set[str],
@@ -657,7 +690,8 @@ _PLAN_CREDIT = {"appropriate": 1.0, "partly_appropriate": 0.6, "inappropriate": 
 
 
 def _apply_judge_to_actions(
-    actions: list[EvaluatedAction], judged: JudgeResult, *, generic_expected: bool = False
+    actions: list[EvaluatedAction], judged: JudgeResult, *, generic_expected: bool = False,
+    assessed_steps: list[str] | None = None,
 ) -> list[EvaluatedAction]:
     """Semantic diagnosis and management verdicts replace the token matching."""
     status_for: dict[str, EvaluationStatus] = {
@@ -678,9 +712,11 @@ def _apply_judge_to_actions(
             and a.actual_status != "not_submitted"
             and (judged.management_steps or judged.plan_verdict)
         ):
+            assessed = [s for s, ok, _ in judged.management_steps if not ok and s in (assessed_steps or [])]
             covered = [s for s, ok, _ in judged.management_steps if ok]
-            missing = [s for s, ok, _ in judged.management_steps if not ok]
-            step_share = len(covered) / len(judged.management_steps) if judged.management_steps else None
+            missing = [s for s, ok, _ in judged.management_steps if not ok and s not in assessed]
+            step_share = ((len(covered) + len(assessed)) / len(judged.management_steps)
+                          if judged.management_steps else None)
             plan_share = _PLAN_CREDIT.get(judged.plan_verdict or "")
             if step_share is None:
                 share = plan_share or 0.0
@@ -694,13 +730,17 @@ def _apply_judge_to_actions(
             parts = []
             if covered:
                 parts.append(f"Plan covers: {'; '.join(x.rstrip('.') for x in covered[:3])}.")
+            if assessed:
+                parts.append(f"Already assessed in your examination: {'; '.join(x.rstrip('.') for x in assessed[:3])}.")
             if missing and status != "approved":
                 parts.append(f"Not covered: {'; '.join(x.rstrip('.') for x in missing[:3])}.")
             if judged.plan_items:
                 parts.append("Correct for the diagnosis: " + "; ".join(
                     f"{q} ({why})" if why else q for q, why in judged.plan_items[:4]) + ".")
-            elif judged.plan_verdict == "inappropriate" and judged.plan_reason:
-                parts.append(f"Plan review: {judged.plan_reason.rstrip('.')}.")
+            if judged.plan_verdict in ("partly_appropriate", "inappropriate") and judged.plan_reason:
+                parts.append(f"Plan review: {judged.plan_reason.rstrip('.。 ')}.")
+            if judged.plan_expected and judged.plan_verdict != "appropriate":
+                parts.append(f"Expected for this child: {judged.plan_expected.rstrip('.。 ')}.")
             a = a.model_copy(update={"evaluation_status": status, "explanation": " ".join(parts)})
         out.append(a)
     return out
@@ -785,6 +825,12 @@ class AIEvaluatorService:
         attempted_exams: set[str] = set()
         attempted_labs: set[str] = set()
         attempted_imaging: set[str] = set()
+        # History items the caregiver's answers cited (facts), asked or not.
+        reply_fact_items: set[str] = set()
+        # Examinations / tests done, with results, in order; and those done before the plan.
+        findings: list[dict[str, str]] = []
+        findings_at_plan: list[dict[str, str]] | None = None
+        covered_at_plan: set[str] | None = None
 
         # Pair each patient_question with its immediately following patient_response (if any)
         events: list[SimulationEvent] = list(session.events)
@@ -820,6 +866,7 @@ class AIEvaluatorService:
                     iid for iid in (history_item_id(fid) for fid in fact_ids)
                     if iid in indexed["history_by_id"]
                 ))
+                reply_fact_items.update(item_ids)
                 # The question itself is the skill: credit items whose topic the
                 # student named (Arabic, English or mixed), even if the patient's
                 # answer cited a different fact or none.
@@ -961,6 +1008,10 @@ class AIEvaluatorService:
                         else "Supports systematic clinical examination."
                     )
 
+                if category == "physical_examination":
+                    findings.append({"name": display, "kind": "examination",
+                                     "result": _format_findings(details.get("result")) or "",
+                                     "id": str((item or {}).get("id") or "")})
                 refs = self._retrieve_for_action(self._key(item))
                 evaluated_actions.append(
                     EvaluatedAction(
@@ -1047,6 +1098,9 @@ class AIEvaluatorService:
                     if priority in ("critical", "high")
                     else "Adjunctive investigation; should always follow clinical assessment."
                 )
+                if not repeated:
+                    findings.append({"name": display, "kind": category.replace("_", " "),
+                                     "result": _format_findings(details.get("result")) or ""})
                 refs = self._retrieve_for_action(self._key(item))
                 evaluated_actions.append(
                     EvaluatedAction(
@@ -1078,6 +1132,8 @@ class AIEvaluatorService:
                 sub_plan = str(details.get("treatment_plan") or session.treatment_plan or "").strip()
 
                 # Record treatment / management plan if provided
+                findings_at_plan = list(findings)
+                covered_at_plan = set(covered_history_ids)
                 if sub_plan or gt["gradable_management"]:
                     mgmt_action = self._evaluate_management_action(
                         session=session,
@@ -1089,6 +1145,8 @@ class AIEvaluatorService:
                         expected_management=gt["gradable_management"],
                         emergency=emergency,
                         case_topic=case_topic,
+                        assessed_steps=_assessed_steps(
+                            gt["gradable_management"], findings_at_plan, covered_at_plan, indexed),
                     )
                     evaluated_actions.append(mgmt_action)
 
@@ -1130,6 +1188,8 @@ class AIEvaluatorService:
                         expected_management=gt["gradable_management"],
                         emergency=emergency,
                         case_topic=case_topic,
+                        assessed_steps=_assessed_steps(
+                            gt["gradable_management"], findings, covered_history_ids, indexed),
                     )
                 )
             evaluated_actions.append(
@@ -1150,6 +1210,8 @@ class AIEvaluatorService:
                 )
             )
 
+        if findings_at_plan is None:
+            findings_at_plan, covered_at_plan = list(findings), set(covered_history_ids)
         judged = None
         # Case teaching points and expected management steps are case text in
         # English; the judge translates them once for the Arabic report.
@@ -1169,6 +1231,8 @@ class AIEvaluatorService:
                 submitted_plan=(session.treatment_plan or "").strip(),
                 language=language,
                 teaching_points=untranslated,
+                findings=[{k: f[k] for k in ("name", "kind", "result")} for f in findings_at_plan],
+                management_reference=[r.supporting_passage for r in self._library.for_item(MANAGEMENT_KEY)],
             )
             key = verdict_key(session.session_id, EVALUATOR_VERSION, judge_input)
             judged = cached_verdict(key)
@@ -1179,15 +1243,20 @@ class AIEvaluatorService:
             elif untranslated:
                 # Same session, other language: reuse the verdicts, translate only.
                 await translate_teaching_points(self.judge_llm, untranslated)
+        volunteered: set[str] = set()
         if judged is not None:
             # With the judge, an item counts only if the student asked it:
             # judge (quote verified) or the question named it (glossary).
             covered_history_ids = set(judged.history) | set(keyword_history_ids)
             history_evidence = {**keyword_history_ids, **judged.history}
+            volunteered = _volunteered_items(
+                indexed, [reply for _, reply in transcript], reply_fact_items, covered_history_ids)
             generic_expected = not gt["gradable_management"] or any(
                 f.code == "generic_expected_management" for f in review_flags(gt, full_blueprint or case_data))
-            evaluated_actions = _apply_judge_to_actions(evaluated_actions, judged,
-                                                        generic_expected=generic_expected)
+            evaluated_actions = _apply_judge_to_actions(
+                evaluated_actions, judged, generic_expected=generic_expected,
+                assessed_steps=_assessed_steps(
+                    gt["gradable_management"], findings_at_plan, covered_at_plan or set(), indexed))
             evaluated_actions = _explain_credited_history(
                 evaluated_actions, turn_items, keyword_history_ids, judged, indexed["history_by_id"]
             )
@@ -1200,6 +1269,7 @@ class AIEvaluatorService:
             attempted_imaging=attempted_imaging,
             emergency=emergency,
             case_topic=case_topic,
+            volunteered=volunteered,
         )
 
         diag_status, diag_expl = _match_diagnosis(
@@ -1222,7 +1292,8 @@ class AIEvaluatorService:
         )
 
         coverage = _essential_coverage(indexed, covered_history_ids, missed)
-        breakdown, _flat_score, raw_scores = self._compute_scores(evaluated_actions, missed, coverage)
+        breakdown, _flat_score, raw_scores = self._compute_scores(
+            evaluated_actions, missed, coverage, history_partial=len(volunteered))
         domains = domain_scores(
             raw=raw_scores,
             actions=evaluated_actions,
@@ -1259,7 +1330,7 @@ class AIEvaluatorService:
             else "Unsatisfactory — Critical Gaps Identified"
         )
         strengths, improvements = self._build_takeaways(
-            evaluated_actions, missed, diagnosis_eval, coverage
+            evaluated_actions, missed, diagnosis_eval, coverage, volunteered=volunteered
         )
         # Safety errors come first; the list is capped at 6 like before.
         improvements = [c.message for c in crit] + [
@@ -1357,6 +1428,7 @@ class AIEvaluatorService:
         expected_management: list[str],
         emergency: bool,
         case_topic: str,
+        assessed_steps: list[str] | None = None,
     ) -> EvaluatedAction:
         priority: PriorityLevel = "critical" if emergency else "high"
         refs = self._retrieve_for_action(MANAGEMENT_KEY)
@@ -1412,6 +1484,8 @@ class AIEvaluatorService:
             if (_tokens(step) and len(plan_tokens & _tokens(step)) / max(1, min(3, len(_tokens(step)))) >= 0.34)
             # Same intervention in other words or in Arabic ("أوكسجين" ~ "oxygenation").
             or plan_concepts & management_concepts(step)
+            # An assessment the student already did at the bedside before the plan.
+            or step in (assessed_steps or [])
         ]
         ratio = len(matched_steps) / len(expected_management)
         # Same thresholds as the judged path (_apply_judge_to_actions).
@@ -1519,6 +1593,7 @@ class AIEvaluatorService:
         attempted_imaging: set[str],
         emergency: bool,
         case_topic: str,
+        volunteered: set[str] | None = None,
     ) -> list[MissedExpectedAction]:
         missed: list[MissedExpectedAction] = []
         seen_ids: set[str] = set()
@@ -1529,6 +1604,9 @@ class AIEvaluatorService:
             seen_ids.add(hid)
             cat_label = str(item.get("category") or "history").replace("_", " ")
             rationale = item.get("teaching_point") or f"Essential history detail in '{cat_label}' was not explored."
+            told = hid in (volunteered or set())
+            if told:
+                rationale = f"{VOLUNTEERED_NOTE} {rationale}"
             missed.append(
                 MissedExpectedAction(
                     item_id=hid,
@@ -1536,6 +1614,7 @@ class AIEvaluatorService:
                     action_category="history_taking",
                     priority_level="high",
                     clinical_rationale=rationale,
+                    volunteered=told,
                     references=self._retrieve_for_action(self._key(item, hid)),
                 )
             )
@@ -1579,6 +1658,8 @@ class AIEvaluatorService:
         actions: list[EvaluatedAction],
         missed: list[MissedExpectedAction],
         coverage: dict[str, tuple[int, int]] | None = None,
+        *,
+        history_partial: int = 0,
     ) -> tuple[list[CategoryBreakdown], float, dict[str, tuple[float, float]]]:
         """Per-category breakdown, the legacy flat score, and earned/possible per category."""
         weights: dict[PriorityLevel, float] = {
@@ -1614,7 +1695,7 @@ class AIEvaluatorService:
                 # Questions about clearly unindicated topics still cost credit.
                 done, total = hist_cov
                 w = weights["high"]
-                cat_earned = w * done
+                cat_earned = w * (done + VOLUNTEERED_CREDIT * history_partial)
                 cat_possible = w * total + sum(
                     weights["low"] for a in cat_actions if a.evaluation_status == "unnecessary"
                 )
@@ -1659,6 +1740,8 @@ class AIEvaluatorService:
         missed: list[MissedExpectedAction],
         diag: DiagnosisEvaluation,
         coverage: dict[str, tuple[int, int]] | None = None,
+        *,
+        volunteered: set[str] | None = None,
     ) -> tuple[list[str], list[str]]:
         """Strengths/improvements derived from counts, so they cannot contradict the scores."""
         coverage = coverage or {}
@@ -1691,9 +1774,16 @@ class AIEvaluatorService:
             cat_missed = [m for m in missed if m.action_category == cat]
             if not cat_missed:
                 continue
-            done, total = coverage.get(cat, (0, len(cat_missed)))
+            _done, total = coverage.get(cat, (0, len(cat_missed)))
+            told = [m for m in cat_missed if m.item_id in (volunteered or set())]
+            if told:
+                improvements.append("The caregiver mentioned on her own: "
+                                    f"{', '.join(m.action_name for m in told[:4])}; ask about their details.")
+                cat_missed = [m for m in cat_missed if m not in told]
+                if not cat_missed:
+                    continue
             names = ", ".join(m.action_name for m in cat_missed[:4])
-            improvements.append(f"Missed {total - done} of {total} essential {noun} items: {names}.")
+            improvements.append(f"Missed {len(cat_missed)} of {total} essential {noun} items: {names}.")
         mgmt = next((a for a in actions if a.action_category == "treatments_and_management"), None)
         if mgmt is not None and mgmt.actual_status == "not_submitted":
             improvements.append("No management plan was submitted; translate the working diagnosis into concrete treatment and follow-up steps.")

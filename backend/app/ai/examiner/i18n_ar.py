@@ -16,6 +16,7 @@ from collections.abc import Callable
 from .contracts import SimulationEvaluationReport
 from .judge import WHOLE_CONVERSATION
 from .labels import ITEM_LABELS, arabic_label
+from .matrix import VOLUNTEERED_EVIDENCE
 
 _Rep = str | Callable[[re.Match[str]], str]
 
@@ -156,6 +157,10 @@ _T: list[tuple[str, _Rep]] = [
      r"راجع معايير تشخيص \1 والتشخيصات التفريقية المهمة."),
     (r"Missed (\d+) of (\d+) essential (history|examination|laboratory|imaging) items: (.+?)\.(?=\s|$)",
      lambda m: f"فاتك {m[1]} من {m[2]} من بنود {_NOUN[m[3]]} الأساسية: {'، '.join(x.strip() for x in m[4].split(','))}."),
+    (r"The caregiver mentioned on her own: (.+?); ask about their details\.",
+     lambda m: f"ذكرت الأم/المرافق من نفسها: {'، '.join(x.strip() for x in m[1].split(','))}؛ اسأل عن تفاصيلها."),
+    (r"The caregiver mentioned this on her own; ask about its details\.",
+     "ذكرته الأم/المرافق من نفسها؛ اسأل عن تفاصيله."),
     (r"Avoid unnecessary or unindicated orders \((.+?)\)\.", r"تجنب الطلبات غير الضرورية أو غير المطلوبة (\1)."),
     (r"Improve clinical sequencing: (\d+) action\(s\) were performed before completing prerequisite history/examination\.",
      r"حسّن ترتيب الخطوات: \1 إجراء تم قبل استكمال التاريخ المرضي/الفحص."),
@@ -183,6 +188,8 @@ _T: list[tuple[str, _Rep]] = [
     (r"Not covered: (.+?)\.(?=\s|$)", r"لم تُغطَّ: \1."),
     (r"Correct for the diagnosis: (.+?)\.(?=\s|$)", r"صحيح للتشخيص: \1."),
     (r"Plan review: (.+?)\.(?=\s|$)", r"مراجعة الخطة: \1."),
+    (r"Already assessed in your examination: (.+?)\.(?=\s|$)", r"قيّمته بالفعل أثناء الفحص: \1."),
+    (r"Expected for this child: (.+?)\.(?=\s|$)", r"المتوقع لهذا الطفل: \1."),
     (r"Management plan covers the key expected interventions \((.+?)\)\.", r"الخطة تغطي التدخلات الأساسية المتوقعة (\1)."),
     (r"Management plan includes appropriate elements \((.+?)\) but omits expected steps: (.+?)\.(?=\s|$)",
      r"الخطة فيها عناصر مناسبة (\1) لكنها تُغفل خطوات متوقعة: \2."),
@@ -379,6 +386,7 @@ def localize_report(
         d.label = translate(d.label) or d.label
         for item in d.items:
             item.evidence = ("(طوال المحادثة)" if item.evidence == WHOLE_CONVERSATION
+                             else "(ذكرته الأم/المرافق، ولم تسأل عن تفاصيله)" if item.evidence == VOLUNTEERED_EVIDENCE
                              else arabic_label(item.evidence) or item.evidence)
             item.label = _name(item.label)
     for c in r.critical_errors:

@@ -101,7 +101,7 @@ function QuoteCard({ quote, itemName, busy, onReview, onReplace, t }: {
   return <article className={`yd-ref-quote yd-ref-${quote.status}`}>
     <header>
       <strong className={`yd-admin-pill yd-ref-pill-${quote.status}`}>{t(...STATUS_TEXT[quote.status])}</strong>
-      <Agreement sources={quote.agreeing_sources ?? []} t={t} />
+      {quote.status !== "rejected" && <Agreement sources={quote.agreeing_sources ?? []} t={t} />}
       {quote.generic && <em>{t("نفس المرجع لكل الأمراض", "Same quote for every diagnosis")}</em>}
     </header>
     {open && <p className="yd-ref-question">{t(`هل الكلام ده مرجع مناسب لـ «${itemName}»؟`, `Is this a good reference for “${itemName}”?`)}</p>}

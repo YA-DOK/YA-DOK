@@ -39,3 +39,42 @@ def management_concepts(text: str) -> set[str]:
                 found.add(concept)
                 break
     return found
+
+
+# Expected steps that are assessments ("Promptly assess breathing effort and
+# oxygenation") are done when the student examined those things before the plan.
+_ASSESS_STEP = re.compile(r"^\s*(?:promptly |rapidly |urgently |immediately )?(?:re-?)?"
+                          r"(?:assess|evaluate|check|measure|examine)\b", re.IGNORECASE)
+# concept -> (words in the step, words in a done examination / asked history topic)
+_ASSESS_CONCEPTS: dict[str, tuple[re.Pattern[str], re.Pattern[str]]] = {
+    "breathing": (re.compile(r"breathing effort|work of breathing|respiratory (?:effort|distress|rate)", re.IGNORECASE),
+                  re.compile(r"work of breathing|respiratory rate|retraction|recession|breathing", re.IGNORECASE)),
+    "oxygenation": (re.compile(r"oxygenation|oxygen saturation|spo2|saturation|hypox", re.IGNORECASE),
+                    re.compile(r"spo2|oxygen saturation|pulse ox", re.IGNORECASE)),
+    "stability": (re.compile(r"clinical stability|overall (?:clinical )?(?:stability|condition)|vital signs"
+                             r"|ha?emodynamic", re.IGNORECASE),
+                  re.compile(r"heart rate|pulse rate|blood pressure|capillary refill|temperature", re.IGNORECASE)),
+    "hydration": (re.compile(r"hydration|dehydration|oral fluids|fluid intake|tolerate (?:oral|fluids|feeds)", re.IGNORECASE),
+                  re.compile(r"hydration|capillary refill|mucous|skin turgor|fontanel", re.IGNORECASE)),
+}
+
+
+def _concept_done(concept: str, done: list[str]) -> bool:
+    if any(_ASSESS_CONCEPTS[concept][1].search(d) for d in done):
+        return True
+    # Hydration from the history alone needs both intake and urine output.
+    return concept == "hydration" and all(
+        any(re.search(w, d, re.IGNORECASE) for d in done) for w in (r"feeding|intake", r"urine"))
+
+
+def assessment_steps_done(steps: list[str], done: list[str]) -> list[str]:
+    """Expected assessment steps whose every named concept appears among ``done``
+    (examination names and asked history topics, before the plan)."""
+    out: list[str] = []
+    for step in steps:
+        if not _ASSESS_STEP.search(step):
+            continue
+        concepts = [c for c, (in_step, _) in _ASSESS_CONCEPTS.items() if in_step.search(step)]
+        if concepts and all(_concept_done(c, done) for c in concepts):
+            out.append(step)
+    return out

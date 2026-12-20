@@ -66,7 +66,8 @@ _OPEN_QUESTION = re.compile(
     r"|حصل ايه|اقدر اساعدك|ازاي اقدر اساعد)"
     # "بنتك بتشتكي؟" with nothing after the verb asks for the complaint itself;
     # "بتشتكي من كحه؟" names a symptom and is a closed question.
-    r"|(بتشتكي|بيشتكي|بتشتكو|بتشتكوا|شاكيه من ايه|شاكي من ايه)\s*(?:[؟?]|$)"
+    # "بتشتكي بايه / ب ايه / من ايه / من إيه" asks the same thing.
+    r"|(بتشتكي|بيشتكي|بتشتكو|بتشتكوا|شاكيه|شاكي)\s*(?:(?:من|ب)\s*)?(?:ايه|ايش|اي)?\s*(?:يا\s+\S+\s*)?(?:[؟?]|$)"
 )
 _IDENTITY = re.compile(
     r"\b(name|how old|age|years old|months old)\b"
@@ -113,6 +114,9 @@ def communication_items(questions: list[str]) -> list[DomainItem]:
 
 # --- Domain scores -----------------------------------------------------------
 
+VOLUNTEERED_EVIDENCE = "(mentioned by the caregiver, not explored)"
+
+
 def _items_for(domain: str, actions: list[EvaluatedAction], missed: list[MissedExpectedAction],
                history_evidence: dict[str, str], history_labels: dict[str, str]) -> list[DomainItem]:
     cats = DOMAIN_CATEGORIES[domain]
@@ -134,7 +138,8 @@ def _items_for(domain: str, actions: list[EvaluatedAction], missed: list[MissedE
                                     evidence=evidence))
     for m in missed:
         if m.action_category in cats:
-            items.append(DomainItem(item_id=m.item_id, label=m.action_name, done=False))
+            items.append(DomainItem(item_id=m.item_id, label=m.action_name, done=False, partial=m.volunteered,
+                                    evidence=VOLUNTEERED_EVIDENCE if m.volunteered else ""))
     return items
 
 

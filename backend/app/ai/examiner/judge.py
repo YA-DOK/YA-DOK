@@ -73,6 +73,11 @@ class JudgeInput:
     language: str = "en"
     # English teaching points still needing an Arabic translation (Arabic report only).
     teaching_points: list[str] = field(default_factory=list)
+    # What the student examined / ordered before the plan, with the results
+    # ({"name", "result", "kind"}), so feedback never asks for what was done.
+    findings: list[dict[str, str]] = field(default_factory=list)
+    # Reviewed guideline quote(s) for the case's management (reference library).
+    management_reference: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -87,6 +92,8 @@ class JudgeResult:
     plan_verdict: str | None = None  # appropriate | partly_appropriate | inappropriate
     plan_reason: str = ""
     plan_items: list[tuple[str, str]] = field(default_factory=list)  # (verified plan quote, why)
+    # The plan standard guidance recommends for this child's findings (report language).
+    plan_expected: str = ""
     unsafe_quote: str = ""
     unsafe_reason: str = ""
     dropped_quotes: int = 0
@@ -110,11 +117,12 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
         ],
         "history_items": [
             {"item_id": it.get("id"), "topic": str(it.get("category") or "").replace("_", " "),
-             "what_to_ask": it.get("teaching_point") or ""}
+             "what_to_ask": it.get("teaching_point") or "", "essential": it.get("relevance") == "essential"}
             for it in inp.history_items
         ],
         "communication_items": JUDGE_COMMUNICATION,
         "student_turn_count": len(inp.turns),
+        "examinations_and_tests_done_before_plan": inp.findings[:30],
         "diagnosis": {
             "reference": inp.expected_diagnosis,
             "accepted_synonyms": inp.diagnosis_synonyms,
@@ -122,7 +130,8 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
             "submitted": inp.submitted_diagnosis,
         },
         "management": {"expected_steps": inp.expected_management, "submitted_plan": inp.submitted_plan,
-                       "reference_diagnosis": inp.expected_diagnosis},
+                       "reference_diagnosis": inp.expected_diagnosis,
+                       "guideline_reference": inp.management_reference[:3]},
         "report_language": "Arabic (simple Modern Standard Arabic)" if inp.language == "ar" else "English",
     }
     if inp.teaching_points:
@@ -137,6 +146,7 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
             "verdict": "appropriate|partly_appropriate|inappropriate",
             "appropriate_items": [{"quote": "exact words from the plan", "why": "short reason, report_language"}],
             "reason": "one short sentence in report_language",
+            "expected_plan": "one sentence in report_language: the plan guidance recommends for THIS child",
         },
         "coaching": "1-2 sentences of feedback for the student, in report_language, no numbers or scores",
     }
@@ -165,11 +175,18 @@ def build_messages(inp: JudgeInput) -> list[dict[str, str]]:
         "child, by standard paediatric guidance (WHO pocket book / IMCI): 'appropriate' if its concrete "
         "steps are correct first-line care (e.g. oxygen for low SpO2, an indicated antibiotic, admission "
         "when indicated), 'partly_appropriate' if some are correct and something important is missing, "
-        "'inappropriate' if it is wrong for the diagnosis. List each correct concrete intervention in "
-        "appropriate_items with the plan's exact words. Empty plan: 'inappropriate'.\n"
+        "'inappropriate' if it is wrong for the diagnosis. Judge it against THIS child's results in "
+        "examinations_and_tests_done_before_plan and against management.guideline_reference: a treatment "
+        "the findings do not call for (e.g. oxygen when SpO2 is 90% or above, admission for non-severe "
+        "disease) is not 'appropriate', and the reason says so plainly. List each correct concrete "
+        "intervention in appropriate_items with the plan's exact words. expected_plan states, in one "
+        "sentence, what guidance recommends for this child (drug, route, setting, follow-up). "
+        "Empty plan: 'inappropriate'.\n"
         "- coaching: the single most useful advice about how the student talked to the caregiver and "
-        "reasoned, written in report_language; never mention scores, percentages or counts. Write "
-        "reasons in report_language too.\n"
+        "reasoned, written in report_language; never mention scores, percentages or counts. Base it only "
+        "on the transcript, examinations_and_tests_done_before_plan and the plan: never tell the student "
+        "to do something those show was done. For history, name only essential items the student did not "
+        "ask. Write reasons in report_language too.\n"
         "- teaching_points_ar (only if teaching_points_to_translate is given): simple Modern Standard "
         "Arabic, keep drug names, units and medical abbreviations in English.\n"
         "- Do not grade anything else and do not give scores. Reply with JSON only, matching this shape: "
@@ -212,6 +229,23 @@ def _verified_student_quote(inp: JudgeInput, turn: Any, quote: Any) -> str:
         if quote_in(quote, q):
             return quote
     return ""
+
+
+_OXYGEN_WORDS = re.compile(r"(spo2|saturation|sat|oxygen|أكسجين|الأكسجين|اكسجين|الاكسجين|تشبع)\W*$", re.IGNORECASE)
+
+
+def _quotes_a_score(text: str) -> bool:
+    """Scores, percentages or counts ("45%", "3 of 6"); an oxygen value ("SpO2 93%") is clinical."""
+    if re.search(r"\bscores?\b|\bpercent|[\d٠-٩]+\s*(?:of|/|من)\s*[\d٠-٩]+", text, re.IGNORECASE):
+        return True
+    for m in re.finditer(r"(?:[\d٠-٩]+(?:[.,][\d٠-٩]+)?)\s*[%٪]", text):
+        before = text[max(0, m.start() - 40):m.start()]
+        for _ in range(2):  # "is below 90%"
+            before = re.sub(r"(?:less than|below|above|over|under|of|is|was|at|:|=|>=?|<=?|كانت|كان|أقل من|أكثر من|فوق|تحت|اقل من|اكثر من|حوالي)\W*$",
+                            "", before.rstrip(), flags=re.IGNORECASE).rstrip()
+        if not _OXYGEN_WORDS.search(before):
+            return True
+    return False
 
 
 def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
@@ -269,8 +303,9 @@ def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
         if step not in seen:
             result.management_steps.append((step, False, ""))
     coaching = re.sub(r"\s+", " ", str(data.get("coaching") or "")).strip()
-    # The score comes from code: drop a note that quotes numbers.
-    if coaching and not re.search(r"\d|٪|%", coaching):
+    # The score comes from code: drop a note that quotes a score (clinical values
+    # such as "SpO2" or "93" are fine).
+    if coaching and not _quotes_a_score(coaching):
         result.coaching[inp.language] = coaching[:400]
     translated = data.get("teaching_points_ar")
     if isinstance(translated, list) and len(translated) == len(inp.teaching_points):
@@ -283,6 +318,7 @@ def parse_and_verify(raw: str, inp: JudgeInput) -> JudgeResult | None:
     if plan_verdict in _PLAN_VERDICTS and inp.submitted_plan.strip():
         result.plan_verdict = plan_verdict
         result.plan_reason = str(plan.get("reason") or "")[:240]
+        result.plan_expected = re.sub(r"\s+", " ", str(plan.get("expected_plan") or "")).strip()[:240]
         for entry in plan.get("appropriate_items") or []:
             if not isinstance(entry, dict):
                 continue

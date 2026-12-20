@@ -121,9 +121,11 @@ def test_semantic_diagnosis_and_management():
     report = run(FakeJudge(MANAGEMENT_VERDICT), plan=PLAN, diagnosis="lobar pneumonia RLL")
     assert report.diagnosis_evaluation.evaluation_status == "approved"
     mgmt = _mgmt(report)
-    # 1 of the 3 gradable steps verified (the placeholder is not graded).
-    assert mgmt.evaluation_status == "not_approved"
-    assert "Not covered" in mgmt.explanation
+    # 1 of the 3 gradable steps verified in the plan (the placeholder is not graded);
+    # the hydration assessment was already done in the history (feeding + urine).
+    assert mgmt.evaluation_status == "partially_approved"
+    assert "Already assessed in your examination: Assess hydration" in mgmt.explanation
+    assert "Not covered: Escalate care" in mgmt.explanation
     assert "clinician-approved" not in mgmt.explanation + mgmt.expected_status
 
 

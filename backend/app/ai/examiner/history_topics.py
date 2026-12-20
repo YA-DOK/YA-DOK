@@ -132,3 +132,33 @@ def items_asked_by_question(question: str, history_by_id: dict[str, dict[str, An
     if not asked:
         return []
     return [hid for hid, item in history_by_id.items() if item_topic(item) in asked]
+
+
+# A caregiver's reply that gives a time span ("بقالهم ٣ أيام", "since last night",
+# "for two days") tells the onset, even though the student never asked "when".
+_ONSET_ITEM_WORDS = frozenset({"onset", "duration", "timeline"})
+_DURATION = re.compile(
+    r"(?<![\w])(?:بقال(?:ه|ها|هم|نا|ي)|من\s+(?:امبارح|امس|يومين|اسبوع|شهر|ساعه|ساعتين|[\d٠-٩]+)"
+    r"|[\d٠-٩]+\s*(?:يوم|ايام|ساعه|ساعات|اسبوع|اسابيع|شهر|شهور))(?![\w])"
+    r"|\b(?:since|for (?:the (?:last|past) )?(?:\d+|one|two|three|four|five|a few|several) "
+    r"(?:days?|hours?|weeks?|months?)|started (?:\d+|one|two|three) (?:days?|hours?) ago|yesterday|last night)\b"
+)
+
+
+def items_mentioned_in_reply(reply: str, history_by_id: dict[str, dict[str, Any]]) -> list[str]:
+    """Blueprint history item ids the caregiver's reply talks about (symptom words
+    and, for the onset item, a time span)."""
+    text = _normalize(reply or "")
+    if not text:
+        return []
+    topics = topics_in_question(text)
+    onset = bool(_DURATION.search(text))
+    out: list[str] = []
+    for hid, item in history_by_id.items():
+        if item_topic(item) in topics:
+            out.append(hid)
+        elif onset:
+            words = set(re.split(r"[\W_]+", f"{item.get('id', '')} {item.get('category', '')}".lower()))
+            if words & _ONSET_ITEM_WORDS:
+                out.append(hid)
+    return out
