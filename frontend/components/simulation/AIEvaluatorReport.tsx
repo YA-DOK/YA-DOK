@@ -669,8 +669,8 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                   </p>
                 )}
 
-                {act.references.map((ref) => (
-                  <ReferenceCard key={`${act.action_id}-${ref.chunk_id}`} reference={ref} ar={language === "ar"} />
+                {act.references.map((ref, i) => (
+                  <ReferenceCard key={`${act.action_id}-${ref.chunk_id}-${i}`} reference={ref} ar={language === "ar"} />
                 ))}
               </article>
             );
@@ -720,8 +720,8 @@ export default function AIEvaluatorReport({ sessionId, language = "en" }: Props)
                   <p style={{ margin: "5px 0 0", fontSize: 11.5, color: "#f0dfd9" }}>
                     {m.clinical_rationale}
                   </p>
-                  {m.references.slice(0, 1).map((ref) => (
-                    <ReferenceCard key={`${m.item_id}-${ref.chunk_id}`} reference={ref} ar={language === "ar"} />
+                  {m.references.slice(0, 1).map((ref, i) => (
+                    <ReferenceCard key={`${m.item_id}-${ref.chunk_id}-${i}`} reference={ref} ar={language === "ar"} />
                   ))}
                 </div>
               );

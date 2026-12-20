@@ -45,9 +45,14 @@ from .judge import (
     verdict_key,
 )
 from .labels import display_name, item_label
-from .management_terms import assessment_steps_done, management_concepts
+from .management_terms import (
+    assessment_steps_done,
+    is_assessment_step,
+    management_concepts,
+)
 from .matrix import (
     COMMUNICATION_ADVICE,
+    GENERIC_MANAGEMENT_FLAGS,
     PASS_MARK,
     communication_items,
     critical_errors,
@@ -186,7 +191,7 @@ _RESPIRATORY = re.compile(r"pneumon|bronch|respirat|asthma|wheez|croup|cough|bre
 # Bump whenever scoring or feedback logic changes so cached reports are recomputed.
 logger = logging.getLogger(__name__)
 
-EVALUATOR_VERSION = "2026.12.20-ar19"
+EVALUATOR_VERSION = "2026.12.20-ar20"
 
 _FACT_SUFFIX = re.compile(r"__\d+$")
 
@@ -634,6 +639,7 @@ def _explain_credited_history(
     keyword_ids: dict[str, str],
     judged: JudgeResult,
     history_by_id: dict[str, Any],
+    refs_for: Any = None,
 ) -> list[EvaluatedAction]:
     """With the judge, a turn is explained by what it was credited with.
 
@@ -657,7 +663,11 @@ def _explain_credited_history(
         ]
         items = [history_by_id[iid] for iid in credited]
         best = next((it for it in items if it.get("relevance") == "essential"), items[0] if items else None)
-        out.append(a.model_copy(update={"explanation": _history_explanation(items, best)}))
+        update: dict[str, Any] = {"explanation": _history_explanation(items, best)}
+        if refs_for is not None:
+            # The quote supports what the student asked, not what the caregiver added.
+            update["references"] = refs_for(items) if items else []
+        out.append(a.model_copy(update=update))
     return out
 
 
@@ -687,6 +697,8 @@ def _judged_diagnosis_explanation(
 
 
 _PLAN_CREDIT = {"appropriate": 1.0, "partly_appropriate": 0.6, "inappropriate": 0.0}
+# With generic expected steps: share of the plan grade from the guideline review.
+PLAN_REVIEW_WEIGHT = 0.7
 
 
 def _apply_judge_to_actions(
@@ -712,18 +724,20 @@ def _apply_judge_to_actions(
             and a.actual_status != "not_submitted"
             and (judged.management_steps or judged.plan_verdict)
         ):
-            assessed = [s for s, ok, _ in judged.management_steps if not ok and s in (assessed_steps or [])]
-            covered = [s for s, ok, _ in judged.management_steps if ok]
-            missing = [s for s, ok, _ in judged.management_steps if not ok and s not in assessed]
+            # Assessment steps come from the examination only, whatever the plan says.
+            assessed = [s for s, _, _ in judged.management_steps
+                        if is_assessment_step(s) and s in (assessed_steps or [])]
+            covered = [s for s, ok, _ in judged.management_steps if ok and not is_assessment_step(s)]
+            missing = [s for s, _, _ in judged.management_steps if s not in assessed and s not in covered]
             step_share = ((len(covered) + len(assessed)) / len(judged.management_steps)
                           if judged.management_steps else None)
             plan_share = _PLAN_CREDIT.get(judged.plan_verdict or "")
             if step_share is None:
                 share = plan_share or 0.0
             elif plan_share is not None and generic_expected:
-                # The case's expected steps are generic (doctor review pending):
-                # a concrete plan that is right for the diagnosis is credited.
-                share = max(step_share, plan_share)
+                # The case's expected steps are generic (doctor review pending): the
+                # review against the guideline decides most of the grade.
+                share = PLAN_REVIEW_WEIGHT * plan_share + (1 - PLAN_REVIEW_WEIGHT) * step_share
             else:
                 share = step_share
             status = "approved" if share >= 0.75 else "partially_approved" if share >= 0.34 else "not_approved"
@@ -741,7 +755,8 @@ def _apply_judge_to_actions(
                 parts.append(f"Plan review: {judged.plan_reason.rstrip('.。 ')}.")
             if judged.plan_expected and judged.plan_verdict != "appropriate":
                 parts.append(f"Expected for this child: {judged.plan_expected.rstrip('.。 ')}.")
-            a = a.model_copy(update={"evaluation_status": status, "explanation": " ".join(parts)})
+            a = a.model_copy(update={"evaluation_status": status, "explanation": " ".join(parts),
+                                     "credit_share": round(share, 3)})
         out.append(a)
     return out
 
@@ -1252,13 +1267,14 @@ class AIEvaluatorService:
             volunteered = _volunteered_items(
                 indexed, [reply for _, reply in transcript], reply_fact_items, covered_history_ids)
             generic_expected = not gt["gradable_management"] or any(
-                f.code == "generic_expected_management" for f in review_flags(gt, full_blueprint or case_data))
+                f.code in GENERIC_MANAGEMENT_FLAGS for f in review_flags(gt, full_blueprint or case_data))
             evaluated_actions = _apply_judge_to_actions(
                 evaluated_actions, judged, generic_expected=generic_expected,
                 assessed_steps=_assessed_steps(
                     gt["gradable_management"], findings_at_plan, covered_at_plan or set(), indexed))
             evaluated_actions = _explain_credited_history(
-                evaluated_actions, turn_items, keyword_history_ids, judged, indexed["history_by_id"]
+                evaluated_actions, turn_items, keyword_history_ids, judged, indexed["history_by_id"],
+                refs_for=lambda items: self._retrieve_for_action(*(self._key(it) for it in items[:2])),
             )
 
         missed = self._collect_missed_actions(
@@ -1319,7 +1335,8 @@ class AIEvaluatorService:
                 evidence=judged.unsafe_quote,
             ))
         passed = not crit and overall_score >= PASS_MARK
-        flags = review_flags(gt, full_blueprint or case_data)
+        flags = review_flags(gt, full_blueprint or case_data, management_reference=bool(
+            judged is not None and judged.plan_verdict and self._library.for_item(MANAGEMENT_KEY)))
         band = (
             "Exemplary Clinical Performance"
             if overall_score >= 85
@@ -1479,14 +1496,17 @@ class AIEvaluatorService:
 
         plan_tokens = _tokens(submitted_plan)
         plan_concepts = management_concepts(submitted_plan)
-        matched_steps = [
-            step for step in expected_management
-            if (_tokens(step) and len(plan_tokens & _tokens(step)) / max(1, min(3, len(_tokens(step)))) >= 0.34)
-            # Same intervention in other words or in Arabic ("أوكسجين" ~ "oxygenation").
-            or plan_concepts & management_concepts(step)
-            # An assessment the student already did at the bedside before the plan.
-            or step in (assessed_steps or [])
-        ]
+        def step_done(step: str) -> bool:
+            if is_assessment_step(step):
+                # An assessment is done at the bedside: only the examination counts.
+                return step in (assessed_steps or [])
+            words = _tokens(step)
+            return bool(
+                (words and len(plan_tokens & words) / max(1, min(3, len(words))) >= 0.34)
+                # Same intervention in other words or in Arabic ("أوكسجين" ~ "oxygen").
+                or plan_concepts & management_concepts(step))
+
+        matched_steps = [step for step in expected_management if step_done(step)]
         ratio = len(matched_steps) / len(expected_management)
         # Same thresholds as the judged path (_apply_judge_to_actions).
         if ratio >= 0.75:
@@ -1704,7 +1724,8 @@ class AIEvaluatorService:
                     if a.evaluation_status == "not_applicable":
                         continue
                     w = weights[a.priority_level]
-                    cat_earned += w * status_credit[a.evaluation_status]
+                    credit = a.credit_share if a.credit_share is not None else status_credit[a.evaluation_status]
+                    cat_earned += w * credit
                     cat_possible += w
                 for m in cat_missed:
                     cat_possible += weights[m.priority_level]

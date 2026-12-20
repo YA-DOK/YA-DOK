@@ -67,6 +67,11 @@ def _concept_done(concept: str, done: list[str]) -> bool:
         any(re.search(w, d, re.IGNORECASE) for d in done) for w in (r"feeding|intake", r"urine"))
 
 
+def is_assessment_step(step: str) -> bool:
+    """"Assess / evaluate / check ..." steps: done at the bedside, never by writing a plan."""
+    return bool(_ASSESS_STEP.search(step or ""))
+
+
 def assessment_steps_done(steps: list[str], done: list[str]) -> list[str]:
     """Expected assessment steps whose every named concept appears among ``done``
     (examination names and asked history topics, before the plan)."""

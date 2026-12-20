@@ -66,6 +66,9 @@ class EvaluatedAction(BaseModel):
     explanation: str
     clinical_importance: str
     references: list[EvidenceReference] = Field(default_factory=list)
+    # Exact share of the credit (0..1) when it is graded finer than the status
+    # (the management plan); None = from evaluation_status.
+    credit_share: float | None = None
 
 
 class MissedExpectedAction(BaseModel):

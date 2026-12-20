@@ -131,3 +131,89 @@ def test_arabic_report_translates_the_new_sentences():
     assert any(i.evidence == "(ذكرته الأم/المرافق، ولم تسأل عن تفاصيله)" for i in history.items if i.partial)
     mgmt = next(a for a in report.evaluated_actions if a.action_category == "treatments_and_management")
     assert "المتوقع لهذا الطفل:" in mgmt.explanation
+
+
+class FakeLibrary:
+    """Every library key has one quote whose chunk id is the key itself."""
+
+    fingerprint = "fake"
+
+    def available(self) -> bool:
+        return True
+
+    def for_item(self, key):
+        from app.ai.examiner.contracts import EvidenceReference
+
+        return [EvidenceReference(chunk_id=str(key), source_id="who", source_type="guideline",
+                                  source_title="WHO", supporting_passage=f"quote for {key}")]
+
+    def for_items(self, *keys):
+        out = []
+        for k in dict.fromkeys(k for k in keys if k):
+            out += self.for_item(k)
+        return out[:2]
+
+
+def _run(verdict, *, session=None, library=None, language="en"):
+    if session is None:
+        session, bp = _open_question_only_session()
+    else:
+        _, bp = load_session()
+    service = AIEvaluatorService(judge_llm=CapturingJudge(verdict))
+    return asyncio.run(service.evaluate_session(session, full_blueprint=bp, language=language,
+                                                references=library))
+
+
+def _plan(report):
+    return next(a for a in report.evaluated_actions if a.action_category == "treatments_and_management")
+
+
+def test_plan_text_never_covers_an_assessment_step():
+    verdict = {**VERDICT, "management": [
+        {"step": STEPS[0], "covered": True, "quote": "اكسجين"},
+        {"step": STEPS[2], "covered": True, "quote": "حجز"},
+    ]}
+    mgmt = _plan(_run(verdict))
+    assert "Plan covers: Escalate care" in mgmt.explanation
+    assert "Plan covers: Promptly assess" not in mgmt.explanation
+    assert "Not covered: Promptly assess breathing" in mgmt.explanation
+
+
+def test_plan_grade_follows_the_guideline_review_when_expected_steps_are_generic():
+    wrong = {**VERDICT, "plan_appropriateness": {**VERDICT["plan_appropriateness"], "verdict": "inappropriate"}}
+    partly = _plan(_run(VERDICT))
+    bad = _plan(_run(wrong))
+    # 70% review + 30% steps (none of the steps done here).
+    assert partly.credit_share == 0.42
+    assert bad.credit_share == 0.0
+    assert bad.evaluation_status == "not_approved"
+    report = _run(wrong)
+    assert next(d for d in report.domain_scores if d.domain == "management").score_percent == 0.0
+
+
+def test_respiratory_rate_never_counted_is_a_critical_error():
+    session, _ = _open_question_only_session()
+    session.events[:] = [e for e in session.events if e.event_type != "examination_requested"]
+    report = _run(VERDICT, session=session)
+    codes = {c.code for c in report.critical_errors}
+    assert "respiratory_rate_not_counted" in codes
+    assert report.passed is False
+    with_rr = _run(VERDICT)
+    assert "respiratory_rate_not_counted" not in {c.code for c in with_rr.critical_errors}
+
+
+def test_history_reference_follows_the_question_not_the_reply():
+    report = _run(VERDICT, library=FakeLibrary())
+    first = next(a for a in report.evaluated_actions if a.action_category == "history_taking")
+    # The caregiver's answer also told onset, cough and breathing: not cited here.
+    assert [r.chunk_id for r in first.references] == ["chief_complaint"]
+
+
+def test_generic_management_flag_is_softer_with_a_reviewed_reference():
+    plain = {f.code for f in _run(VERDICT).review_flags}
+    with_ref = {f.code for f in _run(VERDICT, library=FakeLibrary()).review_flags}
+    assert "generic_expected_management" in plain
+    assert "generic_expected_management_with_reference" in with_ref
+    assert "generic_expected_management" not in with_ref
+    ar = _run(VERDICT, library=FakeLibrary(), language="ar")
+    assert any(f.message.startswith("الخطة اتقيّمت بمرجع") for f in ar.review_flags)

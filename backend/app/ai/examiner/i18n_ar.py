@@ -131,6 +131,8 @@ _T: list[tuple[str, _Rep]] = [
     (r"No final diagnosis was submitted\.", "لم يُكتب تشخيص نهائي."),
     (r"Oxygen saturation was never measured in a child with a respiratory illness\.",
      "لم يتم قياس نسبة الأكسجين (SpO2) لطفل عنده مرض تنفسي."),
+    (r"The respiratory rate was never counted in a child with a respiratory illness\.",
+     "لم يتم عدّ معدل التنفس لطفل عنده مرض تنفسي."),
     (r"Missed an essential assessment in a child with danger signs: (.+?)\.(?=\s|$)",
      r"فاتك فحص أساسي لطفل عنده علامات خطر: \1."),
     (r"Missed a step the case marks as critical: (.+?)\.(?=\s|$)",
@@ -144,6 +146,9 @@ _T: list[tuple[str, _Rep]] = [
      r"a doctor should review it before the management score is trusted\."),
      ("العلاج المتوقع في الحالة عام (بدون علاج محدد مثل الأكسجين أو المضاد الحيوي)؛ "
      "يجب أن يراجعه طبيب قبل الاعتماد على درجة خطة العلاج.")),
+    ((r"The plan was graded against the reviewed guideline reference; the case's own expected "
+      r"management steps are generic and still need a doctor's confirmation\."),
+     "الخطة اتقيّمت بمرجع الإرشادات المُراجَع؛ خطوات العلاج في الحالة نفسها عامة ولسه محتاجة تأكيد طبيب."),
     (r"The case has no reference diagnosis label\.", "الحالة لا تحتوي على تشخيص مرجعي."),
     (r"The case content is marked as an unreviewed draft\.", "محتوى الحالة مُعلَّم كمسودة لم تُراجع."),
     # --- strengths / improvements -----------------------------------------------

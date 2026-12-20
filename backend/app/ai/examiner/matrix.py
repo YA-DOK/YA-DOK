@@ -215,6 +215,11 @@ def _shows_danger_sign(item: dict[str, Any] | None, danger: list[str]) -> bool:
     return False
 
 
+def _is_respiratory_rate(item: dict[str, Any] | None, name: str) -> bool:
+    text = f"{(item or {}).get('id', '')} {(item or {}).get('label', '')} {name}".lower().replace("_", " ")
+    return "respiratory rate" in text or re.search(r"\brr\b", text) is not None
+
+
 def _is_oxygen(item: dict[str, Any] | None, name: str) -> bool:
     text = f"{(item or {}).get('id', '')} {(item or {}).get('label', '')} {name}".lower()
     return "spo2" in text or "oxygen" in text or "saturation" in text or "pulse ox" in text
@@ -236,7 +241,9 @@ def critical_errors(
        student skipped the essential examination whose finding shows it.
     3. Oxygen saturation never measured when the case expects it in a child
        with a respiratory illness (hypoxaemia is the main killer in pneumonia).
-    4. Any blueprint item marked ``critical_if_missed: true`` left undone.
+    4. Respiratory rate never counted in a child with a respiratory illness
+       (IMCI classifies pneumonia by the breathing rate).
+    5. Any blueprint item marked ``critical_if_missed: true`` left undone.
     """
     errors: list[CriticalError] = []
     danger = [s for s in emergency_signals if s.lower() not in _SETTING_WORDS]
@@ -261,6 +268,12 @@ def critical_errors(
             errors.append(CriticalError(
                 code="oxygen_not_measured",
                 message="Oxygen saturation was never measured in a child with a respiratory illness."))
+        elif respiratory_case and m.action_category == "physical_examination" and _is_respiratory_rate(
+                item, m.action_name):
+            seen.add(m.item_id)
+            errors.append(CriticalError(
+                code="respiratory_rate_not_counted",
+                message="The respiratory rate was never counted in a child with a respiratory illness."))
         elif (
             emergency and danger and m.action_category == "physical_examination"
             and _shows_danger_sign(item, danger)
@@ -293,13 +306,24 @@ def is_placeholder_step(step: str) -> bool:
     return bool(_GENERIC_MANAGEMENT.search(step or "")) and len(_SPECIFIC_MANAGEMENT.findall(step or "")) == 0
 
 
-def review_flags(gt: dict[str, Any], blueprint: dict[str, Any] | None) -> list[ReviewFlag]:
+GENERIC_MANAGEMENT_FLAGS = ("generic_expected_management", "generic_expected_management_with_reference")
+
+
+def review_flags(gt: dict[str, Any], blueprint: dict[str, Any] | None, *,
+                 management_reference: bool = False) -> list[ReviewFlag]:
+    """``management_reference``: an approved guideline quote for the management exists."""
     flags: list[ReviewFlag] = []
     management = gt.get("expected_management") or []
     joined = " ".join(management)
     if not management:
         flags.append(ReviewFlag(code="no_expected_management",
                                 message="The case has no expected management, so the plan cannot be graded."))
+    elif (_GENERIC_MANAGEMENT.search(joined) or len(_SPECIFIC_MANAGEMENT.findall(joined)) < 2) \
+            and management_reference:
+        flags.append(ReviewFlag(
+            code="generic_expected_management_with_reference",
+            message="The plan was graded against the reviewed guideline reference; the case's own expected "
+                    "management steps are generic and still need a doctor's confirmation."))
     elif _GENERIC_MANAGEMENT.search(joined) or len(_SPECIFIC_MANAGEMENT.findall(joined)) < 2:
         flags.append(ReviewFlag(
             code="generic_expected_management",
