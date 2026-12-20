@@ -2,6 +2,7 @@
 from copy import deepcopy
 from uuid import uuid4
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -14,6 +15,14 @@ from app.models.profile import Profile
 from app.services.case_review import blueprint_hash
 
 USER_ID = str(uuid4())
+
+
+@pytest.fixture(autouse=True)
+def _no_reference_run(monkeypatch):
+    # Publishing schedules the reference job (tested in test_reference_automation.py).
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "reference_auto_propose_on_publish", False)
 
 
 def approved_blueprint():

@@ -18,6 +18,8 @@ These are stored in the `knowledge_sources`, `knowledge_chunks` and `knowledge_p
 
 Students see only quotes that a reviewer has approved in the `reference_library` table. The code is in `backend/app/ai/examiner/reference_library.py`.
 
+When an admin publishes a case, its items that have no approved quote are handled by themselves: the book search and the selector model propose quotes, and the AI reviewer approves the ones it is sure of (`REFERENCE_AUTO_PROPOSE_ON_PUBLISH`, `reference_automation.py`). Admins can approve, change, replace or reject any quote at any time on the review page (`/dashboard/admin/references`).
+
 ## 2. Fixed rules in the code
 
 | Rule | Status | Source | Code |

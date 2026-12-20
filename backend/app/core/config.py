@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     reference_reviewer_model: str = "openai/gpt-6.3-astra"
     reference_auto_review: bool = True
     reference_auto_review_min_confidence: float = 0.9
+    # Publishing a case proposes and AI-reviews quotes for its items that have
+    # none (background job, see app/ai/examiner/reference_automation.py).
+    reference_auto_propose_on_publish: bool = True
 
     # Pediatric RAG knowledge base.
     # knowledge_store: "database" (Supabase tables, see app/models/knowledge.py),
