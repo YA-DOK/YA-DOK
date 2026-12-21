@@ -7,6 +7,10 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import auth, health, simulation, users
 from app.core.config import settings
+from app.core.observability import init_sentry
+
+# Before the app is built, so the FastAPI integration instruments it.
+init_sentry()
 
 
 @asynccontextmanager
