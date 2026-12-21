@@ -40,3 +40,59 @@ jobs:
         env:
           DATABASE_URL: "postgresql+psycopg://ci_user:ci_password@127.0.0.1:5432/ci_db"
         run: pytest
+
+  database:
+    # Runs the real Alembic migrations and the PostgreSQL integration tests
+    # (publication integrity, F03 storage, v4 builder bridge) that the unit job skips.
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: yadok_f03_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 25432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGTEST_URL: "postgresql+psycopg://postgres@127.0.0.1:25432/yadok_f03_test"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements-test.txt
+
+      - name: Prepare Supabase stand-in schema
+        run: psql "postgresql://postgres@127.0.0.1:25432/yadok_f03_test" -v ON_ERROR_STOP=1 -f tests/sql/supabase_stub.sql
+
+      - name: Apply migrations
+        env:
+          MIGRATION_DATABASE_URL: ${{ env.PGTEST_URL }}
+        run: alembic upgrade head
+
+      - name: Check migrations downgrade and re-upgrade cleanly
+        env:
+          MIGRATION_DATABASE_URL: ${{ env.PGTEST_URL }}
+        run: alembic downgrade -1 && alembic upgrade head
+
+      - name: Run PostgreSQL integration tests
+        env:
+          F03_TEST_DATABASE_URL: ${{ env.PGTEST_URL }}
+        run: pytest

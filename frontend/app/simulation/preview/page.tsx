@@ -973,7 +973,7 @@ export default function SimulationPreview() {
             {liveSession && <F05ClinicalReview sessionId={liveSession.session_id} language={language} />}
             {liveSession && languageReady && <AIEvaluatorReport sessionId={liveSession.session_id} language={language} />}
             <div className={styles.modalActions}>
-              <a className={styles.dockButton} href="/dashboard">Dashboard</a>
+              <Link className={styles.dockButton} href="/dashboard">{tr("Dashboard", "لوحة التحكم")}</Link>
               <button className={styles.endButton} onClick={resetPreview}>{tr("Try Again", "محاولة جديدة")}</button>
             </div>
           </div>

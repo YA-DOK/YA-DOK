@@ -19,7 +19,7 @@ export function GlassCasePreview({item,error}:{item:StudentCaseSummary|null;erro
  <section id="start-simulation" className="ydash-preview-cta ydash-glass">
       <div>
         <h2>Choose Simulation Mode</h2>
-        <p>"Start a simulation from this published case."</p>
+        <p>&ldquo;Start a simulation from this published case.&rdquo;</p>
       </div>
       <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
       <Link className="ydash-outline-action"
