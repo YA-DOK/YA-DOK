@@ -25,3 +25,6 @@ data/raw/
 Thumbs.db
 .vscode/
 .idea/
+
+# Database backups (contain user data)
+backups/
