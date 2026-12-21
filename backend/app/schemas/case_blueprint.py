@@ -173,6 +173,21 @@ class CaseBlueprintV32(StrictModel):
             return {k: v for k, v in value.items() if not k.startswith("_")}
         return value
 
+    @model_validator(mode="before")
+    @classmethod
+    def storable_text(cls, value: Any):
+        """PostgreSQL cannot store these in jsonb: a clear 422 here, not a failed INSERT."""
+        pending = [value]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, dict):
+                pending += [*item.keys(), *item.values()]
+            elif isinstance(item, (list, tuple)):
+                pending += item
+            elif isinstance(item, str) and any(c == "\x00" or "\ud800" <= c <= "\udfff" for c in item):
+                raise ValueError("text contains a character that cannot be stored")
+        return value
+
     @model_validator(mode="after")
     def unique_ids(self):
         for section in ("history_items", "exam_items", "investigations", "imaging"):

@@ -93,12 +93,18 @@ def _public_codes(hint: Mapping[str, Any] | None) -> dict[tuple[str, str], str]:
     exc_info = (hint or {}).get("exc_info")
     error = exc_info[1] if isinstance(exc_info, tuple) and len(exc_info) == 3 else None
     seen: set[int] = set()
-    while isinstance(error, BaseException) and id(error) not in seen:
+    pending = [error]
+    while pending:
+        error = pending.pop()
+        if not isinstance(error, BaseException) or id(error) in seen:
+            continue
         seen.add(id(error))
         code = _shaped(vars(type(error)).get("public_code"), _PUBLIC_CODE)
         if code is not None:
             codes[(type(error).__module__, type(error).__name__)] = code
-        error = error.__cause__ or error.__context__
+        pending += [error.__cause__, error.__context__]
+        if isinstance(error, BaseExceptionGroup):
+            pending += error.exceptions
     return codes
 
 

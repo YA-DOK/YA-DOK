@@ -192,3 +192,24 @@ def test_upgrade_refuses_an_isolation_level_that_would_judge_old_data(migrated, 
     with pytest.raises(DBAPIError, match="READ COMMITTED"):
         command.upgrade(config, "f11_0001")
     monkeypatch.delenv("PGOPTIONS")
+
+
+def test_stranded_sessions_are_reported_to_the_operator(migrated, caplog):
+    engine, config, created = migrated
+    user = uuid4()
+    with engine.begin() as conn:
+        case_id, version_id, _ = _live_case(conn, created, "stranded", "short")
+        conn.execute(text("UPDATE cases SET archived_at = now() WHERE id = :c"), {"c": case_id})
+        conn.execute(text("INSERT INTO auth.users (id) VALUES (:u)"), {"u": user})
+        conn.execute(
+            text("INSERT INTO simulation_sessions (id, user_id, case_version_id, case_data, state_json, current_phase, "
+                 "is_paused, is_completed) VALUES (:s, :u, :v, '{}', '{}', 'history_taking', false, false)"),
+            {"s": uuid4(), "u": user, "v": version_id},
+        )
+    try:
+        with caplog.at_level("WARNING", logger="alembic.runtime.migration"):
+            command.upgrade(config, "f11_0001")
+        assert "unfinished session(s) are on case versions without a valid approval" in caplog.text
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM auth.users WHERE id = :u"), {"u": user})

@@ -166,3 +166,15 @@ def test_publish_refuses_missing_clinician_audit():
     with pytest.raises(PublicationBlocked):
         publish_case_version(db,"SYNTHETIC-CASE-01",1)
     assert db.case.published_version_number is None
+
+
+def test_text_the_database_cannot_store_is_refused_by_the_schema():
+    import pytest
+    from pydantic import ValidationError
+
+    from tests.test_case_lifecycle_api import approved_blueprint
+    for bad in ("a\x00b", "a\ud800b"):
+        bp = approved_blueprint()
+        bp["meta"]["metrics"] = {"note": [bad]}
+        with pytest.raises(ValidationError, match="cannot be stored"):
+            CaseBlueprintV32.model_validate(bp)

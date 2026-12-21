@@ -18,7 +18,10 @@ from test_case_lifecycle_api import approved_blueprint
 from test_f03_postgres_integration import move_to_history
 from test_f03_postgres_integration import pg as pg_fixture  # noqa: F401
 
+from app.ai.examiner import reference_library
 from app.api.routes import simulation, tutor_evaluator
+from app.api.routes.published_simulation import engine_case_data
+from app.core import database
 from app.core.security import get_current_user
 from app.main import app
 from app.models.case import CaseVersion, ClinicalCase
@@ -132,13 +135,45 @@ def test_a_finished_session_stays_readable_but_gets_no_new_grade(stored_case, cl
     assert client.get(f"/api/v1/simulation/sessions/{sid}").status_code == 200
     refused = client.get(f"/api/v1/simulation/sessions/{sid}/evaluation")
     assert refused.status_code == 409 and refused.json()["code"] == "CASE_NOT_APPROVED"
-    kept = object()
-    monkeypatch.setattr(tutor_evaluator, "_stored_report", lambda *a: kept)
-    monkeypatch.setattr(tutor_evaluator, "_still_current", lambda *a: True)
-    import asyncio
-    assert asyncio.run(tutor_evaluator.get_simulation_evaluation(
-        sid, {"id": owner}, refresh=False, lang="en", judge=False)) is kept
-    tutor_evaluator._LOCAL_EVALUATIONS.pop(f"{sid}:en", None)
+
+
+def test_a_report_already_given_survives_a_lost_approval(stored_case, client, monkeypatch):
+    """Real report, real reference library, server restarted, evaluator upgraded, other language."""
+    service, owner, _, version_id = stored_case
+    factory = service.session_factory
+    monkeypatch.setattr(tutor_evaluator, "_optional_judge", lambda: None)
+    monkeypatch.setattr(tutor_evaluator, "_optional_llm", lambda: None)
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    with factory() as db:
+        blueprint = db.get(CaseVersion, version_id).blueprint
+    data = engine_case_data(CaseBlueprintV32.model_validate(blueprint))
+    sid = service.create(owner, data, str(version_id)).session_id
+    quote = str(uuid4())
+    with factory.begin() as db:
+        db.execute(text("INSERT INTO reference_library (id, diagnosis_key, item_key, status, source_id, source_title, "
+                        "source_type, chunk_id, lines, lines_hash) VALUES (:id, :d, 'final_diagnosis', 'approved', 's', "
+                        "'Book', 'textbook', 'c', jsonb_build_array('x line'), 'h')"),
+                   {"id": quote, "d": reference_library.diagnosis_key(blueprint)})
+        db.execute(text("UPDATE simulation_sessions SET is_completed = true, state_json = jsonb_set(jsonb_set(state_json, "
+                        "'{is_completed}', 'true'), '{case_version_id}', to_jsonb(CAST(:v AS text))) WHERE id = :s"),
+                   {"s": sid, "v": str(version_id)})
+    reference_library.clear_cache()
+    try:
+        url = f"/api/v1/simulation/sessions/{sid}/evaluation"
+        first = client.get(url)
+        assert first.status_code == 200 and first.json()["references_version"]
+        _uncertify(factory, version_id)
+        for cache in (tutor_evaluator._LOCAL_EVALUATIONS, tutor_evaluator._COMPLETED_SESSIONS, tutor_evaluator._QUICK_REPORTS):
+            cache.clear()
+        monkeypatch.setattr(tutor_evaluator, "EVALUATOR_VERSION", "later")
+        for query in ("", "?refresh=true", "?lang=ar", "?judge=false"):
+            again = client.get(url + query)
+            assert again.status_code == 200, (query, again.text)
+            assert again.json()["evaluation_id"] == first.json()["evaluation_id"]
+    finally:
+        with factory.begin() as db:
+            db.execute(text("DELETE FROM reference_library WHERE id = :id"), {"id": quote})
+        reference_library.clear_cache()
 
 
 def test_an_overdue_test_session_on_an_uncertified_version_is_closed_not_hidden(stored_case, client):

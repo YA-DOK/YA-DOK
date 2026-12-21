@@ -133,3 +133,12 @@ def test_every_route_of_the_app_is_reportable():
     paths = list(app.openapi()["paths"])
     assert len(paths) > 30
     assert [p for p in paths if not _ROUTE.fullmatch(p)] == []
+
+
+def test_public_codes_are_found_inside_exception_groups():
+    class Timeout(Exception):
+        public_code = "judge_timeout"
+
+    group = ExceptionGroup("g", [ValueError("x"), ExceptionGroup("h", [Timeout("private")])])
+    codes = observability._public_codes({"exc_info": (type(group), group, None)})
+    assert list(codes.values()) == ["judge_timeout"]

@@ -49,8 +49,9 @@ allowlist**, each field is checked against the only shape it may have, and **no 
 text is sent at all**. A second layer, the last stop before the network, sends only
 reports built that way, in an envelope with our own headers.
 
-What is sent: error type; stack trace (server: file, function, line and code; browser:
-built file and position, which Sentry maps back when source maps are uploaded); the
+What is sent: error type; stack trace (backend: file, function, line and code;
+frontend: built file and position, plus the built code on its server, which Sentry maps
+back to our source when source maps are uploaded); the
 route **template** (`/api/v1/simulation/sessions/{session_id}`, `/simulation/[id]`);
 HTTP method; for a logged error, where it was logged (logger, function, line);
 runtime/OS versions, release, environment. Error **messages are always replaced** with
@@ -101,7 +102,7 @@ in logs never contain bound values either.
 2. `alembic upgrade heads`. If something else holds the tables for 10 seconds it stops with
    `lock timeout`: nothing was changed, run it again.
 3. If it stops and names live cases, their approval does not match what is stored. Archive
-   them (or approve and publish a new version), then run it again.
+   them, run it again, then bring them back as described below.
 4. If it warns about unfinished sessions, they are on versions without a valid approval.
    Nothing needs to be done: students start again on a valid case.
 

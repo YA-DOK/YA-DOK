@@ -112,6 +112,14 @@ async def get_simulation_evaluation(
             409,
             "AI Evaluation is available only after simulation completion.",
         )
+    if not getattr(session, "case_version_certified", True):
+        # No new grade against a case without a valid approval. The report the student
+        # already got stays readable as it is: it can never be rebuilt, so a newer
+        # evaluator, another language or changed references do not replace it.
+        kept = await run_in_threadpool(_stored_report, pg, session.session_id, user, None)
+        if kept is None:
+            raise CaseVersionNotCertified()
+        return kept
     key = f"{session.session_id}:{lang}"
     library = await run_in_threadpool(snapshot_for, diagnosis_key(full_blueprint or session.case_data))
 
@@ -124,11 +132,6 @@ async def get_simulation_evaluation(
         if stored is not None and _still_current(stored, library):
             _LOCAL_EVALUATIONS[key] = stored
             return stored
-
-    # A report already given stays readable; a new grade is only made against a case
-    # version that has a valid clinical approval.
-    if not getattr(session, "case_version_certified", True):
-        raise CaseVersionNotCertified()
 
     judge_llm = _optional_judge()
     # One evaluation per session and language at a time: a second request
@@ -211,8 +214,9 @@ async def _load_for_evaluation(
 
 
 def _stored_report(
-    pg: Any, session_id: str, user: dict[str, Any], lang: str
+    pg: Any, session_id: str, user: dict[str, Any], lang: str | None
 ) -> SimulationEvaluationReport | None:
+    """The saved report if this evaluator wrote it in ``lang``; ``lang=None`` = whatever is saved."""
     if pg is None:
         return None
     try:
@@ -230,8 +234,10 @@ def _stored_report(
             if (
                 existing is not None
                 and isinstance(existing.report_json, dict)
-                and existing.report_json.get("evaluator_version") == EVALUATOR_VERSION
-                and existing.report_json.get("language", "en") == lang
+                and (lang is None or (
+                    existing.report_json.get("evaluator_version") == EVALUATOR_VERSION
+                    and existing.report_json.get("language", "en") == lang
+                ))
             ):
                 return SimulationEvaluationReport.model_validate(existing.report_json)
     except Exception as exc:  # noqa: BLE001 - a cache miss must never block the report

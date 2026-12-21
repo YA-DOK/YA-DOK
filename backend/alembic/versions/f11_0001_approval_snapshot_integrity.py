@@ -54,9 +54,12 @@ role) can disable triggers, as in any PostgreSQL. The Supabase API roles
 (anon, authenticated, service_role) get no privilege at all on these tables.
 The downgrade does not give privileges back.
 """
+import logging
 from collections.abc import Sequence
 
 from alembic import op
+
+logger = logging.getLogger("alembic.runtime.migration")
 
 revision: str = "f11_0001"
 down_revision: str | Sequence[str] | None = "f10_0001"
@@ -65,6 +68,10 @@ depends_on: str | Sequence[str] | None = None
 
 _FINGERPRINT = "encode(sha256(convert_to({col}::text, 'UTF8')), 'hex')"
 LIVE_CASE_CONSTRAINT = "yadok_live_case_requires_certified_version"
+_STRANDED = (
+    "f11_0001: %s unfinished session(s) are on case versions without a valid approval; "
+    "the application will not continue them"
+)
 _CLINICAL_TABLES = "public.cases, public.case_versions, public.case_review_approvals"
 _TRIGGER_FUNCTIONS = (
     "yadok_fingerprint_approval()",
@@ -325,7 +332,6 @@ def _verify_existing_data() -> None:
         DO $$
         DECLARE
             uncertified text;
-            stranded bigint;
         BEGIN
             SELECT string_agg(c.case_code, ', ' ORDER BY c.case_code) INTO uncertified
             FROM public.cases c
@@ -340,29 +346,42 @@ def _verify_existing_data() -> None:
               );
             IF uncertified IS NOT NULL THEN
                 RAISE EXCEPTION
-                    'f11_0001 stopped: these live cases have no approval matching their stored blueprint: %. Archive them or approve a new version, then run the upgrade again. Nothing was changed.',
+                    'f11_0001 stopped: these live cases have no approval matching their stored blueprint: %. Archive them, then run the upgrade again. Nothing was changed.',
                     uncertified
                     USING ERRCODE = 'check_violation', CONSTRAINT = '{LIVE_CASE_CONSTRAINT}';
-            END IF;
-
-            SELECT count(*) INTO stranded
-            FROM public.simulation_sessions s
-            JOIN public.case_versions v ON v.id = s.case_version_id
-            WHERE NOT s.is_completed
-              AND NOT EXISTS (
-                  SELECT 1 FROM public.case_review_approvals a
-                  WHERE a.case_version_id = v.id
-                    AND a.snapshot_sha256 = {_FINGERPRINT.format(col="v.blueprint")}
-              );
-            IF stranded > 0 THEN
-                RAISE WARNING
-                    'f11_0001: % unfinished session(s) are on case versions without a valid approval; the application will not continue them',
-                    stranded;
             END IF;
         END
         $$
         """
     )
+    stranded = f"""
+        SELECT count(*)
+        FROM public.simulation_sessions s
+        JOIN public.case_versions v ON v.id = s.case_version_id
+        WHERE NOT s.is_completed
+          AND NOT EXISTS (
+              SELECT 1 FROM public.case_review_approvals a
+              WHERE a.case_version_id = v.id
+                AND a.snapshot_sha256 = {_FINGERPRINT.format(col="v.blueprint")}
+          )
+    """
+    if op.get_context().as_sql:
+        op.execute(
+            f"""
+            DO $$
+            DECLARE
+                stranded bigint := ({stranded});
+            BEGIN
+                IF stranded > 0 THEN
+                    RAISE WARNING '{_STRANDED.replace("%s", "%")}', stranded;
+                END IF;
+            END
+            $$
+            """
+        )
+    elif count := op.get_bind().exec_driver_sql(stranded).scalar():
+        # Logged here: server notices are not shown by the alembic command.
+        logger.warning(_STRANDED, count)
 
 
 def _lock_down_privileges() -> None:
