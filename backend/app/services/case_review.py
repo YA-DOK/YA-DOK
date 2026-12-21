@@ -23,6 +23,7 @@ from app.services.case_lifecycle import (
     PublicationBlocked,
     _public_metadata_issues,
 )
+from app.services.case_playability import version_is_certified
 
 
 def blueprint_hash(payload: dict) -> str:
@@ -67,11 +68,11 @@ def approve_new_snapshot(db: Session, case_code: str, blueprint: CaseBlueprintV3
         raise CaseNotFound()
     payload = blueprint.model_dump(mode="json")
     digest = blueprint_hash(payload)
-    if last.blueprint == payload:
-        previous = db.scalar(select(CaseReviewApproval).where(CaseReviewApproval.case_version_id == last.id))
-        if previous and previous.blueprint_sha256 == digest:
-            return ApprovalResult(case_code, last.version_number, "approved_pending_publication", True)
-        raise PublicationBlocked(["latest snapshot is missing its matching approval audit record"])
+    # "Already approved" only if it really is: the same content (compared by hash, because
+    # 240 == 240.0 in Python) AND a valid approval. Otherwise, e.g. a legacy approval that
+    # certifies nothing, this approval becomes a new version.
+    if blueprint_hash(last.blueprint) == digest and version_is_certified(db, last.id):
+        return ApprovalResult(case_code, last.version_number, "approved_pending_publication", True)
 
     version = CaseVersion(case_id=case.id, version_number=last.version_number + 1, blueprint=payload)
     db.add(version)

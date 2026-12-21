@@ -1,17 +1,18 @@
 """f11_0001 on a database that already holds f10-era data: verified, never silently trusted.
 
-Builds, under f10, the three states the review reproduced: a correctly approved live
-case, a live case whose approved blueprint was reformatted afterwards (240 -> 240.0,
-allowed by f10's JSONB-value freeze), and a live case whose approval was deleted.
-The upgrade must stop and name the two bad cases without changing anything; once they
-are archived it must succeed, keep the bad approvals as history that certifies
-nothing, and refuse to restore them.
+Builds, under f10, the states the reviews reproduced: a correctly approved live case, a
+live case whose approved blueprint was reformatted afterwards (240 -> 240.0, allowed by
+f10's JSONB-value freeze), one whose approval was deleted, and approvals with malformed
+receipts. The upgrade must stop and name the bad live cases without changing anything;
+once they are archived it must succeed, keep the bad approvals as history that certifies
+nothing, and refuse to restore them. A restore racing with the upgrade must not get past it.
 
 Runs only against the isolated local test database; leaves it at the latest revision.
 """
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 from uuid import uuid4
 
@@ -46,6 +47,8 @@ def migrated(monkeypatch):
     try:
         yield engine, config, created
     finally:
+        with engine.begin() as conn:  # archived cases never block the upgrade
+            conn.execute(text("UPDATE cases SET archived_at = now() WHERE id = ANY(:c)"), {"c": created})
         command.upgrade(config, "heads")
         with engine.begin() as conn:
             versions = conn.execute(
@@ -58,7 +61,7 @@ def migrated(monkeypatch):
         engine.dispose()
 
 
-def _live_case(conn, created, label: str) -> tuple:
+def _live_case(conn, created, label: str, claimed_receipt: str | None = None) -> tuple:
     case_id, version_id = uuid4(), uuid4()
     created.append(case_id)
     code = f"F11-{label}-{case_id.hex[:8]}".upper()
@@ -73,7 +76,7 @@ def _live_case(conn, created, label: str) -> tuple:
             "INSERT INTO case_review_approvals (case_version_id, reviewer_user_id, reviewer_name, "
             "evidence_reference, blueprint_sha256) VALUES (:v, :u, 'Dr Test', 'test', :h)"
         ),
-        {"v": version_id, "u": uuid4(), "h": receipt(blueprint)},
+        {"v": version_id, "u": uuid4(), "h": claimed_receipt or receipt(blueprint)},
     )
     conn.execute(text("UPDATE cases SET published_version_number = 1 WHERE id = :c"), {"c": case_id})
     return case_id, version_id, code
@@ -99,7 +102,7 @@ def test_upgrade_verifies_existing_approvals(migrated):
         )
         conn.execute(text("DELETE FROM case_review_approvals WHERE case_version_id = :v"), {"v": orphan_version})
 
-    with pytest.raises(RuntimeError) as stopped:
+    with pytest.raises(DBAPIError) as stopped:
         command.upgrade(config, "f11_0001")
     message = str(stopped.value)
     assert reformatted_code in message and orphan_code in message and good_code not in message
@@ -123,3 +126,69 @@ def test_upgrade_verifies_existing_approvals(migrated):
             text("SELECT archived_at IS NULL AND published_version_number = 1 FROM cases WHERE id = :c"),
             {"c": good_case},
         ).scalar()
+
+
+def test_malformed_legacy_receipts_are_kept_as_history(migrated):
+    engine, config, created = migrated
+    with engine.begin() as conn:
+        good = receipt({"schema_version": "3.2", "age_months": 240})
+        versions = [_live_case(conn, created, f"m{i}", claimed)[1]
+                    for i, claimed in enumerate(("short", good.upper(), "z" * 64))]
+        conn.execute(text("UPDATE cases SET archived_at = now() WHERE id = ANY(:c)"), {"c": created})
+    command.upgrade(config, "f11_0001")
+    with engine.connect() as conn:
+        for version_id in versions:
+            assert _snapshot(conn, version_id) is None
+            assert conn.execute(
+                text("SELECT count(*) FROM case_review_approvals WHERE case_version_id = :v"), {"v": version_id}
+            ).scalar() == 1
+
+
+def test_downgrade_and_upgrade_again_keeps_certification(migrated):
+    engine, config, created = migrated
+    with engine.begin() as conn:
+        _, version_id, _ = _live_case(conn, created, "again")
+    command.upgrade(config, "f11_0001")
+    with engine.connect() as conn:
+        first = _snapshot(conn, version_id)
+    command.downgrade(config, "f10_0001")
+    command.upgrade(config, "f11_0001")
+    with engine.connect() as conn:
+        assert first is not None and _snapshot(conn, version_id) == first
+
+
+def test_a_restore_racing_with_the_upgrade_cannot_get_past_it(migrated):
+    """An open transaction is restoring a bad case when the upgrade starts. The upgrade waits
+    for it, then judges the restored case and stops: never a live uncertified case after f11."""
+    engine, config, created = migrated
+    with engine.begin() as conn:
+        case_id, _, code = _live_case(conn, created, "race", "short")
+        conn.execute(text("UPDATE cases SET archived_at = now() WHERE id = :c"), {"c": case_id})
+    outcome: list = []
+
+    def upgrade():
+        try:
+            command.upgrade(config, "f11_0001")
+            outcome.append(None)
+        except Exception as exc:  # noqa: BLE001 - reported to the test
+            outcome.append(exc)
+
+    with engine.connect() as racing:
+        racing.execute(text("UPDATE cases SET archived_at = NULL WHERE id = :c"), {"c": case_id})
+        thread = threading.Thread(target=upgrade, daemon=True)
+        thread.start()
+        thread.join(1.5)
+        assert thread.is_alive(), "the upgrade must wait for the open transaction"
+        racing.commit()
+    thread.join(20)
+    assert outcome and isinstance(outcome[0], DBAPIError) and code in str(outcome[0])
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "f10_0001"
+
+
+def test_upgrade_refuses_an_isolation_level_that_would_judge_old_data(migrated, monkeypatch):
+    _, config, _ = migrated
+    monkeypatch.setenv("PGOPTIONS", "-c default_transaction_isolation=repeatable\\ read")
+    with pytest.raises(DBAPIError, match="READ COMMITTED"):
+        command.upgrade(config, "f11_0001")
+    monkeypatch.delenv("PGOPTIONS")

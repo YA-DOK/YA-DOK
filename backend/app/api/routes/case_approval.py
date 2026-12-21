@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.api.routes.cases import require_admin
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.db_errors import integrity_rule
 from app.core.security import get_current_user
 from app.schemas.case_blueprint import CaseBlueprintV32
 from app.services.case_lifecycle import CaseArchived, CaseNotFound, PublicationBlocked
@@ -59,8 +60,11 @@ def approve_case(
     except PublicationBlocked as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail={"message": "Approval blocked: correct content/review issues", "blocker_count": len(exc.issues)}) from None
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
+        if integrity_rule(exc) == "yadok_approval_receipt_mismatch":
+            # The database stored something other than what was approved: nothing was recorded.
+            raise HTTPException(status_code=409, detail="The stored case does not match the approved content; nothing was approved") from None
         raise HTTPException(status_code=409, detail="Concurrent review conflict; reload and retry") from None
     except Exception:
         db.rollback()

@@ -136,6 +136,23 @@ def archive_case(db: Session, case_code: str) -> LifecycleResult:
     return _result(case, unchanged=unchanged)
 
 
+def unpublish_archived_case(db: Session, case_code: str) -> LifecycleResult:
+    """Return an archived case to draft: clear only its published pointer.
+
+    The way out for a case whose published version has no valid approval: it cannot be
+    restored as published, and approving a new version needs a restored case. After this,
+    restore (as a draft, invisible to students), approve, publish. Every version, approval
+    and session stays as it is.
+    """
+    case = _locked_case(db, case_code)
+    if case.archived_at is None:
+        raise PublicationBlocked(["archive the case before returning it to draft"])
+    unchanged = case.published_version_number is None
+    if not unchanged:
+        case.published_version_number = None
+    return _result(case, unchanged=unchanged)
+
+
 def restore_case(db: Session, case_code: str) -> LifecycleResult:
     """Un-archive. A published pointer must still name a certified version (checked
     here for a clear 409; the database checks it again at commit)."""

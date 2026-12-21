@@ -20,6 +20,7 @@ from app.services.case_lifecycle import (
     archive_case,
     publish_case_version,
     restore_case,
+    unpublish_archived_case,
 )
 
 router = APIRouter(
@@ -91,3 +92,9 @@ def archive(case_code: str, db: Annotated[Session, Depends(get_db)]):
 @router.post("/{case_code}/restore", response_model=CaseLifecycleResponse)
 def restore(case_code: str, db: Annotated[Session, Depends(get_db)]):
     return _apply(db, lambda: restore_case(db, case_code))
+
+
+@router.post("/{case_code}/unpublish", response_model=CaseLifecycleResponse)
+def unpublish(case_code: str, db: Annotated[Session, Depends(get_db)]):
+    """Archived cases only: return to draft so the case can be restored, approved and published again."""
+    return _apply(db, lambda: unpublish_archived_case(db, case_code))

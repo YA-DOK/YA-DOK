@@ -10,6 +10,7 @@ from sqlalchemy.exc import DBAPIError
 
 INTEGRITY_RULES = frozenset({
     "yadok_live_case_requires_certified_version",
+    "yadok_approval_receipt_mismatch",
     "yadok_approvals_append_only",
     "yadok_approved_version_frozen",
 })

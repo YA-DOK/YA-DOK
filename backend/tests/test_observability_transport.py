@@ -1,51 +1,87 @@
-"""Real Sentry SDK, real FastAPI app, in-memory transport: nothing private may reach the wire.
+"""Real Sentry SDK, real FastAPI app, real HTTP: what reaches the "Sentry server" is searched.
 
-Every probe puts a unique marker into the place a leak could come from (exception
-messages of Pydantic/FastAPI/SQLAlchemy and chained causes, our own f-strings, log
-arguments, Referer/custom headers, concrete URL paths, query strings, incoming
-sampled traces) and then searches every byte the SDK tried to send.
+A local HTTP server plays Sentry, so the check covers everything on the wire: request
+line and headers, envelope headers, item headers and payloads. Every probe puts a marker
+into a place a leak could come from.
 """
 from __future__ import annotations
 
+import gzip
+import json
 import logging
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import pytest
 import sentry_sdk
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
-from sentry_sdk.envelope import Envelope
-from sentry_sdk.transport import Transport
 from sqlalchemy import create_engine, text
 
 from app.core import observability
 
-MARK = "SECRET-MARKER-7f3a"
-SESSION_ID = "9d0b6c3e-1111-4c2b-8a77-5e5e5e5e5e5e"
+MARK = "SECRET-MARKER-" + "7f3a"
+SESSION_ID = "9d0b6c3e-1111-4c2b-8a77-" + "5e5e5e5e5e5e"
+LEAKS = (MARK, SESSION_ID, "203.0.113.9", "example.com", "771a43a4192642f0b136d5159a501700")
 
 
-class CapturingTransport(Transport):
-    def __init__(self, options: dict[str, Any] | None = None) -> None:
-        super().__init__(options)
-        self.envelopes: list[Envelope] = []
+class Wire:
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str]] = []  # (request line + headers, decoded body)
 
-    def capture_envelope(self, envelope: Envelope) -> None:
-        self.envelopes.append(envelope)
+    def everything(self) -> str:
+        return "\n".join(head + "\n" + body for head, body in self.requests)
 
-    def flush(self, timeout: float, callback: Any = None) -> None:
-        return None
-
-    def wire(self) -> str:
-        chunks = []
-        for envelope in self.envelopes:
-            for item in envelope.items:
-                chunks.append(item.get_bytes().decode("utf-8", "replace"))
-        return "\n".join(chunks)
+    def items(self) -> list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]]:
+        """(envelope headers, item header, payload) for every item received."""
+        found = []
+        for _, body in self.requests:
+            lines = body.strip().split("\n")
+            envelope = json.loads(lines[0])
+            for header, payload in zip(lines[1::2], lines[2::2], strict=True):
+                found.append((envelope, json.loads(header), json.loads(payload)))
+        return found
 
     def events(self) -> list[dict[str, Any]]:
-        return [item.payload.json for envelope in self.envelopes for item in envelope.items
-                if item.type == "event" and item.payload.json]
+        return [payload for _, header, payload in self.items() if header["type"] == "event"]
+
+
+@pytest.fixture
+def wire():
+    received = Wire()
+
+    class Sentry(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            if self.headers.get("Content-Encoding") == "gzip":
+                body = gzip.decompress(body)
+            received.requests.append((f"{self.requestline}\n{self.headers}", body.decode("utf-8")))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args: Any) -> None:
+            return None
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Sentry)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    received.dsn = f"http://public@127.0.0.1:{server.server_port}/1"  # type: ignore[attr-defined]
+    yield received
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def sentry(wire, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(observability.settings, "sentry_dsn", wire.dsn)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    assert observability.init_sentry() is True
+    yield wire
+    sentry_sdk.get_client().close()
+    sentry_sdk.init()
 
 
 class PublicFailure(Exception):
@@ -59,17 +95,25 @@ class Reply(BaseModel):
 
 def _app() -> FastAPI:
     app = FastAPI()
+    router = APIRouter(prefix="/simulation/sessions")
     engine = create_engine("sqlite://", hide_parameters=True)
+    log = logging.getLogger("app.test")
 
-    @app.get("/api/v1/simulation/sessions/{session_id}/pydantic")
+    @app.middleware("http")
+    async def early(request: Request, call_next):
+        if request.headers.get("x-fail-early"):
+            raise RuntimeError(f"before routing {request.url}")
+        return await call_next(request)
+
+    @router.get("/{session_id}/pydantic")
     def pydantic_error(session_id: str):
         Reply.model_validate({"text": MARK, "turns": f"not-a-number {MARK}"})
 
-    @app.get("/api/v1/simulation/sessions/{session_id}/response", response_model=Reply)
+    @router.get("/{session_id}/response", response_model=Reply)
     def response_error(session_id: str):
         return {"text": MARK, "turns": MARK}
 
-    @app.get("/api/v1/simulation/sessions/{session_id}/database")
+    @router.get("/{session_id}/database")
     def database_error(session_id: str):
         try:
             raise ValueError(f"value {MARK} rejected")
@@ -77,37 +121,45 @@ def _app() -> FastAPI:
             with engine.connect() as conn:
                 conn.execute(text("SELECT * FROM missing_table WHERE note = :n"), {"n": MARK})
 
-    @app.get("/api/v1/simulation/sessions/{session_id}/fstring")
+    @router.get("/{session_id}/fstring")
     def fstring_error(session_id: str):
-        raise RuntimeError(f"student wrote {MARK}")
+        error = RuntimeError(f"student wrote {MARK}")
+        error.add_note(MARK)
+        raise error
 
-    @app.get("/api/v1/simulation/sessions/{session_id}/logged")
+    @router.get("/{session_id}/dynamic")
+    def dynamic_names(session_id: str):
+        code = compile("def f():\n    raise type(NAME, (Exception,), {})()\nf()", f"/tmp/{MARK}.py", "exec")
+        exec(code, {"NAME": f"Error {MARK}", "__name__": MARK})  # noqa: S102 - our own test code
+
+    @router.get("/{session_id}/logged")
     def logged_error(session_id: str):
-        logging.getLogger("app.test").error("turn failed for %s", MARK)
+        log.error("turn failed for %s", MARK)
+        log.error(f"already formatted {MARK}")
+        log.error("with extra", extra={"answer": MARK})
+        logging.getLogger(f"app {MARK}").error(MARK)
         return {"ok": True}
 
-    @app.get("/api/v1/simulation/sessions/{session_id}/public")
+    @router.get("/{session_id}/sdk")
+    def sdk_calls(session_id: str):
+        scope = sentry_sdk.get_isolation_scope()
+        scope.set_user({"id": MARK})
+        scope.set_tag("answer", MARK)
+        scope.set_transaction_name(f"/x/{MARK}", source="route")
+        scope.fingerprint = [MARK]
+        scope.add_attachment(bytes=MARK.encode(), filename=f"{MARK}.txt")
+        sentry_sdk.capture_message(MARK)
+        sentry_sdk.capture_event({"message": MARK, "type": "check_in", "check_in_id": MARK, "monitor_slug": MARK})
+        with sentry_sdk.start_span(name=MARK):
+            pass
+        return {"ok": True}
+
+    @router.get("/{session_id}/public")
     def public_error(session_id: str):
         raise PublicFailure(f"judge timed out on {MARK}")
 
+    app.include_router(router, prefix="/api/v1")
     return app
-
-
-@pytest.fixture
-def sentry(monkeypatch: pytest.MonkeyPatch):
-    def start(rate: float = 0.0) -> CapturingTransport:
-        transport = CapturingTransport()
-        real_init = sentry_sdk.init
-        monkeypatch.setattr(observability.settings, "sentry_dsn", "https://public@o1.ingest.sentry.io/1")
-        monkeypatch.setattr(observability.settings, "sentry_traces_sample_rate", rate)
-        monkeypatch.setattr(sentry_sdk, "init", lambda **kw: real_init(transport=transport, **kw))
-        assert observability.init_sentry() is True
-        monkeypatch.setattr(sentry_sdk, "init", real_init)
-        return transport
-
-    yield start
-    sentry_sdk.get_client().close()
-    sentry_sdk.init()
 
 
 HOSTILE_HEADERS = {
@@ -117,69 +169,67 @@ HOSTILE_HEADERS = {
     "Cookie": f"sb={MARK}",
     "X-Forwarded-For": "203.0.113.9",
     "User-Agent": f"probe {MARK}",
-    "baggage": f"sentry-user_id={MARK}",
-    "Content-Type": "application/json",
+    "Accept": MARK,
+    "Content-Type": f"application/{MARK}",
+    # A continued trace: its baggage would otherwise be copied into the envelope headers.
+    "sentry-trace": "771a43a4192642f0b136d5159a501700-1234567890abcdef-1",
+    "baggage": f"sentry-trace_id=771a43a4192642f0b136d5159a501700,sentry-sampled=true,sentry-sample_rate=1,"
+               f"sentry-user_id={MARK},sentry-transaction={MARK}",
 }
 
 
-@pytest.mark.parametrize("probe", ["pydantic", "response", "database", "fstring", "logged", "public"])
-def test_no_marker_reaches_the_transport(sentry, probe: str) -> None:
-    transport = sentry()
-    client = TestClient(_app(), raise_server_exceptions=False)
-    client.get(f"/api/v1/simulation/sessions/{SESSION_ID}/{probe}?code={MARK}", headers=HOSTILE_HEADERS)
+def _get(probe: str, **headers: str) -> None:
+    TestClient(_app(), raise_server_exceptions=False).get(
+        f"/api/v1/simulation/sessions/{SESSION_ID}/{probe}?code={MARK}", headers={**HOSTILE_HEADERS, **headers})
     sentry_sdk.flush()
-    wire = transport.wire()
-    assert transport.events(), f"{probe}: expected an error event"
-    for leak in (MARK, SESSION_ID, "203.0.113.9", "example.com"):
-        assert leak not in wire, f"{probe}: {leak} reached Sentry:\n{wire[:2000]}"
 
 
-def test_event_keeps_what_debugging_needs(sentry) -> None:
-    transport = sentry()
-    client = TestClient(_app(), raise_server_exceptions=False)
-    client.get(f"/api/v1/simulation/sessions/{SESSION_ID}/public", headers=HOSTILE_HEADERS)
+@pytest.mark.parametrize("probe", [
+    "pydantic", "response", "database", "fstring", "dynamic", "logged", "sdk", "public", "early"])
+def test_nothing_private_is_on_the_wire(sentry: Wire, probe: str) -> None:
+    _get(probe, **({"x-fail-early": "1"} if probe == "early" else {}))
+    assert sentry.events(), f"{probe}: expected an error event"
+    everything = sentry.everything()
+    for leak in LEAKS:
+        assert leak not in everything, f"{probe}: {leak} reached Sentry:\n{everything[:3000]}"
+    for envelope, header, payload in sentry.items():
+        assert header["type"] == "event"
+        assert set(envelope) <= {"event_id", "sent_at"}
+        assert set(payload) <= observability._SENT_KEYS
+
+
+def test_an_unknown_address_sends_nothing(sentry: Wire) -> None:
+    TestClient(_app()).get(f"/{MARK}", headers=HOSTILE_HEADERS)
     sentry_sdk.flush()
-    event = transport.events()[0]
+    assert sentry.requests == []
+
+
+def test_event_keeps_what_debugging_needs(sentry: Wire) -> None:
+    _get("public")
+    event = sentry.events()[0]
     exception = event["exception"]["values"][-1]
-    assert exception["type"] == "PublicFailure"
-    assert exception["value"] == "judge_timeout"
-    assert any(frame.get("function") == "public_error" for frame in exception["stacktrace"]["frames"])
-    assert event["transaction"] == "/api/v1/simulation/sessions/{session_id}/public"
-    assert event["request"]["url"] == event["transaction"]
-    assert event["request"]["method"] == "GET"
-    assert set(event["request"]["headers"]) <= {"content-type", "accept", "content-length"}
-    assert "content-type" in event["request"]["headers"]
-    assert "user" not in event and "breadcrumbs" not in event and "extra" not in event
+    assert exception["type"] == "PublicFailure" and exception["value"] == "judge_timeout"
+    frame = exception["stacktrace"]["frames"][-1]
+    assert frame["function"].endswith("public_error")
+    assert frame["filename"].endswith("test_observability_transport.py")
+    assert "raise PublicFailure" in frame["context_line"] and frame["lineno"] > 0
+    template = "/api/v1/simulation/sessions/{session_id}/public"
+    assert event["transaction"] == template
+    assert event["request"] == {"method": "GET", "url": template}
 
 
-def test_logged_error_keeps_the_template_only(sentry) -> None:
-    transport = sentry()
-    TestClient(_app()).get(f"/api/v1/simulation/sessions/{SESSION_ID}/logged")
-    sentry_sdk.flush()
-    event = transport.events()[0]
-    assert event["logentry"] == {"message": "turn failed for %s"}
+def test_logged_errors_say_where(sentry: Wire) -> None:
+    _get("logged")
+    messages = [event["logentry"]["message"] for event in sentry.events()]
+    assert len(messages) == 4
+    assert all(" at test_observability_transport." in m and "logged_error" in m for m in messages)
+    assert messages[0].startswith("logged by app.test ") and messages[3].startswith("logged by ? ")
 
 
-def test_incoming_sampled_trace_does_not_switch_tracing_on(sentry) -> None:
-    transport = sentry(rate=0.0)
-    trace = "771a43a4192642f0b136d5159a501700-1234567890abcdef-1"
-    TestClient(_app(), raise_server_exceptions=False).get(
-        f"/api/v1/simulation/sessions/{SESSION_ID}/logged?code={MARK}",
-        headers={"sentry-trace": trace, "baggage": "sentry-sampled=true,sentry-sample_rate=1"},
-    )
-    sentry_sdk.flush()
-    types = {item.type for envelope in transport.envelopes for item in envelope.items}
-    assert types <= {"event"}, f"tracing data sent with tracing off: {types}"
-    assert MARK not in transport.wire()
+def test_a_failing_scrubber_sends_nothing(sentry: Wire, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_args: Any) -> None:
+        raise RuntimeError(MARK)
 
-
-def test_spans_carry_route_templates_only_when_tracing_is_on(sentry) -> None:
-    transport = sentry(rate=1.0)
-    TestClient(_app(), raise_server_exceptions=False).get(
-        f"/api/v1/simulation/sessions/{SESSION_ID}/logged?code={MARK}", headers=HOSTILE_HEADERS,
-    )
-    sentry_sdk.flush()
-    sentry_sdk.get_client().flush()
-    wire = transport.wire()
-    for leak in (MARK, SESSION_ID, "203.0.113.9"):
-        assert leak not in wire, f"span leaked {leak}:\n{wire[:2000]}"
+    monkeypatch.setattr(observability, "_exception_values", broken)
+    _get("fstring")
+    assert sentry.requests == []

@@ -6,7 +6,9 @@ Every row it creates is removed again.
 """
 from __future__ import annotations
 
+import json
 import os
+import random
 import threading
 from pathlib import Path
 from uuid import uuid4
@@ -16,6 +18,8 @@ from pg_evidence import purge_approvals, receipt
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
+
+from app.core.db_errors import integrity_rule
 
 REQUIRED_REVISION = "f11_0001"
 
@@ -166,11 +170,13 @@ def test_api_roles_cannot_execute_security_definer_helpers(engine):
         roles = {r for (r,) in conn.execute(text("SELECT rolname FROM pg_roles"))}
         if not {"anon", "authenticated"} <= roles:
             pytest.skip("Supabase API roles not present in this database")
-        for fn in ("handle_new_user", "yadok_require_publish_approval", "yadok_fingerprint_approval", "yadok_protect_approval"):
+        for fn in ("handle_new_user()", "yadok_require_publish_approval()", "yadok_freeze_approved_blueprint()",
+                   "yadok_fingerprint_approval()", "yadok_protect_approval()", "yadok_canonical_json(jsonb)",
+                   "yadok_canonical_sha256(jsonb)"):
             for role in ("anon", "authenticated"):
                 allowed = conn.execute(
                     text("SELECT has_function_privilege(:r, :f, 'EXECUTE')"),
-                    {"r": role, "f": f"public.{fn}()"},
+                    {"r": role, "f": f"public.{fn}"},
                 ).scalar()
                 assert allowed is False, f"{role} can still execute {fn}"
 
@@ -218,7 +224,7 @@ def test_fingerprint_is_computed_by_the_database(engine):
                 "evidence_reference, blueprint_sha256, snapshot_sha256) "
                 "VALUES (:v, :u, 'r', 'e', :h, 'forged')"
             ),
-            {"v": version_id, "u": uuid4(), "h": "a" * 64},
+            {"v": version_id, "u": uuid4(), "h": receipt({"schema_version": "3.2"})},
         )
     with eng.connect() as conn:
         stored, expected = conn.execute(
@@ -267,29 +273,102 @@ def test_approvals_cannot_be_truncated(engine):
         conn.execute(text("TRUNCATE case_review_approvals CASCADE"))
 
 
-def test_receipt_must_be_a_sha256(engine):
+def _insert_approval(conn, version_id, claimed_receipt: str) -> None:
+    conn.execute(
+        text(
+            "INSERT INTO case_review_approvals (case_version_id, reviewer_user_id, reviewer_name, "
+            "evidence_reference, blueprint_sha256) VALUES (:v, :u, 'r', 'e', :h)"
+        ),
+        {"v": version_id, "u": uuid4(), "h": claimed_receipt},
+    )
+
+
+@pytest.mark.parametrize("claimed", ["a" * 64, "not-a-hash", "", "UPPER"])
+def test_a_fabricated_or_malformed_receipt_is_refused(engine, claimed):
     eng, created = engine
     with eng.begin() as conn:
         _, version_id = _case_with_version(conn, created)
-    with pytest.raises(DBAPIError, match="hash_format"), eng.begin() as conn:
+    if claimed == "UPPER":
+        claimed = receipt({"schema_version": "3.2"}).upper()
+    with pytest.raises(DBAPIError) as refused, eng.begin() as conn:
+        _insert_approval(conn, version_id, claimed)
+    assert integrity_rule(refused.value) == "yadok_approval_receipt_mismatch"
+
+
+def test_a_receipt_for_what_was_read_before_an_edit_is_refused(engine):
+    """The reviewer read version A; the draft became B; approving with A's receipt must not certify B."""
+    eng, created = engine
+    with eng.begin() as conn:
+        _, version_id = _case_with_version(conn, created, '{"schema_version": "3.2", "dose_mg": 240}')
+    reviewed = receipt({"schema_version": "3.2", "dose_mg": 240})
+    with eng.begin() as conn:
         conn.execute(
-            text(
-                "INSERT INTO case_review_approvals (case_version_id, reviewer_user_id, reviewer_name, "
-                "evidence_reference, blueprint_sha256) VALUES (:v, :u, 'r', 'e', 'not-a-hash')"
-            ),
-            {"v": version_id, "u": uuid4()},
+            text("UPDATE case_versions SET blueprint = '{\"schema_version\": \"3.2\", \"dose_mg\": 2400}' WHERE id = :v"),
+            {"v": version_id},
         )
+    with pytest.raises(DBAPIError) as refused, eng.begin() as conn:
+        _insert_approval(conn, version_id, reviewed)
+    assert integrity_rule(refused.value) == "yadok_approval_receipt_mismatch"
+    with eng.connect() as conn:
+        assert not _certified(conn, version_id)
 
 
-def test_api_roles_cannot_truncate_clinical_tables(engine):
+def test_database_and_application_compute_the_same_receipt(engine):
+    """Property test: yadok_canonical_sha256 (SQL) == blueprint_hash (Python) on hostile content."""
+    from app.services.case_review import blueprint_hash
+
+    rng = random.Random(20261221)
+    alphabet = "aZ_0 \"\\/\n\r\t\b\f\x01\x1f\x7f\u0085\u2028é ضعسؤ😀𝒳\ufeff<&'%:"
+
+    def word() -> str:
+        return "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 8)))
+
+    def number() -> float | int:
+        return rng.choice([
+            rng.randint(-10**25, 10**25), rng.randint(0, 300), float(rng.randint(-999, 999)),
+            round(rng.uniform(0, 300), 1), rng.uniform(-1, 1), rng.random() * 10 ** rng.randint(-20, 14),
+        ])
+
+    def value(depth: int):
+        kind = rng.randint(0, 6 if depth < 4 else 4)
+        if kind <= 1:
+            return word()
+        if kind <= 3:
+            return number()
+        if kind == 4:
+            return rng.choice([True, False, None, "", [], {}])
+        if kind == 5:
+            return [value(depth + 1) for _ in range(rng.randint(0, 4))]
+        return {word(): value(depth + 1) for _ in range(rng.randint(0, 5))}
+
     eng, _ = engine
     with eng.connect() as conn:
+        for _ in range(400):
+            payload = {"content": [value(0) for _ in range(6)]}
+            stored = conn.execute(
+                text("SELECT public.yadok_canonical_sha256(CAST(:p AS jsonb))"), {"p": json.dumps(payload)}
+            ).scalar()
+            assert stored == blueprint_hash(payload), payload
+        # Numbers the two languages print differently never match: refused, not accepted.
+        assert conn.execute(text("SELECT public.yadok_canonical_sha256('1.5e400')")).scalar() is not None
+        assert conn.execute(text("SELECT public.yadok_canonical_sha256(CAST(:p AS jsonb))"),
+                            {"p": "0." + "0" * 400 + "1"}).scalar() is None
+
+
+def test_api_roles_have_no_access_to_clinical_tables(engine):
+    eng, _ = engine
+    with eng.connect() as conn:
+        for role in ("anon", "authenticated", "service_role"):
+            for table in ("cases", "case_versions", "case_review_approvals"):
+                for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+                    allowed = conn.execute(
+                        text("SELECT has_table_privilege(:r, :t, :p)"), {"r": role, "t": f"public.{table}", "p": privilege}
+                    ).scalar()
+                    assert allowed is False, f"{role} can {privilege} {table}"
         for role in ("anon", "authenticated"):
-            for table in ("cases", "case_versions", "case_review_approvals", "simulation_sessions"):
-                allowed = conn.execute(
-                    text("SELECT has_table_privilege(:r, :t, 'TRUNCATE')"), {"r": role, "t": f"public.{table}"}
-                ).scalar()
-                assert allowed is False, f"{role} can TRUNCATE {table}"
+            assert conn.execute(
+                text("SELECT has_table_privilege(:r, 'public.simulation_sessions', 'TRUNCATE')"), {"r": role}
+            ).scalar() is False
 
 
 def test_restoring_an_unapproved_archived_case_is_refused(engine):
@@ -438,3 +517,46 @@ def test_publish_while_another_transaction_tries_to_delete_the_approval(engine):
         _publish(conn, case_id)
     with eng.connect() as conn:
         assert _certified(conn, version_id)
+
+
+ISOLATION = ["READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"]
+EDIT = "UPDATE case_versions SET blueprint = '{\"schema_version\": \"3.2\", \"late\": 1}' WHERE id = :v"
+
+
+@pytest.mark.parametrize("editor", ISOLATION)
+@pytest.mark.parametrize("approver", ISOLATION)
+def test_an_edit_with_an_older_view_cannot_change_an_approved_version(engine, editor, approver):
+    """The editor's transaction started before the approval and may not see it. At every
+    isolation level the edit must fail: by the freeze, or as a serialisation failure."""
+    eng, created = engine
+    with eng.begin() as conn:
+        case_id, version_id = _case_with_version(conn, created)
+    with eng.connect().execution_options(isolation_level=editor) as a:
+        assert a.execute(text("SELECT count(*) FROM case_review_approvals WHERE case_version_id = :v"),
+                         {"v": version_id}).scalar() == 0  # takes the snapshot
+        with eng.connect().execution_options(isolation_level=approver) as b, b.begin():
+            _approve(b, version_id)
+            _publish(b, case_id)
+        with pytest.raises(DBAPIError) as refused:
+            a.execute(text(EDIT), {"v": version_id})
+            a.commit()
+    assert integrity_rule(refused.value) == "yadok_approved_version_frozen" or refused.value.orig.sqlstate == "40001"
+    with eng.connect() as conn:
+        assert _certified(conn, version_id)
+
+
+@pytest.mark.parametrize("approver", ISOLATION)
+def test_an_approval_with_an_older_view_cannot_certify_a_later_edit(engine, approver):
+    eng, created = engine
+    with eng.begin() as conn:
+        _, version_id = _case_with_version(conn, created)
+    with eng.connect().execution_options(isolation_level=approver) as b:
+        b.execute(text("SELECT blueprint FROM case_versions WHERE id = :v"), {"v": version_id}).scalar()
+        with eng.begin() as a:
+            a.execute(text(EDIT), {"v": version_id})
+        with pytest.raises(DBAPIError) as refused:
+            _insert_approval(b, version_id, receipt({"schema_version": "3.2"}))  # what the reviewer read
+            b.commit()
+    assert integrity_rule(refused.value) == "yadok_approval_receipt_mismatch" or refused.value.orig.sqlstate == "40001"
+    with eng.connect() as conn:
+        assert not _certified(conn, version_id)

@@ -1,53 +1,46 @@
 /**
- * Shared, privacy-first Sentry options for every Next.js runtime, built on allowlists.
+ * Shared, privacy-first Sentry options for every Next.js runtime (server, edge,
+ * browser), built on allowlists.
  *
  * YA-DOK screens show student conversations about patients. Nothing is removed
- * from an outgoing report: every report is REBUILT from a short list of fields
- * known to be safe, and anything not on the list is never sent (also fields a
- * future SDK version adds).
+ * from an outgoing report: every report is REBUILT from a short list of fields,
+ * each checked against the only shape it may have. No free text is sent at all.
  *
- * A report can carry: the error TYPE and a sanitised stack trace, the route
- * TEMPLATE (`/sessions/[id]`) when the SDK knows it, the HTTP method, three
- * harmless headers, runtime/browser versions, environment, release, trace ids.
- * Error messages are always replaced (API errors and our own strings can quote
- * patient text or codes). An Error subclass may opt in to a fixed public message
- * with a `static publicCode = "..."`.
+ * What a report carries: the error TYPE and a stack trace (file and position, for
+ * built chunks, packages and Node itself; Sentry maps them back to our source), the
+ * route TEMPLATE (`/sessions/[id]`), the HTTP method, runtime versions,
+ * environment, release. Messages are always replaced; an Error subclass may opt
+ * in to a fixed public one with a `static publicCode = "judge_timeout"`.
  *
- * Never: page text, form values, bodies, cookies, Referer, query strings (OAuth
- * and password-recovery codes travel there), concrete URLs, user identity, IP
- * addresses, local variables, console output, breadcrumbs, Session Replay.
- * No performance tracing: our sampler returns 0 even when an incoming request
- * says "sampled", and any span that still appears keeps only its route template.
- * Disabled unless NEXT_PUBLIC_SENTRY_DSN is set.
+ * Never: page text, form values, bodies, cookies, headers, query strings (OAuth
+ * and password-recovery codes travel there), concrete URLs, user identity,
+ * local variables, console output, breadcrumbs, sessions, traces, Session Replay.
  *
- * SDK 11 ignores the old `sendDefaultPii` flag; `dataCollection` is the switch.
- * It is typed as exhaustive, so an SDK update that adds a new kind of data
- * fails the build until we decide on it.
+ * Two layers: `scrubEvent` builds the report, and the privacy gate is the last
+ * stop before the network. The gate sends only reports built by `scrubEvent`:
+ * the SDK skips `beforeSend` for errors it marks as its own, which can quote
+ * anything. Disabled unless NEXT_PUBLIC_SENTRY_DSN is set.
+ *
+ * `dataCollection` is typed as exhaustive, so an SDK update that adds a new kind
+ * of data fails the build until we decide on it.
  */
 import type {
-  Breadcrumb,
   ErrorEvent,
   EventHint,
   Exception,
   ExhaustiveDataCollection,
-  NodeOptions,
   StackFrame,
+  addIntegration,
 } from "@sentry/nextjs";
 
-/** The span shape `beforeSendSpan` receives (span streaming, the SDK 11 default). */
-type StreamedSpanJSON = Parameters<NonNullable<NodeOptions["beforeSendSpan"]>>[0];
+type Integration = Parameters<typeof addIntegration>[0];
 
 export const REDACTED = "[redacted]";
-
-const SAFE_HEADERS = ["content-type", "content-length", "accept"] as const;
 
 export const DATA_COLLECTION: ExhaustiveDataCollection = {
   userInfo: false,
   cookies: false,
-  httpHeaders: {
-    request: { allow: [...SAFE_HEADERS] },
-    response: false,
-  },
+  httpHeaders: { request: false, response: false },
   httpBodies: [],
   urlQueryParams: false,
   graphQL: { document: false, variables: false },
@@ -59,128 +52,215 @@ export const DATA_COLLECTION: ExhaustiveDataCollection = {
   frameContextLines: 5,
 };
 
-const EVENT_KEYS = [
-  "event_id", "timestamp", "level", "platform", "environment", "release", "dist", "sdk", "fingerprint",
+// The only shape each text field may have. None of them admits a sentence, an e-mail
+// address, a UUID or non-ASCII text; a value of another shape is left out.
+const TYPE_NAME = /^[A-Za-z_$][\w$]{0,79}$/;
+const MECHANISM = /^[a-z][\w.]{0,79}$/;
+const PUBLIC_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+const VERSION = /^[\w.+@/ -]{1,100}$/;
+const EVENT_ID = /^[0-9a-f]{32}$/;
+const DEBUG_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+// `/simulation/[id]`, `/(auth)/login`, `/docs/[...slug]`: words or parameters, never a value.
+const ROUTE = /^\/$|^(?:\/(?:[a-z]+(?:[-_][a-z]+)*|\([a-z-]+\)|\[{1,2}(?:\.{3})?[A-Za-z_]+\]{1,2}))+$/;
+const BUILT_FILE = /[/.]_?next\/((?:static|server)\/(?:[\w.~()[\]@-]+\/)*[\w.~()[\]@-]+\.m?js)$/;
+const PACKAGE_FILE = /\/(node_modules\/(?:[\w.@+-]+\/)+[\w.-]+\.[cm]?js)$/;
+const NODE_FILE = /^node:[a-z_/]{1,80}$/;
+const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+const LEVELS = new Set(["fatal", "error", "warning", "log", "info", "debug"]);
+const SENT_KEYS = [
+  "event_id", "timestamp", "level", "platform", "environment", "release", "exception", "message",
+  "transaction", "transaction_info", "request", "contexts", "debug_meta",
 ] as const;
-const FRAME_KEYS = [
-  "filename", "abs_path", "function", "module", "lineno", "colno", "in_app",
-  "context_line", "pre_context", "post_context",
-] as const;
-const MECHANISM_KEYS = ["type", "handled", "synthetic", "exception_id", "parent_id", "is_exception_group", "source"] as const;
-const CONTEXT_KEYS: Record<string, readonly string[]> = {
-  runtime: ["name", "version"],
-  os: ["name", "version"],
-  browser: ["name", "version"],
-  trace: ["trace_id", "span_id", "parent_span_id", "op", "status", "origin"],
-};
-// Names that are templates written in our code, never a concrete URL.
-const SAFE_NAME_SOURCES = new Set(["route", "component", "task", "custom"]);
-const SAFE_SPAN_ATTRIBUTES = new Set([
-  "sentry.op", "sentry.origin", "sentry.source", "sentry.environment", "sentry.release",
-  "sentry.sdk.name", "sentry.sdk.version", "sentry.segment.id",
-  "http.request.method", "http.response.status_code", "http.route", "next.route",
-]);
+
+/** Reports built by `scrubEvent`; the gate sends nothing else. */
+const CLEAN = new WeakSet<object>();
 
 type Dict = Record<string, unknown>;
 
-function pick<T extends object>(source: T | undefined, keys: readonly string[]): Partial<T> {
-  const out: Dict = {};
-  if (!source || typeof source !== "object") return out as Partial<T>;
-  for (const key of keys) {
-    if (key in source) out[key] = (source as Dict)[key];
-  }
-  return out as Partial<T>;
+function shaped(value: unknown, shape: RegExp): string | undefined {
+  return typeof value === "string" && shape.test(value) ? value : undefined;
 }
 
-/** Fixed public messages, by error name, for every error in the cause chain that declares one. */
-function publicCodes(hint: EventHint | undefined): Map<string, string> {
+function withoutUndefined<T extends object>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
+}
+
+/** A file we recognise, without host, server path or query string. */
+function safeFile(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || raw.length > 1000) return undefined;
+  if (NODE_FILE.test(raw)) return raw;
+  const path = raw.split(/[?#]/, 1)[0].replaceAll("\\", "/").replace(/%5B/gi, "[").replace(/%5D/gi, "]");
+  const built = BUILT_FILE.exec(path);
+  if (built) return `app:///_next/${built[1]}`;
+  return PACKAGE_FILE.exec(path)?.[1];
+}
+
+/** Every error in the chain: causes and aggregated errors. */
+function errorChain(root: unknown): Error[] {
+  const chain: Error[] = [];
+  const queue: unknown[] = [root];
+  while (queue.length > 0 && chain.length < 50) {
+    const error = queue.shift();
+    if (!(error instanceof Error) || chain.includes(error)) continue;
+    chain.push(error);
+    queue.push(error.cause);
+    const nested = (error as Error & { errors?: unknown }).errors;
+    if (Array.isArray(nested)) queue.push(...nested);
+  }
+  return chain;
+}
+
+function publicCodes(chain: Error[]): Map<string, string> {
   const codes = new Map<string, string>();
-  const seen = new Set<unknown>();
-  let error: unknown = hint?.originalException;
-  while (error instanceof Error && !seen.has(error)) {
-    seen.add(error);
-    const own = Object.prototype.hasOwnProperty.call(error.constructor, "publicCode")
-      ? (error.constructor as unknown as { publicCode?: unknown }).publicCode
+  for (const error of chain) {
+    const own = Object.hasOwn(error.constructor, "publicCode")
+      ? shaped((error.constructor as unknown as { publicCode?: unknown }).publicCode, PUBLIC_CODE)
       : undefined;
-    if (typeof own === "string") codes.set(error.name || error.constructor.name, own);
-    error = (error as Error & { cause?: unknown }).cause;
+    if (own) codes.set(error.name || error.constructor.name, own);
   }
   return codes;
 }
 
-function cleanException(exception: Exception, codes: Map<string, string>): Exception {
-  const type = typeof exception.type === "string" ? exception.type : "Error";
+/** Files the page really loaded; undefined where there is no page (server, edge). */
+function loadedFiles(): Set<string | undefined> | undefined {
+  if (typeof document === "undefined") return undefined;
+  return new Set(Array.from(document.querySelectorAll("script[src], link[href]"), (element) =>
+    safeFile(element.getAttribute("src") ?? element.getAttribute("href"))));
+}
+
+/**
+ * Where the error happened: recognised files and positions, nothing else.
+ *
+ * Browsers put the message at the top of `error.stack` and the SDK reads frames from every
+ * line of it, so a message with a line like "at PATIENT (https://…/PATIENT.js:1:1)" becomes
+ * a frame. Hence: no function names (Sentry restores them from uploaded source maps; without
+ * maps they are minified), only files the page loaded, and none that a message quotes.
+ */
+function cleanFrames(frames: StackFrame[], messages: string): StackFrame[] {
+  const loaded = loadedFiles();
+  const clean: StackFrame[] = [];
+  for (const frame of frames) {
+    const filename = safeFile(frame.filename);
+    if (!filename || messages.includes(filename.slice(filename.lastIndexOf("/") + 1))) continue;
+    if (loaded && !loaded.has(filename)) continue;
+    clean.push(withoutUndefined<StackFrame>({
+      filename,
+      function: "?",
+      lineno: position(frame.lineno),
+      colno: position(frame.colno),
+      in_app: typeof frame.in_app === "boolean" ? frame.in_app : undefined,
+      // Lines the server SDK read from the file named above: code, not data.
+      context_line: frame.context_line,
+      pre_context: frame.pre_context,
+      post_context: frame.post_context,
+    }));
+  }
+  return clean;
+}
+
+function position(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < 1e7 ? value : undefined;
+}
+
+function cleanException(exception: Exception, codes: Map<string, string>, messages: string): Exception {
+  const type = shaped(exception.type, TYPE_NAME) ?? "Error";
   const clean: Exception = { type, value: codes.get(type) ?? REDACTED };
   if (exception.stacktrace) {
-    clean.stacktrace = {
-      frames: (exception.stacktrace.frames ?? []).map((frame) => pick<StackFrame>(frame, FRAME_KEYS) as StackFrame),
-    };
+    clean.stacktrace = { frames: cleanFrames(exception.stacktrace.frames ?? [], messages) };
   }
   if (exception.mechanism) {
-    clean.mechanism = pick(exception.mechanism, MECHANISM_KEYS) as Exception["mechanism"];
+    const { type: mechanism, handled, exception_id, parent_id, is_exception_group } = exception.mechanism;
+    clean.mechanism = withoutUndefined({
+      type: shaped(mechanism, MECHANISM) ?? "generic",
+      handled: typeof handled === "boolean" ? handled : undefined,
+      exception_id: typeof exception_id === "number" ? exception_id : undefined,
+      parent_id: typeof parent_id === "number" ? parent_id : undefined,
+      is_exception_group: typeof is_exception_group === "boolean" ? is_exception_group : undefined,
+    });
   }
   return clean;
 }
 
-function safeTransaction(event: ErrorEvent): string | undefined {
-  const source = event.transaction_info?.source;
-  if (typeof event.transaction === "string" && source && SAFE_NAME_SOURCES.has(source)) {
-    return event.transaction;
-  }
-  return undefined;
+/** The route template, from the two places where the SDK puts a template and not a URL. */
+function routeTemplate(event: ErrorEvent): string | undefined {
+  const fromNext = shaped((event.contexts?.nextjs as Dict | undefined)?.router_path, ROUTE);
+  if (fromNext) return fromNext;
+  return event.transaction_info?.source === "route" ? shaped(event.transaction, ROUTE) : undefined;
 }
 
-/** Rebuild an error event from the allowlist. Nothing outside it is ever sent. */
+/** Build the report from the allowlist. If this throws, the gate lets nothing through. */
 export function scrubEvent(event: ErrorEvent, hint?: EventHint): ErrorEvent {
-  const clean = pick(event, EVENT_KEYS) as ErrorEvent;
-  clean.type = undefined;
-  const codes = publicCodes(hint);
-  if (event.exception?.values) {
-    clean.exception = { values: event.exception.values.map((exception) => cleanException(exception, codes)) };
+  const chain = errorChain(hint?.originalException);
+  const exceptions = event.exception?.values ?? [];
+  const messages = [...chain.map((error) => error.message), ...exceptions.map((item) => item.value ?? "")].join("\n");
+  const codes = publicCodes(chain);
+  const route = routeTemplate(event);
+  const method = event.request?.method;
+  const images = (event.debug_meta?.images ?? []).flatMap((image) => {
+    const code_file = safeFile((image as { code_file?: unknown }).code_file);
+    const debug_id = shaped((image as { debug_id?: unknown }).debug_id, DEBUG_ID);
+    // Lets Sentry match uploaded source maps; says nothing about the user.
+    return image.type === "sourcemap" && code_file && debug_id ? [{ type: "sourcemap" as const, code_file, debug_id }] : [];
+  });
+
+  const contexts: Dict = {};
+  for (const name of ["runtime", "os"]) {
+    const context = event.contexts?.[name] as Dict | undefined;
+    if (context) contexts[name] = withoutUndefined({ name: shaped(context.name, VERSION), version: shaped(context.version, VERSION) });
   }
-  const transaction = safeTransaction(event);
-  if (transaction) {
-    clean.transaction = transaction;
-    clean.transaction_info = event.transaction_info?.source ? { source: event.transaction_info.source } : undefined;
-  }
-  if (event.request) {
-    const headers: Record<string, string> = {};
-    for (const [name, value] of Object.entries(event.request.headers ?? {})) {
-      if ((SAFE_HEADERS as readonly string[]).includes(name.toLowerCase())) headers[name] = value;
-    }
-    clean.request = { method: event.request.method, headers, ...(transaction ? { url: transaction } : {}) };
-  }
-  if (event.contexts) {
-    const contexts: Dict = {};
-    for (const [name, keys] of Object.entries(CONTEXT_KEYS)) {
-      const context = event.contexts[name];
-      if (context && typeof context === "object") contexts[name] = pick(context, keys);
-    }
-    clean.contexts = contexts as ErrorEvent["contexts"];
-  }
+
+  const clean = withoutUndefined<ErrorEvent>({
+    type: undefined,
+    event_id: shaped(event.event_id, EVENT_ID),
+    timestamp: typeof event.timestamp === "number" ? event.timestamp : undefined,
+    level: event.level && LEVELS.has(event.level) ? event.level : undefined,
+    platform: event.platform === "node" ? "node" : "javascript",
+    environment: shaped(event.environment, VERSION),
+    release: shaped(event.release, VERSION),
+    exception: event.exception ? { values: exceptions.map((item) => cleanException(item, codes, messages)) } : undefined,
+    message: event.message || event.logentry ? REDACTED : undefined,
+    transaction: route,
+    transaction_info: route ? { source: "route" } : undefined,
+    request: event.request
+      ? withoutUndefined({ method: method && METHODS.has(method) ? method : undefined, url: route })
+      : undefined,
+    contexts: contexts as ErrorEvent["contexts"],
+    debug_meta: images.length > 0 ? { images } : undefined,
+  });
+  CLEAN.add(clean);
   return clean;
 }
 
-/** Spans are not sampled (see tracesSampler); if one ever is, only its route template survives. */
-export function scrubSpan(span: StreamedSpanJSON): StreamedSpanJSON {
-  const attributes: Dict = {};
-  for (const [key, value] of Object.entries(span.attributes ?? {})) {
-    if (SAFE_SPAN_ATTRIBUTES.has(key)) attributes[key] = value;
-  }
-  const route = attributes["http.route"] ?? attributes["next.route"];
-  const op = attributes["sentry.op"];
-  const name = typeof route === "string" ? route : typeof op === "string" ? op : "span";
-  return { ...span, name, attributes: attributes as StreamedSpanJSON["attributes"], links: undefined };
+/** The last stop: only clean error reports, in an envelope with our own headers. */
+export function privacyGate(): Integration {
+  return {
+    name: "YadokPrivacyGate",
+    setup(client) {
+      client.on("beforeEnvelope", (envelope) => {
+        const mutable = envelope as unknown as [Dict, Array<[Dict, unknown]>];
+        const events = mutable[1].flatMap(([header, payload]): Array<[Dict, unknown]> => {
+          if (header.type !== "event" || typeof payload !== "object" || payload === null || !CLEAN.has(payload)) return [];
+          const event = Object.fromEntries(SENT_KEYS.filter((key) => key in payload).map((key) => [key, (payload as Dict)[key]]));
+          // The SDK's own metadata is dropped; what matters is that Sentry must not store the sender's IP address.
+          event.sdk = { name: "sentry.javascript.nextjs", settings: { infer_ip: "never" } };
+          return [[{ type: "event" }, event]];
+        });
+        // An SDK header can repeat an incoming `baggage` header. An envelope without items is not sent.
+        mutable[0] = withoutUndefined({ event_id: shaped(mutable[0].event_id, EVENT_ID), sent_at: new Date().toISOString() });
+        mutable[1] = events;
+      });
+    },
+  };
 }
+
+// Not needed, so not even collected: sessions (sent on every page view), traces, page and console history.
+const UNUSED_INTEGRATIONS = new Set([
+  "BrowserSession", "ProcessSession", "BrowserTracing", "Breadcrumbs", "Console", "HttpContext", "CultureContext",
+]);
 
 /** Our decision, not the caller's: an incoming "sampled" trace never switches tracing on. */
 export function tracesSampler(): number {
   return 0;
-}
-
-/** Breadcrumbs are never sent; this keeps them from holding data in memory. */
-export function scrubBreadcrumb(): Breadcrumb | null {
-  return null;
 }
 
 export function sentryOptions() {
@@ -190,14 +270,17 @@ export function sentryOptions() {
     enabled: dsn.length > 0,
     environment: process.env.NEXT_PUBLIC_SENTRY_ENVIRONMENT || process.env.NODE_ENV,
     dataCollection: DATA_COLLECTION,
+    integrations: (defaults: Integration[]) => [
+      ...defaults.filter((integration) => !UNUSED_INTEGRATIONS.has(integration.name)),
+      privacyGate(),
+    ],
     tracesSampler,
     // Our trace ids are never attached to requests to other origins.
     tracePropagationTargets: [],
     sendClientReports: false,
     enableLogs: false,
     beforeSend: scrubEvent,
-    beforeSendSpan: scrubSpan,
-    beforeBreadcrumb: scrubBreadcrumb,
+    beforeBreadcrumb: () => null,
     beforeSendLog: () => null,
     beforeSendMetric: () => null,
   };

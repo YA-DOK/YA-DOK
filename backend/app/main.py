@@ -2,12 +2,14 @@
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.routes import auth, health, simulation, users
 from app.core.config import settings
 from app.core.observability import init_sentry
+from app.services.simulation_pg_service import CaseVersionNotCertified
 
 # Before the app is built, so the FastAPI integration instruments it.
 init_sentry()
@@ -48,6 +50,16 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(CaseVersionNotCertified)
+async def case_version_not_certified(_request: Request, _exc: CaseVersionNotCertified) -> JSONResponse:
+    # One answer for every route that loads or advances a session.
+    return JSONResponse(status_code=409, content={
+        "code": "CASE_NOT_APPROVED",
+        "detail": "This case version has no valid clinical approval, so the session cannot continue.",
+    })
+
 
 # Health endpoints
 app.include_router(

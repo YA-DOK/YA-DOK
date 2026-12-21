@@ -3,14 +3,15 @@
 A version is CERTIFIED when it has a clinical approval whose ``snapshot_sha256``
 (computed by the database when the approval was inserted) equals the SHA-256 of
 the version's stored blueprint text. Every gate uses this one definition: the
-student catalogue, session start, the patient chat and voice (for pinned, even
-superseded, versions), publish and restore. The database enforces the same rule
+student catalogue, session start, every read or step of an unfinished session, the
+patient chat and voice (for pinned, even superseded, versions), new evaluations,
+publish and restore. The database enforces the same rule
 independently (migration ``f11_0001``): a live case must point at a certified
 version, approvals are append-only, and an approved snapshot never changes.
 
-The application's own ``blueprint_sha256`` is the reviewer's receipt, checked when
-the approval is created (``approve_new_snapshot``); it is not a second, competing
-gate. What SQL cannot check (v3.2 model validation) is checked at approval,
+The application's own ``blueprint_sha256`` is the reviewer's receipt: the database
+refuses an approval whose receipt does not match the stored blueprint. It is not a
+second, competing gate. What SQL cannot check (v3.2 model validation) is checked at approval,
 publish and session start; the snapshot is frozen in between.
 
 Callers still join ``CaseVersion`` to ``ClinicalCase`` on the published pointer;

@@ -27,6 +27,7 @@ from app.ai.examiner.service import EVALUATOR_VERSION
 from app.ai.llm.openrouter import OpenRouterProvider
 from app.core.config import settings
 from app.core.security import get_current_user
+from app.services.simulation_pg_service import CaseVersionNotCertified
 
 router = APIRouter(
     prefix="/simulation/sessions",
@@ -72,7 +73,7 @@ def _load_owned_session_and_blueprint(
 
         full_blueprint: dict[str, Any] | None = None
         case_ver_id = getattr(session, "case_version_id", None)
-        if case_ver_id:
+        if case_ver_id and session.case_version_certified:
             try:
                 from app.models.case import CaseVersion
 
@@ -123,6 +124,11 @@ async def get_simulation_evaluation(
         if stored is not None and _still_current(stored, library):
             _LOCAL_EVALUATIONS[key] = stored
             return stored
+
+    # A report already given stays readable; a new grade is only made against a case
+    # version that has a valid clinical approval.
+    if not getattr(session, "case_version_certified", True):
+        raise CaseVersionNotCertified()
 
     judge_llm = _optional_judge()
     # One evaluation per session and language at a time: a second request

@@ -22,7 +22,6 @@ class Settings(BaseSettings):
     # Error monitoring (Sentry). Empty DSN = disabled (local, tests, CI).
     sentry_dsn: str = ""
     sentry_environment: str = ""  # defaults to app_env
-    sentry_traces_sample_rate: float = 0.0
 
     # Supabase
     supabase_url: str = ""

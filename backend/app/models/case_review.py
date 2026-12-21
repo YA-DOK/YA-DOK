@@ -22,6 +22,8 @@ class CaseReviewApproval(Base):
     reviewer_user_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     reviewer_name: Mapped[str] = mapped_column(String(200), nullable=False)
     evidence_reference: Mapped[str] = mapped_column(String(500), nullable=False)
+    # Hash of what the reviewer approved (case_review.blueprint_hash). The insert trigger
+    # refuses it unless it matches the blueprint stored at that moment.
     blueprint_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     # Fingerprint of the exact stored blueprint text, always computed by a database
     # trigger at insert (migration f11_0001); writers never supply it. NULL only for a

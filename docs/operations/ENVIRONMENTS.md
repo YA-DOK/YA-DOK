@@ -44,34 +44,33 @@ Disabled unless a DSN is configured. Set `SENTRY_DSN` (backend) and
 `NEXT_PUBLIC_SENTRY_DSN` (frontend), and optionally `SENTRY_ENVIRONMENT` /
 `NEXT_PUBLIC_SENTRY_ENVIRONMENT` (`staging`, `production`).
 
-How it works: nothing is removed from a report; every report is **rebuilt from an
-allowlist** of safe fields, so anything not on the list (including fields a future
-SDK adds) is never sent.
+How it works: nothing is removed from a report. Every report is **rebuilt from an
+allowlist**, each field is checked against the only shape it may have, and **no free
+text is sent at all**. A second layer, the last stop before the network, sends only
+reports built that way, in an envelope with our own headers.
 
-What is sent: error type, stack trace (file, function, line, code lines), the route
-**template** (`/api/v1/simulation/sessions/{session_id}`, `/simulation/[id]`), HTTP
-method, `content-type`/`content-length`/`accept`, the log message template,
-runtime/OS versions, release, environment, trace ids. Error **messages are always
-replaced** with `[redacted]` (libraries such as Pydantic, FastAPI and database
-drivers quote input values in them); an exception class may opt in to a fixed public
-message with a class-level `public_code` (Python) / `static publicCode` (TypeScript).
+What is sent: error type; stack trace (server: file, function, line and code; browser:
+built file and position, which Sentry maps back when source maps are uploaded); the
+route **template** (`/api/v1/simulation/sessions/{session_id}`, `/simulation/[id]`);
+HTTP method; for a logged error, where it was logged (logger, function, line);
+runtime/OS versions, release, environment. Error **messages are always replaced** with
+`[redacted]`; an exception class may opt in to a fixed public message with a
+class-level `public_code` (Python) / `static publicCode` (TypeScript), one lowercase
+word such as `judge_timeout`.
 
-What is never sent: request or response bodies (patient chat, diagnoses, plans),
-user identity, IP addresses, cookies, Referer, forwarding or custom headers,
-concrete URLs and query strings (OAuth and recovery codes), local variables, log
-message arguments (ruff rule G keeps log templates constant), breadcrumbs, LLM
-prompts or answers, database query parameters, release-health sessions, Session
-Replay. Performance tracing is off: our own sampler decides (0 by default), so a
-request carrying a "sampled" trace header cannot switch it on; if it is ever turned
-on, spans keep only the route template and timing.
+What is never sent: bodies (patient chat, diagnoses, plans), user identity, cookies,
+any request header, concrete URLs and query strings (OAuth and recovery codes), local
+variables, log texts, breadcrumbs, LLM prompts or answers, database parameters,
+attachments, sessions, traces, metrics, Session Replay. The browser connects to Sentry
+directly, so Sentry sees its IP address like any website does; reports tell Sentry not
+to store it. Also turn on **Prevent Storing of IP Addresses** in the Sentry project
+(Settings > Security & Privacy).
 
-Real-SDK tests run hostile requests (markers in exception messages, chained causes,
-Referer/custom headers, URL paths, query strings, incoming sampled traces) through
-the actual SDKs with an in-memory transport and fail if a marker reaches the wire:
-`backend/tests/test_observability_transport.py` and
-`frontend/scripts/test-sentry-privacy.mjs`. See
-`backend/app/core/observability.py` and
-`frontend/lib/observability/sentry-options.ts`.
+The tests run the real SDK of every runtime (Python, Next.js server, edge, browser)
+against a local HTTP server that plays Sentry, put markers in every place a leak could
+come from, and search every byte received: `backend/tests/test_observability_transport.py`
+and `frontend/scripts/test-sentry-privacy.mjs`. The code is in
+`backend/app/core/observability.py` and `frontend/lib/observability/sentry-options.ts`.
 
 SQLAlchemy engines are created with `hide_parameters=True`, so database errors
 in logs never contain bound values either.
@@ -80,16 +79,36 @@ in logs never contain bound values either.
 
 - A version is **certified** when it has an approval whose `snapshot_sha256` (computed by
   the database at insert) equals the SHA-256 of its stored blueprint text. Catalogue,
-  session start, patient chat, voice, publish and restore all use this one rule
-  (`backend/app/services/case_playability.py`).
+  session start, every step of a running session, patient chat, voice, new evaluations,
+  publish and restore all use this one rule (`backend/app/services/case_playability.py`).
+- The database accepts an approval only if its receipt (the hash of what the reviewer
+  approved) matches the blueprint stored at that moment.
 - Approvals are **permanent records**: no update, delete or truncate. A mistaken approval
   is corrected by approving and publishing a NEW version; the old one stays as history.
 - An approved version never changes. A live case must point at a certified version
   (checked at commit, also on restore). Violations return HTTP 409.
-- Upgrading an existing database verifies every existing approval against the
-  application's hash; if a live case would be uncertified, the upgrade stops and names
-  it (archive it or approve a new version, then upgrade again). Run `alembic upgrade heads`
-  only after a fresh backup.
+- A session on a version without a valid approval stays in the student's history; if it is
+  finished it can be read, if not it cannot continue (409 `CASE_NOT_APPROVED`).
+- The Supabase API roles (`anon`, `authenticated`, `service_role`) have no access to
+  `cases`, `case_versions` and `case_review_approvals`; only the backend's own database
+  role does. That role owns the tables and could switch the rules off, so its password is
+  the trust boundary.
+
+### Running the upgrade
+
+1. Take a fresh backup, and pick a quiet moment: the three tables are locked while it runs
+   (well under a second for our data; requests that need them wait).
+2. `alembic upgrade heads`. If something else holds the tables for 10 seconds it stops with
+   `lock timeout`: nothing was changed, run it again.
+3. If it stops and names live cases, their approval does not match what is stored. Archive
+   them (or approve and publish a new version), then run it again.
+4. If it warns about unfinished sessions, they are on versions without a valid approval.
+   Nothing needs to be done: students start again on a valid case.
+
+### Bringing back an archived case without a valid approval
+
+On the admin cases page: **Return to draft**, **Restore**, submit the clinical review
+(it becomes a new version), **Publish**. Nothing old is deleted.
 
 ## Branch protection (GitHub settings, done by a repository admin)
 
