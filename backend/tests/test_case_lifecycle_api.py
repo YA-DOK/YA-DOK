@@ -169,6 +169,43 @@ def test_restore_reexposes_previous_published_pointer_without_rewriting():
     assert client.post(uri("/restore")).json()["unchanged"] is True
 
 
+def test_restore_of_an_uncertified_published_version_is_409_and_changes_nothing():
+    db = FakeDB()
+    db.case.published_version_number = 1
+    client = client_for(db)
+    assert client.post(uri("/archive")).status_code == 200
+    db.audit_present = False
+    r = client.post(uri("/restore"))
+    assert r.status_code == 409
+    assert db.case.archived_at is not None
+    assert db.rollbacks >= 1
+
+
+class _Diag:
+    constraint_name = "yadok_live_case_requires_certified_version"
+
+
+class _DriverError(Exception):
+    diag = _Diag()
+
+
+def test_database_refusal_at_commit_is_409_without_driver_text():
+    from sqlalchemy.exc import IntegrityError
+
+    db = FakeDB()
+    db.case.published_version_number = 1
+    client = client_for(db)
+    assert client.post(uri("/archive")).status_code == 200
+
+    def refuse_commit():
+        raise IntegrityError("COMMIT", {}, _DriverError("case SYNTHETIC-CASE-01 version 1 has no clinical approval"))
+
+    db.commit = refuse_commit
+    r = client.post(uri("/restore"))
+    assert r.status_code == 409
+    assert "SYNTHETIC" not in r.text
+
+
 def test_restore_draft_remains_draft():
     db = FakeDB()
     client = client_for(db)

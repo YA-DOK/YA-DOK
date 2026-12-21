@@ -16,7 +16,7 @@ def voice_repo(sid, owner, scenario, mid=None):
         assert sid in values and owner in values
         row = SimpleNamespace(
             is_paused=scenario == "paused", is_completed=scenario == "completed",
-            published_at=None if scenario == "unapproved" else datetime.now(UTC),
+            approved=scenario != "unapproved",
             created_at=datetime.now(UTC), mode="training", minutes=15,
         )
         if mid is not None:

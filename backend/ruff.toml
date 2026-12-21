@@ -1,0 +1,6 @@
+# Ruff defaults, plus the logging-format rules: a log message must be a constant
+# template with separate arguments. Error reports send the template only (never the
+# arguments), so formatting values into it (f-strings, %, .format, +) could leak
+# patient text to Sentry. See app/core/observability.py.
+[lint]
+extend-select = ["G001", "G002", "G003", "G004"]

@@ -44,26 +44,52 @@ Disabled unless a DSN is configured. Set `SENTRY_DSN` (backend) and
 `NEXT_PUBLIC_SENTRY_DSN` (frontend), and optionally `SENTRY_ENVIRONMENT` /
 `NEXT_PUBLIC_SENTRY_ENVIRONMENT` (`staging`, `production`).
 
-What is sent: error type, stack trace (code lines only), route without query
-string, release, environment, and the message of our own exceptions.
+How it works: nothing is removed from a report; every report is **rebuilt from an
+allowlist** of safe fields, so anything not on the list (including fields a future
+SDK adds) is never sent.
 
-What is never sent: request or response bodies (patient chat, diagnoses,
-plans), user identity, IP addresses, cookies, headers outside a short
-allowlist, query strings (OAuth and recovery codes), local variables in stack
-frames, log message arguments, breadcrumbs, LLM prompts or answers, database
-query parameters, the text of database/driver errors (they can quote stored
-values), Session Replay. Performance tracing is off (`SENTRY_TRACES_SAMPLE_RATE=0`);
-if it is ever turned on, spans are reduced to route-level metadata.
+What is sent: error type, stack trace (file, function, line, code lines), the route
+**template** (`/api/v1/simulation/sessions/{session_id}`, `/simulation/[id]`), HTTP
+method, `content-type`/`content-length`/`accept`, the log message template,
+runtime/OS versions, release, environment, trace ids. Error **messages are always
+replaced** with `[redacted]` (libraries such as Pydantic, FastAPI and database
+drivers quote input values in them); an exception class may opt in to a fixed public
+message with a class-level `public_code` (Python) / `static publicCode` (TypeScript).
 
-Two tests send a real event through each SDK and fail if chat text, an email,
-a cookie or a code in a URL appears in what would be sent:
-`backend/tests/test_observability.py` and
+What is never sent: request or response bodies (patient chat, diagnoses, plans),
+user identity, IP addresses, cookies, Referer, forwarding or custom headers,
+concrete URLs and query strings (OAuth and recovery codes), local variables, log
+message arguments (ruff rule G keeps log templates constant), breadcrumbs, LLM
+prompts or answers, database query parameters, release-health sessions, Session
+Replay. Performance tracing is off: our own sampler decides (0 by default), so a
+request carrying a "sampled" trace header cannot switch it on; if it is ever turned
+on, spans keep only the route template and timing.
+
+Real-SDK tests run hostile requests (markers in exception messages, chained causes,
+Referer/custom headers, URL paths, query strings, incoming sampled traces) through
+the actual SDKs with an in-memory transport and fail if a marker reaches the wire:
+`backend/tests/test_observability_transport.py` and
 `frontend/scripts/test-sentry-privacy.mjs`. See
 `backend/app/core/observability.py` and
 `frontend/lib/observability/sentry-options.ts`.
 
 SQLAlchemy engines are created with `hide_parameters=True`, so database errors
 in logs never contain bound values either.
+
+## Clinical approvals (database rules, migration `f11_0001`)
+
+- A version is **certified** when it has an approval whose `snapshot_sha256` (computed by
+  the database at insert) equals the SHA-256 of its stored blueprint text. Catalogue,
+  session start, patient chat, voice, publish and restore all use this one rule
+  (`backend/app/services/case_playability.py`).
+- Approvals are **permanent records**: no update, delete or truncate. A mistaken approval
+  is corrected by approving and publishing a NEW version; the old one stays as history.
+- An approved version never changes. A live case must point at a certified version
+  (checked at commit, also on restore). Violations return HTTP 409.
+- Upgrading an existing database verifies every existing approval against the
+  application's hash; if a live case would be uncertified, the upgrade stops and names
+  it (archive it or approve a new version, then upgrade again). Run `alembic upgrade heads`
+  only after a fresh backup.
 
 ## Branch protection (GitHub settings, done by a repository admin)
 

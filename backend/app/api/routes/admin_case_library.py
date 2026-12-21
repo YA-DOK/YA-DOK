@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 from app.api.routes.cases import require_admin
 from app.core.database import get_db
 from app.models.case import CaseBuilderImport, CaseVersion, ClinicalCase
-from app.models.case_review import CaseReviewApproval
 from app.schemas.case_blueprint import CaseBlueprintV32
 from app.services.blueprint_versions import draft_publication_issues, validate_blueprint
 from app.services.builder_database import (
@@ -25,7 +24,7 @@ from app.services.builder_database import (
     shared_enabled,
 )
 from app.services.case_lifecycle import _public_metadata_issues
-from app.services.case_review import blueprint_hash
+from app.services.case_playability import certified_version_condition
 
 router = APIRouter(
     prefix="/admin/cases",
@@ -70,15 +69,18 @@ def _view(db: Session, case: ClinicalCase) -> AdminCaseSummary:
         .order_by(CaseVersion.version_number.desc())
         .limit(100)
     ).all()
-    # A case version never changes; review evidence is bound to its exact digest.
-    review_lookup = {}
+    # Certified = approval whose DB fingerprint matches the stored text (case_playability).
+    certified_ids: set[str] = set()
     if versions:
-        reviews = db.scalars(
-            select(CaseReviewApproval).where(
-                CaseReviewApproval.case_version_id.in_([v.id for v in versions])
-            )
-        ).all()
-        review_lookup = {str(r.case_version_id): r for r in reviews}
+        certified_ids = {
+            str(version_id)
+            for version_id in db.scalars(
+                select(CaseVersion.id).where(
+                    CaseVersion.id.in_([v.id for v in versions]),
+                    certified_version_condition(),
+                )
+            ).all()
+        }
     version_views = []
     for ver in versions:
         try:
@@ -89,12 +91,7 @@ def _view(db: Session, case: ClinicalCase) -> AdminCaseSummary:
         except Exception:  # noqa: BLE001
             bp = None
             issues = ["Blueprint validation failed"]
-        audit = review_lookup.get(str(ver.id))
-        reviewed = bool(
-            isinstance(bp, CaseBlueprintV32)
-            and audit
-            and audit.blueprint_sha256 == blueprint_hash(ver.blueprint)
-        )
+        reviewed = bool(isinstance(bp, CaseBlueprintV32) and str(ver.id) in certified_ids)
         # A valid approved JSON is still not publishable without independent audit evidence.
         blockers = len(issues) + (0 if reviewed else 1)
         version_views.append(

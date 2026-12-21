@@ -26,6 +26,7 @@ from app.models.case import CaseVersion
 from app.models.profile import Profile
 from app.models.simulation_action_request import SimulationActionRequestModel
 from app.models.simulation_session import SimulationSessionModel
+from app.services.case_playability import certified_version_condition
 from app.services.simulation_pg_service import PostgresSimulationService, _hydrate
 from app.simulation.action_request import create_action_identity
 from app.simulation.engine import SimulationMessage
@@ -71,7 +72,7 @@ def _locked_session(db, session_id: UUID):
 def _locked_pinned_session(db, sid, *, for_commit=False):
     s = SimulationSessionModel
     query = (
-        select(s, CaseVersion.published_at)
+        select(s, certified_version_condition().label("approved"))
         .outerjoin(CaseVersion, CaseVersion.id == s.case_version_id)
         .where(s.id == sid).with_for_update(of=s)
     )
@@ -81,10 +82,13 @@ def _locked_pinned_session(db, sid, *, for_commit=False):
 
 
 def _check_pin(pair, owner, version):
+    # "approved" = the pinned version is certified (one definition, case_playability). A
+    # superseded version stays certified (approvals are append-only and the snapshot is
+    # frozen), so a session started on it can finish; a modified or uncertified one cannot.
     if pair is None or str(pair[0].user_id) != str(owner):
         raise failure(404, "SESSION_NOT_FOUND", "Simulation session not found.")
-    row, published_at = pair
-    if not published_at or str(row.case_version_id) != str(version):
+    row, approved = pair
+    if not approved or str(row.case_version_id) != str(version):
         raise failure(409, "CASE_NOT_APPROVED", "The pinned approved case changed.")
     return row
 
@@ -138,7 +142,8 @@ class PostgresChatRepository:
         query = select(
             s.case_version_id, s.is_completed, s.is_paused, s.created_at,
             s.state_json["mode"].astext.label("mode"),
-            s.state_json["duration_minutes"].label("minutes"), CaseVersion.published_at,
+            s.state_json["duration_minutes"].label("minutes"),
+            certified_version_condition().label("approved"),
         ).outerjoin(CaseVersion, CaseVersion.id == s.case_version_id).where(s.id == sid, s.user_id == owner)
         if reply_key:
             mid, content = reply_key
@@ -152,7 +157,7 @@ class PostgresChatRepository:
             row = db.execute(query).one_or_none()
             if row is None:
                 raise failure(404, "SESSION_NOT_FOUND", "Simulation session not found.")
-            if not row.published_at or row.is_completed or row.is_paused:
+            if not row.approved or row.is_completed or row.is_paused:
                 raise failure(409, "VOICE_NOT_ALLOWED", "Voice requires an active, approved session.")
             if _deadline_reached(row.mode, row.minutes, row.created_at):
                 raise failure(409, "TIME_LIMIT_REACHED", "Assessment time limit reached.")
@@ -186,7 +191,8 @@ class PostgresChatRepository:
             s = SimulationSessionModel
             row = db.execute(
                 select(s.user_id, s.current_phase, s.is_completed, s.is_paused, s.case_data, s.case_version_id,
-                       CaseVersion.published_at, CaseVersion.blueprint["ground_truth"]["final_diagnosis"].label("diagnosis"),
+                       certified_version_condition().label("approved"),
+                       CaseVersion.blueprint["ground_truth"]["final_diagnosis"].label("diagnosis"),
                        Profile.full_name)
                 .outerjoin(CaseVersion, CaseVersion.id == s.case_version_id)
                 .outerjoin(Profile, Profile.id == s.user_id)
@@ -201,7 +207,7 @@ class PostgresChatRepository:
             return SessionSnapshot(
                 session_id=session_id, owner_user_id=row.user_id, phase=row.current_phase,
                 is_completed=row.is_completed, is_paused=row.is_paused, blueprint=blueprint,
-                case_version_id=str(row.case_version_id or ""), is_approved_version=row.published_at is not None,
+                case_version_id=str(row.case_version_id or ""), is_approved_version=bool(row.approved),
                 student_address=address_from_name(row.full_name),
             )
 

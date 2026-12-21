@@ -7,12 +7,29 @@ Every row it creates is removed again.
 from __future__ import annotations
 
 import os
+import threading
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from pg_evidence import purge_approvals, receipt
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
+
+REQUIRED_REVISION = "f11_0001"
+
+
+def _has_required_revision(conn) -> bool:
+    """True when the database is at f11_0001 or any later revision (never skip silently later)."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    script = ScriptDirectory.from_config(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")))
+    for (current,) in conn.execute(text("SELECT version_num FROM alembic_version")):
+        if any(rev.revision == REQUIRED_REVISION for rev in script.iterate_revisions(current, "base")):
+            return True
+    return False
 
 
 @pytest.fixture
@@ -29,25 +46,15 @@ def engine():
         pytest.fail("Unsafe database target: local F03 test DB required")
     eng = create_engine(raw, pool_pre_ping=True)
     with eng.connect() as conn:
-        head = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
-    if head != "f11_0001":
-        pytest.skip("Test database is not migrated to f11_0001")
+        if not _has_required_revision(conn):
+            pytest.fail(f"Test database is behind {REQUIRED_REVISION}: run `alembic upgrade heads` first")
     created: list = []
     yield eng, created
     with eng.begin() as conn:
+        purge_approvals(conn, conn.execute(
+            text("SELECT id FROM case_versions WHERE case_id = ANY(:c)"), {"c": created}
+        ).scalars().all())
         for case_id in created:
-            # Unpublish first: an approval backing a published case cannot be deleted.
-            conn.execute(
-                text("UPDATE cases SET published_version_number = NULL WHERE id = :c"),
-                {"c": case_id},
-            )
-            conn.execute(
-                text(
-                    "DELETE FROM case_review_approvals WHERE case_version_id IN "
-                    "(SELECT id FROM case_versions WHERE case_id = :c)"
-                ),
-                {"c": case_id},
-            )
             conn.execute(text("DELETE FROM case_versions WHERE case_id = :c"), {"c": case_id})
             conn.execute(text("DELETE FROM cases WHERE id = :c"), {"c": case_id})
     eng.dispose()
@@ -71,14 +78,25 @@ def _case_with_version(conn, created, blueprint: str = '{"schema_version": "3.2"
 
 
 def _approve(conn, version_id) -> None:
+    blueprint = conn.execute(text("SELECT blueprint FROM case_versions WHERE id = :v"), {"v": version_id}).scalar()
     conn.execute(
         text(
             "INSERT INTO case_review_approvals (case_version_id, reviewer_user_id, "
             "reviewer_name, evidence_reference, blueprint_sha256) "
             "VALUES (:v, :u, 'Test reviewer', 'test-evidence', :h)"
         ),
-        {"v": version_id, "u": uuid4(), "h": "0" * 64},
+        {"v": version_id, "u": uuid4(), "h": receipt(blueprint)},
     )
+
+
+def _certified(conn, version_id) -> bool:
+    return conn.execute(
+        text(
+            "SELECT EXISTS (SELECT 1 FROM case_review_approvals a JOIN case_versions v ON v.id = a.case_version_id "
+            "WHERE v.id = :v AND a.snapshot_sha256 = encode(sha256(convert_to(v.blueprint::text, 'UTF8')), 'hex'))"
+        ),
+        {"v": version_id},
+    ).scalar()
 
 
 def test_publishing_without_approval_is_refused_at_commit(engine):
@@ -200,7 +218,7 @@ def test_fingerprint_is_computed_by_the_database(engine):
                 "evidence_reference, blueprint_sha256, snapshot_sha256) "
                 "VALUES (:v, :u, 'r', 'e', :h, 'forged')"
             ),
-            {"v": version_id, "u": uuid4(), "h": "0" * 64},
+            {"v": version_id, "u": uuid4(), "h": "a" * 64},
         )
     with eng.connect() as conn:
         stored, expected = conn.execute(
@@ -219,23 +237,59 @@ def test_approval_cannot_be_edited(engine):
     with eng.begin() as conn:
         _, version_id = _case_with_version(conn, created)
         _approve(conn, version_id)
-    with pytest.raises(DBAPIError, match="cannot be edited"), eng.begin() as conn:
+    with pytest.raises(DBAPIError, match="permanent records"), eng.begin() as conn:
         conn.execute(
             text("UPDATE case_review_approvals SET reviewer_name = 'someone else' WHERE case_version_id = :v"),
             {"v": version_id},
         )
 
 
-def test_approval_backing_a_published_case_cannot_be_deleted(engine):
+@pytest.mark.parametrize("published", [True, False])
+def test_approvals_can_never_be_deleted(engine, published):
     eng, created = engine
     with eng.begin() as conn:
         case_id, version_id = _case_with_version(conn, created)
         _approve(conn, version_id)
-        _publish(conn, case_id)
-    with pytest.raises(DBAPIError, match="cannot be deleted"), eng.begin() as conn:
+        if published:
+            _publish(conn, case_id)
+    with pytest.raises(DBAPIError, match="permanent records"), eng.begin() as conn:
         conn.execute(
             text("DELETE FROM case_review_approvals WHERE case_version_id = :v"), {"v": version_id}
         )
+
+
+def test_approvals_cannot_be_truncated(engine):
+    eng, created = engine
+    with eng.begin() as conn:
+        _, version_id = _case_with_version(conn, created)
+        _approve(conn, version_id)
+    with pytest.raises(DBAPIError, match="permanent records"), eng.begin() as conn:
+        conn.execute(text("TRUNCATE case_review_approvals CASCADE"))
+
+
+def test_receipt_must_be_a_sha256(engine):
+    eng, created = engine
+    with eng.begin() as conn:
+        _, version_id = _case_with_version(conn, created)
+    with pytest.raises(DBAPIError, match="hash_format"), eng.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO case_review_approvals (case_version_id, reviewer_user_id, reviewer_name, "
+                "evidence_reference, blueprint_sha256) VALUES (:v, :u, 'r', 'e', 'not-a-hash')"
+            ),
+            {"v": version_id, "u": uuid4()},
+        )
+
+
+def test_api_roles_cannot_truncate_clinical_tables(engine):
+    eng, _ = engine
+    with eng.connect() as conn:
+        for role in ("anon", "authenticated"):
+            for table in ("cases", "case_versions", "case_review_approvals", "simulation_sessions"):
+                allowed = conn.execute(
+                    text("SELECT has_table_privilege(:r, :t, 'TRUNCATE')"), {"r": role, "t": f"public.{table}"}
+                ).scalar()
+                assert allowed is False, f"{role} can TRUNCATE {table}"
 
 
 def test_restoring_an_unapproved_archived_case_is_refused(engine):
@@ -287,3 +341,100 @@ def test_playable_rule_matches_the_database_fingerprint(engine):
     )
     with Session(eng) as db:
         assert db.scalar(stmt) == version_id
+
+
+# --- two transactions at the same time ------------------------------------------------------
+
+
+def _in_thread(fn):
+    """Run fn in a thread; return (thread, box) where box gets ("ok", value) or ("error", exc)."""
+    box: list = []
+
+    def run():
+        try:
+            box.append(("ok", fn()))
+        except Exception as exc:  # noqa: BLE001 - reported to the test
+            box.append(("error", exc))
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, box
+
+
+def test_edit_then_concurrent_approve_and_publish_stays_consistent(engine):
+    """A edits a draft (uncommitted); B approves and publishes it. B waits for A, then
+    certifies what is actually stored, so the live case is always certified."""
+    eng, created = engine
+    with eng.begin() as conn:
+        case_id, version_id = _case_with_version(conn, created)
+    a = eng.connect()
+    tx_a = a.begin()
+    a.execute(
+        text("UPDATE case_versions SET blueprint = '{\"schema_version\": \"3.2\", \"edited\": true}'::jsonb WHERE id = :v"),
+        {"v": version_id},
+    )
+
+    def approve_and_publish():
+        with eng.begin() as b:
+            b.execute(text("SET LOCAL lock_timeout = '10s'"))
+            _approve(b, version_id)
+            _publish(b, case_id)
+
+    thread, box = _in_thread(approve_and_publish)
+    thread.join(1.0)
+    assert thread.is_alive(), "B must wait for A's row lock"
+    tx_a.commit()
+    a.close()
+    thread.join(15)
+    assert box and box[0][0] in {"ok", "error"}
+    with eng.connect() as conn:
+        live = conn.execute(
+            text("SELECT published_version_number FROM cases WHERE id = :c"), {"c": case_id}
+        ).scalar()
+        assert live is None or _certified(conn, version_id)
+
+
+def test_approve_then_concurrent_edit_is_refused(engine):
+    """B approves (uncommitted); A edits the same version. A waits, then hits the freeze."""
+    eng, created = engine
+    with eng.begin() as conn:
+        _, version_id = _case_with_version(conn, created)
+    b = eng.connect()
+    tx_b = b.begin()
+    _approve(b, version_id)
+
+    def edit():
+        with eng.begin() as a:
+            a.execute(text("SET LOCAL lock_timeout = '10s'"))
+            a.execute(
+                text("UPDATE case_versions SET blueprint = '{\"schema_version\": \"3.2\", \"late\": 1}'::jsonb WHERE id = :v"),
+                {"v": version_id},
+            )
+
+    thread, box = _in_thread(edit)
+    thread.join(1.0)
+    assert thread.is_alive(), "A must wait for B's lock on the version"
+    tx_b.commit()
+    b.close()
+    thread.join(15)
+    assert box[0][0] == "error" and "cannot change" in str(box[0][1])
+    with eng.connect() as conn:
+        assert _certified(conn, version_id)
+
+
+def test_publish_while_another_transaction_tries_to_delete_the_approval(engine):
+    """The old race (delete approval vs publish) cannot start: deletion is refused outright."""
+    eng, created = engine
+    with eng.begin() as conn:
+        case_id, version_id = _case_with_version(conn, created)
+        _approve(conn, version_id)
+    a = eng.connect()
+    tx_a = a.begin()
+    with pytest.raises(DBAPIError, match="permanent records"):
+        a.execute(text("DELETE FROM case_review_approvals WHERE case_version_id = :v"), {"v": version_id})
+    tx_a.rollback()
+    a.close()
+    with eng.begin() as conn:
+        _publish(conn, case_id)
+    with eng.connect() as conn:
+        assert _certified(conn, version_id)

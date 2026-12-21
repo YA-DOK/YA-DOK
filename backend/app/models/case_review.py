@@ -24,6 +24,7 @@ class CaseReviewApproval(Base):
     evidence_reference: Mapped[str] = mapped_column(String(500), nullable=False)
     blueprint_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     # Fingerprint of the exact stored blueprint text, always computed by a database
-    # trigger at insert (migration f11_0001); writers never supply it.
-    snapshot_sha256: Mapped[str] = mapped_column(String(64), server_default=FetchedValue(), nullable=False)
+    # trigger at insert (migration f11_0001); writers never supply it. NULL only for a
+    # legacy approval whose receipt did not match its blueprint: it certifies nothing.
+    snapshot_sha256: Mapped[str | None] = mapped_column(String(64), server_default=FetchedValue(), nullable=True)
     approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

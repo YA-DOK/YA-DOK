@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.models.case import CaseVersion, ClinicalCase
 from app.schemas.case_blueprint import CaseBlueprintV32, publication_issues
+from app.services.case_playability import version_is_certified
 
 
 class CaseNotFound(Exception):
@@ -114,12 +115,9 @@ def publish_case_version(db: Session, case_code: str, version_number: int) -> Li
     issues = publication_issues(blueprint) + _public_metadata_issues(blueprint)
     if issues:
         raise PublicationBlocked(issues)
-    # Validate independent server-recorded approval for the EXACT immutable snapshot.
-    # Importing JSON with review_status='approved' alone must never enable publication.
-    from app.models.case_review import CaseReviewApproval
-    from app.services.case_review import blueprint_hash
-    audit = db.scalar(select(CaseReviewApproval).where(CaseReviewApproval.case_version_id == version.id))
-    if audit is None or audit.blueprint_sha256 != blueprint_hash(version.blueprint):
+    # Independent server-recorded approval of the EXACT stored snapshot (one definition:
+    # case_playability). Importing JSON with review_status='approved' never enables publication.
+    if not version_is_certified(db, version.id):
         raise PublicationBlocked(["verified clinical approval audit record is missing or invalid"])
     unchanged = case.published_version_number == version_number and version.published_at is not None
     if not unchanged:
@@ -139,8 +137,19 @@ def archive_case(db: Session, case_code: str) -> LifecycleResult:
 
 
 def restore_case(db: Session, case_code: str) -> LifecycleResult:
+    """Un-archive. A published pointer must still name a certified version (checked
+    here for a clear 409; the database checks it again at commit)."""
     case = _locked_case(db, case_code)
     unchanged = case.archived_at is None
     if not unchanged:
+        if case.published_version_number is not None:
+            version = db.scalar(
+                select(CaseVersion).where(
+                    CaseVersion.case_id == case.id,
+                    CaseVersion.version_number == case.published_version_number,
+                )
+            )
+            if version is None or not version_is_certified(db, version.id):
+                raise PublicationBlocked(["the published version has no valid clinical approval"])
         case.archived_at = None
     return _result(case, unchanged=unchanged)

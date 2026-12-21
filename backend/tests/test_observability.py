@@ -30,6 +30,9 @@ def test_enabled_with_privacy_options(monkeypatch):
     assert dc["gen_ai"] == {"inputs": False, "outputs": False}
     assert dc["database_query_data"] is False
     assert dc["cookies"] == {"mode": "off"}
+    assert captured["traces_sampler"]({"parent_sampled": True}) == 0.0
+    assert captured["auto_session_tracking"] is False
+    assert captured["before_send_log"]({}, {}) is None
 
 
 def test_scrub_removes_bodies_identity_and_auth_headers():
@@ -79,14 +82,16 @@ def test_scrub_strips_queries_logs_breadcrumbs_frame_vars_and_db_error_text():
         },
     }
     out = scrub_event(event)
-    assert out["request"]["url"] == "https://api.yadok.app/auth/callback"
+    # No route template known for this event, so no URL at all (never the concrete one).
+    assert "url" not in out["request"]
     assert "query_string" not in out["request"]
     assert "breadcrumbs" not in out and "extra" not in out
     assert out["logentry"] == {"message": "turn failed for %s"}
     db_error, own_error = out["exception"]["values"]
     assert db_error["value"] == "[redacted]"
     assert "vars" not in db_error["stacktrace"]["frames"][0]
-    assert own_error["value"] == "judge timed out"
+    # Every message is redacted unless the exception class declares a public_code.
+    assert own_error["value"] == "[redacted]"
 
 
 def test_collection_turns_off_frame_variables_and_query_params():
@@ -106,8 +111,8 @@ def test_span_scrub_keeps_route_only():
         },
     }
     out = observability.scrub_span(span)
-    assert out["name"] == "GET /auth/callback"
-    assert out["attributes"] == {"url.full": "https://x/auth/callback", "http.route": "/auth/callback"}
+    assert out["name"] == "/auth/callback"
+    assert out["attributes"] == {"http.route": "/auth/callback"}
 
 
 def test_real_sdk_payload_never_contains_chat_text(monkeypatch):
