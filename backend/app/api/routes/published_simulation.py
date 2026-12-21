@@ -18,6 +18,7 @@ from app.models.profile import Profile
 from app.models.simulation_session import SimulationSessionModel
 from app.schemas.case_blueprint import CaseBlueprintV32, publication_issues
 from app.services.case_lifecycle import _public_metadata_issues
+from app.services.case_playability import playable_case_conditions
 from app.services.case_review import blueprint_hash
 from app.services.simulation_pg_service import _state
 from app.services.simulation_service import _json_safe
@@ -136,11 +137,14 @@ def start_published_case(
         ):
             raise HTTPException(404, "Published case not found")
 
+        # Same rule as the student catalogue (one definition of "playable").
         version = db.scalar(
-            select(CaseVersion).where(
-                CaseVersion.case_id == case.id,
-                CaseVersion.version_number == case.published_version_number,
-                CaseVersion.published_at.is_not(None),
+            select(CaseVersion)
+            .join(ClinicalCase, ClinicalCase.id == CaseVersion.case_id)
+            .where(
+                ClinicalCase.id == case.id,
+                CaseVersion.version_number == ClinicalCase.published_version_number,
+                *playable_case_conditions(),
             )
         )
 

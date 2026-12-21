@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.case import CaseVersion, ClinicalCase
+from app.services.case_playability import playable_case_conditions
 
 router = APIRouter(
     prefix="/cases",
@@ -76,11 +77,8 @@ def _published_query():
                 CaseVersion.version_number == ClinicalCase.published_version_number,
             ),
         )
-        .where(
-            ClinicalCase.archived_at.is_(None),
-            ClinicalCase.published_version_number.is_not(None),
-            CaseVersion.published_at.is_not(None),
-        )
+        # Same rule as session start: a listed case is always a startable case.
+        .where(*playable_case_conditions())
     )
 
 
