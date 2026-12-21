@@ -353,6 +353,8 @@ def test_database_and_application_compute_the_same_receipt(engine):
         assert conn.execute(text("SELECT public.yadok_canonical_sha256('1.5e400')")).scalar() is not None
         assert conn.execute(text("SELECT public.yadok_canonical_sha256(CAST(:p AS jsonb))"),
                             {"p": "0." + "0" * 400 + "1"}).scalar() is None
+        # Its EXCEPTION block cannot run in a parallel worker, so the planner must not send it there.
+        assert conn.execute(text("SELECT proparallel FROM pg_proc WHERE proname = 'yadok_canonical_sha256'")).scalar() == "u"
 
 
 def test_api_roles_have_no_access_to_clinical_tables(engine):

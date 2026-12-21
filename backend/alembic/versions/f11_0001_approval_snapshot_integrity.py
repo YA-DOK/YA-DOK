@@ -83,9 +83,11 @@ _HASH_FUNCTIONS = ("yadok_canonical_json(jsonb)", "yadok_canonical_sha256(jsonb)
 
 
 def _take_exclusive_locks() -> None:
-    """Freeze the clinical tables until commit, in the application's own lock order
-    (case, version, approval). Requires READ COMMITTED: under a stricter level this
-    transaction would judge the data as it was before the lock was granted."""
+    """Freeze the clinical tables until commit, in the order the application writes them
+    (case, version, approval). A read that takes them in another order can still deadlock
+    with this: PostgreSQL then stops one side, and a stopped upgrade has changed nothing.
+    Requires READ COMMITTED: under a stricter level this transaction would judge the data
+    as it was before the lock was granted."""
     op.execute(
         f"""
         DO $$
@@ -149,7 +151,7 @@ def _create_hash_functions() -> None:
         CREATE OR REPLACE FUNCTION public.yadok_canonical_sha256(value jsonb)
         RETURNS text
         LANGUAGE plpgsql
-        IMMUTABLE STRICT PARALLEL SAFE
+        IMMUTABLE STRICT PARALLEL UNSAFE  -- the EXCEPTION block needs a subtransaction
         SET search_path = ''
         AS $$
         BEGIN

@@ -153,6 +153,11 @@ class GroundTruth(StrictModel):
     debrief: Debrief
 
 
+def has_unstorable_character(text: str) -> bool:
+    """NUL and lone surrogates: valid in a Python string, refused by PostgreSQL."""
+    return any(c == "\x00" or "\ud800" <= c <= "\udfff" for c in text)
+
+
 class CaseBlueprintV32(StrictModel):
     schema_version: Literal["3.2"]
     case_id: str = Field(min_length=3, pattern=r"^[A-Za-z0-9_-]+$")
@@ -184,7 +189,7 @@ class CaseBlueprintV32(StrictModel):
                 pending += [*item.keys(), *item.values()]
             elif isinstance(item, (list, tuple)):
                 pending += item
-            elif isinstance(item, str) and any(c == "\x00" or "\ud800" <= c <= "\udfff" for c in item):
+            elif isinstance(item, str) and has_unstorable_character(item):
                 raise ValueError("text contains a character that cannot be stored")
         return value
 

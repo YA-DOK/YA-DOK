@@ -99,11 +99,14 @@ in logs never contain bound values either.
 
 1. Take a fresh backup, and pick a quiet moment: the three tables are locked while it runs
    (well under a second for our data; requests that need them wait).
-2. `alembic upgrade heads`. If something else holds the tables for 10 seconds it stops with
-   `lock timeout`: nothing was changed, run it again.
-3. If it stops and names live cases, their approval does not match what is stored. Archive
-   them, run it again, then bring them back as described below.
-4. If it warns about unfinished sessions, they are on versions without a valid approval.
+2. **Migrate first, deploy the new backend after.** The new code needs the new column; on
+   the old database its case pages fail, including the one used to archive a case in step 4.
+3. `alembic upgrade heads`. If it stops with `lock timeout` (something else held the tables
+   for 10 seconds) or `deadlock detected`, nothing was changed: run it again.
+4. If it stops and names live cases, their approval does not match what is stored. Archive
+   them, run it again, deploy the new backend and frontend, then bring them back as
+   described below.
+5. If it warns about unfinished sessions, they are on versions without a valid approval.
    Nothing needs to be done: students start again on a valid case.
 
 ### Bringing back an archived case without a valid approval

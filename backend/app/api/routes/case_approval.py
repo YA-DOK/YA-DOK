@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -14,7 +14,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.db_errors import integrity_rule
 from app.core.security import get_current_user
-from app.schemas.case_blueprint import CaseBlueprintV32
+from app.schemas.case_blueprint import CaseBlueprintV32, has_unstorable_character
 from app.services.case_lifecycle import CaseArchived, CaseNotFound, PublicationBlocked
 from app.services.case_review import approve_new_snapshot, clinician_is_allowed
 
@@ -27,6 +27,14 @@ class ClinicalApprovalRequest(BaseModel):
     medical_accuracy_confirmed: Literal[True]
     privacy_review_confirmed: Literal[True]
     source_review_confirmed: Literal[True]
+
+    @model_validator(mode="after")
+    def fits_the_approval_record(self):
+        if len((self.blueprint.meta.reviewed_by or "").strip()) > 200:
+            raise ValueError("meta.reviewed_by is longer than 200 characters")
+        if has_unstorable_character(self.evidence_reference):
+            raise ValueError("evidence_reference contains a character that cannot be stored")
+        return self
 
 
 class ApprovalResponse(BaseModel):
