@@ -75,7 +75,7 @@ def _isolated_pg_factory():
             "F03 requires a dedicated local PostgreSQL test database.",
         )
 
-    engine = create_engine(raw_url, pool_pre_ping=True)
+    engine = create_engine(raw_url, pool_pre_ping=True, hide_parameters=True)
 
     return sessionmaker(
         bind=engine,

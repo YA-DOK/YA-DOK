@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, String, func, text
+from sqlalchemy import DateTime, FetchedValue, ForeignKey, String, func, text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -23,4 +23,7 @@ class CaseReviewApproval(Base):
     reviewer_name: Mapped[str] = mapped_column(String(200), nullable=False)
     evidence_reference: Mapped[str] = mapped_column(String(500), nullable=False)
     blueprint_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Fingerprint of the exact stored blueprint text, always computed by a database
+    # trigger at insert (migration f11_0001); writers never supply it.
+    snapshot_sha256: Mapped[str] = mapped_column(String(64), server_default=FetchedValue(), nullable=False)
     approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

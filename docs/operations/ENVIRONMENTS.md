@@ -44,11 +44,26 @@ Disabled unless a DSN is configured. Set `SENTRY_DSN` (backend) and
 `NEXT_PUBLIC_SENTRY_DSN` (frontend), and optionally `SENTRY_ENVIRONMENT` /
 `NEXT_PUBLIC_SENTRY_ENVIRONMENT` (`staging`, `production`).
 
-What is sent: stack traces, route, release, environment. What is never sent:
-request or response bodies (patient chat, diagnoses, plans), user identity,
-cookies, auth headers, LLM prompts or answers, database query parameters,
-Session Replay. See `backend/app/core/observability.py` and
+What is sent: error type, stack trace (code lines only), route without query
+string, release, environment, and the message of our own exceptions.
+
+What is never sent: request or response bodies (patient chat, diagnoses,
+plans), user identity, IP addresses, cookies, headers outside a short
+allowlist, query strings (OAuth and recovery codes), local variables in stack
+frames, log message arguments, breadcrumbs, LLM prompts or answers, database
+query parameters, the text of database/driver errors (they can quote stored
+values), Session Replay. Performance tracing is off (`SENTRY_TRACES_SAMPLE_RATE=0`);
+if it is ever turned on, spans are reduced to route-level metadata.
+
+Two tests send a real event through each SDK and fail if chat text, an email,
+a cookie or a code in a URL appears in what would be sent:
+`backend/tests/test_observability.py` and
+`frontend/scripts/test-sentry-privacy.mjs`. See
+`backend/app/core/observability.py` and
 `frontend/lib/observability/sentry-options.ts`.
+
+SQLAlchemy engines are created with `hide_parameters=True`, so database errors
+in logs never contain bound values either.
 
 ## Branch protection (GitHub settings, done by a repository admin)
 

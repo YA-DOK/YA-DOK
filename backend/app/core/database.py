@@ -15,6 +15,9 @@ if settings.database_url:
     engine = create_engine(
         settings.database_url,
         pool_pre_ping=True,
+        # Error messages (and so error reports/logs) never quote bound values
+        # such as chat text, diagnoses, plans or user ids.
+        hide_parameters=True,
         connect_args={
             "sslmode": ("disable" if make_url(settings.database_url).host in ("localhost", "127.0.0.1", "::1") else "require"),
             # Fail fast on a network/DNS blip instead of hanging a request for minutes.
