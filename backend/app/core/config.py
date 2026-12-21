@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     ya_dok_case_builder_sandbox: str = "0"
     ya_dok_case_builder_sandbox_live: str = "0"
 
+    # Error monitoring (Sentry). Empty DSN = disabled (local, tests, CI).
+    sentry_dsn: str = ""
+    sentry_environment: str = ""  # defaults to app_env
+    sentry_traces_sample_rate: float = 0.1
+
     # Supabase
     supabase_url: str = ""
     supabase_key: str = ""

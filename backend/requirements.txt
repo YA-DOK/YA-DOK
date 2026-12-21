@@ -11,3 +11,4 @@ pytest
 ruff
 
 openpyxl==3.1.5
+sentry-sdk[fastapi]==3.1.0

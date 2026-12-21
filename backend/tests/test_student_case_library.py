@@ -98,6 +98,10 @@ def test_query_enforces_published_unarchived_pointer():
     assert "published_at is not null" in query
     assert "published_version_number is not null" in query
     assert "version_number = cases.published_version_number" in query
+    # Listed only when startable: clinically approved and runnable schema.
+    assert "case_review_approvals" in query
+    params = db.queries[0].compile(dialect=postgresql.dialect()).params.values()
+    assert "schema_version" in params and "3.2" in params
     assert "ground_truth" not in query
 
 
