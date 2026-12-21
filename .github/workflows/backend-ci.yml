@@ -8,10 +8,9 @@ on:
       - "backend/**"
       - ".github/workflows/backend-ci.yml"
 
+  # No path filter on pull requests: this workflow's jobs are required checks on
+  # develop and main, and a required check that never starts blocks the merge forever.
   pull_request:
-    paths:
-      - "backend/**"
-      - ".github/workflows/backend-ci.yml"
 
 jobs:
   test:

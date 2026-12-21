@@ -69,6 +69,9 @@ in logs never contain bound values either.
 
 For `develop` and `main`:
 
-- Require a pull request with 1 approval (already on for `develop`).
-- **Require status checks to pass**: `Backend CI / test`, `Backend CI / database`, `Frontend CI / check`.
+- Require a pull request with 1 approval (already on for `develop`); dismiss stale approvals on new
+  commits; require approval of the most recent push (the person who pushed last cannot be the approver).
+- **Require status checks to pass**, branch up to date: `test`, `database` (Backend CI), `check`
+  (Frontend CI). These workflows run on every pull request (no path filter) so the checks always report.
+- Require conversation resolution; block force pushes and deletions.
 - **Do not allow bypassing the above settings** (include administrators).
