@@ -1,4 +1,5 @@
 
+import contextlib
 import os
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -10,6 +11,7 @@ from app.ai.llm.openrouter import OpenRouterProvider
 from app.core.config import settings
 from app.core.security import get_current_user
 from app.services.simulation_pg_service import (
+    CaseVersionNotCertified,
     PostgresSimulationService,
     SessionNotFound,
 )
@@ -75,7 +77,7 @@ def _isolated_pg_factory():
             "F03 requires a dedicated local PostgreSQL test database.",
         )
 
-    engine = create_engine(raw_url, pool_pre_ping=True)
+    engine = create_engine(raw_url, pool_pre_ping=True, hide_parameters=True)
 
     return sessionmaker(
         bind=engine,
@@ -451,7 +453,9 @@ def list_my_simulation_sessions(
                     if datetime.now(UTC) >= start + timedelta(minutes=minutes):
                         due_ids.append(str(row.id))
         for session_id in due_ids:
-            pg.load(user_id, session_id)
+            # One session on a case version without a valid approval must not hide the history.
+            with contextlib.suppress(CaseVersionNotCertified):
+                pg.load(user_id, session_id)
 
         with pg.session_factory() as db:
             rows = db.execute(

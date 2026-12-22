@@ -166,3 +166,44 @@ def test_publish_refuses_missing_clinician_audit():
     with pytest.raises(PublicationBlocked):
         publish_case_version(db,"SYNTHETIC-CASE-01",1)
     assert db.case.published_version_number is None
+
+
+def test_text_the_database_cannot_store_is_refused_by_the_schema():
+    import pytest
+    from pydantic import ValidationError
+
+    from tests.test_case_lifecycle_api import approved_blueprint
+    for bad in ("a\x00b", "a\ud800b"):
+        bp = approved_blueprint()
+        bp["meta"]["metrics"] = {"note": [bad]}
+        with pytest.raises(ValidationError, match="cannot be stored"):
+            CaseBlueprintV32.model_validate(bp)
+
+
+def test_bad_text_in_an_approval_is_a_422_over_http(monkeypatch):
+    """Through the real app: a lone surrogate must not break the error answer itself."""
+    import json
+
+    from app.main import app
+    from tests.test_case_lifecycle_api import approved_blueprint
+    db = MinimalDB()
+    monkeypatch.setitem(app.dependency_overrides, get_db, lambda: db)
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: {"id": UID, "email": "x"})
+    http = TestClient(app)
+
+    def approve(evidence="signed-review-document-123", **meta):
+        blueprint = approved_blueprint()
+        blueprint["meta"].update(meta)
+        body = {"blueprint": blueprint, "evidence_reference": evidence, "medical_accuracy_confirmed": True,
+                "privacy_review_confirmed": True, "source_review_confirmed": True}
+        return http.post("/api/v1/admin/cases/SYNTHETIC-CASE-01/approve", content=json.dumps(body),
+                         headers={"Content-Type": "application/json"})
+
+    assert approve().status_code == 403  # valid body: gets as far as the reviewer check
+    for refused in (approve(title="MARKER\ud800b"), approve(title="MARKER\x00b"),
+                    approve(evidence="MARKER-reference\ud800"), approve(evidence="MARKER-reference\x00"),
+                    approve(reviewed_by="MARKER" * 40)):
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"][0]["msg"]
+        assert "MARKER" not in refused.text
+    assert db.commit_calls == 0

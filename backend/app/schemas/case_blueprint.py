@@ -153,6 +153,11 @@ class GroundTruth(StrictModel):
     debrief: Debrief
 
 
+def has_unstorable_character(text: str) -> bool:
+    """NUL and lone surrogates: valid in a Python string, refused by PostgreSQL."""
+    return any(c == "\x00" or "\ud800" <= c <= "\udfff" for c in text)
+
+
 class CaseBlueprintV32(StrictModel):
     schema_version: Literal["3.2"]
     case_id: str = Field(min_length=3, pattern=r"^[A-Za-z0-9_-]+$")
@@ -171,6 +176,21 @@ class CaseBlueprintV32(StrictModel):
         # v3.2 template explicitly says underscore-prefixed metadata is documentation.
         if isinstance(value, dict):
             return {k: v for k, v in value.items() if not k.startswith("_")}
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def storable_text(cls, value: Any):
+        """PostgreSQL cannot store these in jsonb: a clear 422 here, not a failed INSERT."""
+        pending = [value]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, dict):
+                pending += [*item.keys(), *item.values()]
+            elif isinstance(item, (list, tuple)):
+                pending += item
+            elif isinstance(item, str) and has_unstorable_character(item):
+                raise ValueError("text contains a character that cannot be stored")
         return value
 
     @model_validator(mode="after")

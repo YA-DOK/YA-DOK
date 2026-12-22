@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "node scripts/test-point06-vad.cjs && node scripts/test-point06-conversation.cjs && node scripts/test-point06-stream-repair.cjs"
+    "test": "node scripts/test-point06-vad.cjs && node scripts/test-point06-conversation.cjs && node scripts/test-point06-stream-repair.cjs && node --experimental-strip-types --no-warnings scripts/test-sentry-privacy.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",

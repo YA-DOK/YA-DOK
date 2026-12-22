@@ -1,7 +1,7 @@
 """Synthetic builder artifact -> migrated DB -> sandbox session -> descriptive review.
 
-No external provider calls, student endpoint, or clinical approval. The enclosing
-DB transaction is always rolled back, including the user and session records.
+No external provider calls or student endpoint. A session pinned to the draft is
+refused until the version has a (test) approval. The enclosing DB transaction is always rolled back, including the user and session records.
 """
 from __future__ import annotations
 
@@ -18,7 +18,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.feature05.clinical_review import build_clinical_review
 from app.models.case import CaseBuilderImport, CaseVersion, ClinicalCase
 from app.models.simulation_session import SimulationSessionModel
-from app.services.simulation_pg_service import PostgresSimulationService
+from app.services.case_review import blueprint_hash
+from app.services.simulation_pg_service import (
+    CaseVersionNotCertified,
+    PostgresSimulationService,
+)
 from app.services.v4_builder_bridge import import_bundle, load_bundle, local_test_url
 from app.services.v4_sandbox_patient import (
     synthetic_patient_messages,
@@ -117,6 +121,12 @@ def test_pg_builder_to_sandbox_session_and_review():
                 service = PostgresSimulationService(sessionmaker(
                     bind=conn, join_transaction_mode="create_savepoint", expire_on_commit=False,
                 ))
+                with pytest.raises(CaseVersionNotCertified):
+                    service.create(str(owner), snapshot, case_version_id=str(version_id))
+                conn.execute(text(
+                    "INSERT INTO case_review_approvals (case_version_id, reviewer_user_id, reviewer_name, "
+                    "evidence_reference, blueprint_sha256) VALUES (:v, :u, 'Test reviewer', 'test', :h)"
+                ), {"v": version_id, "u": owner, "h": blueprint_hash(canonical)})
                 session = service.create(str(owner), snapshot, case_version_id=str(version_id))
                 sid = session.session_id
 

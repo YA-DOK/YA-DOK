@@ -10,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from app.models.simulation_action_request import SimulationActionRequestModel
 from app.models.simulation_event import SimulationEventModel
 from app.models.simulation_session import SimulationSessionModel
+from app.services.case_playability import version_is_certified
 from app.services.simulation_service import SimulationService, _json_safe
 from app.simulation.action_request import (
     classify_request,
@@ -27,6 +28,21 @@ from app.simulation.engine import (
 
 class SessionNotFound(Exception):
     pass
+
+
+class CaseVersionNotCertified(Exception):
+    """The session's case version has no valid clinical approval: it cannot go on.
+
+    Answered as 409 CASE_NOT_APPROVED for every route by the handler in ``app.main``,
+    the same code the patient chat uses.
+    """
+
+
+def _version_certified(db, case_version_id) -> bool:
+    # Development-only synthetic sessions have no version; every other session is held to
+    # the one definition in case_playability. A certified version stays certified
+    # (approvals are append-only, the snapshot is frozen), so no lock is needed.
+    return case_version_id is None or version_is_certified(db, case_version_id)
 
 
 def _state(session: SimulationSession) -> dict[str, Any]:
@@ -152,6 +168,8 @@ class PostgresSimulationService:
         session.mode = mode
 
         with self.session_factory.begin() as db:
+            if case_version_id and not _version_certified(db, UUID(str(case_version_id))):
+                raise CaseVersionNotCertified()
             row = SimulationSessionModel(
                 id=UUID(session.session_id),
                 user_id=UUID(str(user_id)),
@@ -179,7 +197,8 @@ class PostgresSimulationService:
         sid = UUID(str(session_id))
         uid = UUID(str(user_id))
 
-        # A GET is allowed to finalize an expired test attempt, atomically.
+        # A GET is allowed to finalize an expired test attempt, atomically. A completed
+        # session stays readable as history whatever happened to its case version since.
         with self.session_factory.begin() as db:
             row = db.scalar(
                 select(SimulationSessionModel).where(
@@ -196,6 +215,9 @@ class PostgresSimulationService:
             if expire_test_session_if_due(session):
                 self._save_state(row, session)
                 self._append_events(db, session, old_count)
+            session.case_version_certified = _version_certified(db, row.case_version_id)
+            if not session.is_completed and not session.case_version_certified:
+                raise CaseVersionNotCertified()
             return session
 
     def apply_action(
@@ -224,6 +246,11 @@ class PostgresSimulationService:
 
             if row is None:
                 raise SessionNotFound()
+
+            # Before the replay below, like the patient chat: an unfinished session on an
+            # uncertified version answers nothing. Reading it (load) still closes it if due.
+            if not row.is_completed and not _version_certified(db, row.case_version_id):
+                raise CaseVersionNotCertified()
 
             previous = db.get(
                 SimulationActionRequestModel,

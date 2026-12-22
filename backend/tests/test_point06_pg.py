@@ -11,7 +11,8 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
-from sqlalchemy import select
+from pg_evidence import bypass_triggers, purge_approvals, receipt
+from sqlalchemy import select, text
 from test_f03_postgres_integration import pg as pg_fixture  # noqa: F401
 from test_f04_core import FakeModel, blueprint, history_prediction
 
@@ -21,6 +22,7 @@ from app.ai.f04.service import ChatService
 from app.api.routes import patient_chat, voice
 from app.core.config import settings
 from app.models.case import CaseVersion, ClinicalCase
+from app.models.case_review import CaseReviewApproval
 from app.models.simulation_action_request import SimulationActionRequestModel
 from app.models.simulation_session import SimulationSessionModel
 
@@ -37,6 +39,10 @@ def case_session(pg_fixture):  # noqa: F811
         db.add(version)
         db.flush()
         version_id = version.id
+        db.add(CaseReviewApproval(
+            case_version_id=version_id, reviewer_user_id=uuid4(), reviewer_name="Test reviewer",
+            evidence_reference="test-evidence", blueprint_sha256=receipt(case),
+        ))
         catalog_id = catalog.id
     session = service.create(owner, case, str(version_id))
     sid = UUID(session.session_id)
@@ -46,6 +52,7 @@ def case_session(pg_fixture):  # noqa: F811
         with service.session_factory.begin() as db:
             db.delete(db.get(SimulationSessionModel, sid))
             db.flush()
+            purge_approvals(db, [version_id])
             db.delete(db.get(CaseVersion, version_id))
             db.flush()
             db.delete(db.get(ClinicalCase, catalog_id))
@@ -93,7 +100,12 @@ async def test_commit_rechecks_after_model_call(case_session, mutation):
                 elif mutation == "paused":
                     row.is_paused = True
                 elif mutation == "approval":
-                    db.get(CaseVersion, row.case_version_id).published_at = None
+                    # A legacy approval that certifies nothing (the only way certification can be lost).
+                    bypass_triggers(db)
+                    db.execute(
+                        text("UPDATE case_review_approvals SET snapshot_sha256 = NULL WHERE case_version_id = :v"),
+                        {"v": row.case_version_id},
+                    )
                 else:
                     record = db.get(SimulationActionRequestModel, (sid, request.client_message_id))
                     change = {"lease_token": "replacement"} if mutation == "lease" else {"expires_at": datetime.now(UTC).isoformat()}

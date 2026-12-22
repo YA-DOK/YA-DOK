@@ -27,6 +27,7 @@ from app.ai.examiner.service import EVALUATOR_VERSION
 from app.ai.llm.openrouter import OpenRouterProvider
 from app.core.config import settings
 from app.core.security import get_current_user
+from app.services.simulation_pg_service import CaseVersionNotCertified
 
 router = APIRouter(
     prefix="/simulation/sessions",
@@ -72,7 +73,7 @@ def _load_owned_session_and_blueprint(
 
         full_blueprint: dict[str, Any] | None = None
         case_ver_id = getattr(session, "case_version_id", None)
-        if case_ver_id:
+        if case_ver_id and session.case_version_certified:
             try:
                 from app.models.case import CaseVersion
 
@@ -111,6 +112,14 @@ async def get_simulation_evaluation(
             409,
             "AI Evaluation is available only after simulation completion.",
         )
+    if not getattr(session, "case_version_certified", True):
+        # No new grade against a case without a valid approval. The report the student
+        # already got stays readable as it is: it can never be rebuilt, so a newer
+        # evaluator, another language or changed references do not replace it.
+        kept = await run_in_threadpool(_stored_report, pg, session.session_id, user, None)
+        if kept is None:
+            raise CaseVersionNotCertified()
+        return kept
     key = f"{session.session_id}:{lang}"
     library = await run_in_threadpool(snapshot_for, diagnosis_key(full_blueprint or session.case_data))
 
@@ -205,8 +214,9 @@ async def _load_for_evaluation(
 
 
 def _stored_report(
-    pg: Any, session_id: str, user: dict[str, Any], lang: str
+    pg: Any, session_id: str, user: dict[str, Any], lang: str | None
 ) -> SimulationEvaluationReport | None:
+    """The saved report if this evaluator wrote it in ``lang``; ``lang=None`` = whatever is saved."""
     if pg is None:
         return None
     try:
@@ -224,8 +234,10 @@ def _stored_report(
             if (
                 existing is not None
                 and isinstance(existing.report_json, dict)
-                and existing.report_json.get("evaluator_version") == EVALUATOR_VERSION
-                and existing.report_json.get("language", "en") == lang
+                and (lang is None or (
+                    existing.report_json.get("evaluator_version") == EVALUATOR_VERSION
+                    and existing.report_json.get("language", "en") == lang
+                ))
             ):
                 return SimulationEvaluationReport.model_validate(existing.report_json)
     except Exception as exc:  # noqa: BLE001 - a cache miss must never block the report

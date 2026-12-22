@@ -1,13 +1,18 @@
 
+import json
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
 
 from app.api.routes import auth, health, simulation, users
 from app.core.config import settings
 from app.core.observability import init_sentry
+from app.services.simulation_pg_service import CaseVersionNotCertified
 
 # Before the app is built, so the FastAPI integration instruments it.
 init_sentry()
@@ -48,6 +53,25 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(CaseVersionNotCertified)
+async def case_version_not_certified(_request: Request, _exc: CaseVersionNotCertified) -> JSONResponse:
+    # One answer for every route that loads or advances a session.
+    return JSONResponse(status_code=409, content={
+        "code": "CASE_NOT_APPROVED",
+        "detail": "This case version has no valid clinical approval, so the session cannot continue.",
+    })
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_request: Request, exc: RequestValidationError) -> Response:
+    # FastAPI's own answer, except that it does not echo the submitted value, and is
+    # written as ASCII: a lone surrogate in the request must not turn the 422 into a 500.
+    errors = [{k: v for k, v in error.items() if k != "input"} for error in exc.errors()]
+    return Response(status_code=422, media_type="application/json",
+                    content=json.dumps({"detail": jsonable_encoder(errors)}))
+
 
 # Health endpoints
 app.include_router(

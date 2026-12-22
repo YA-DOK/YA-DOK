@@ -13,13 +13,11 @@ from app.api.routes.simulation import _pg_service
 from app.core.config import settings
 from app.core.security import get_current_user
 from app.models.case import CaseVersion, ClinicalCase
-from app.models.case_review import CaseReviewApproval
 from app.models.profile import Profile
 from app.models.simulation_session import SimulationSessionModel
 from app.schemas.case_blueprint import CaseBlueprintV32, publication_issues
 from app.services.case_lifecycle import _public_metadata_issues
 from app.services.case_playability import playable_case_conditions
-from app.services.case_review import blueprint_hash
 from app.services.simulation_pg_service import _state
 from app.services.simulation_service import _json_safe
 from app.simulation.engine import create_session
@@ -151,12 +149,6 @@ def start_published_case(
         if version is None:
             raise HTTPException(404, "Published case version not found")
 
-        approval = db.scalar(
-            select(CaseReviewApproval).where(
-                CaseReviewApproval.case_version_id == version.id
-            )
-        )
-
         try:
             blueprint = CaseBlueprintV32.model_validate(version.blueprint)
             valid = (
@@ -167,11 +159,8 @@ def start_published_case(
         except ValidationError:
             valid = False
 
-        if (
-            not valid
-            or approval is None
-            or approval.blueprint_sha256 != blueprint_hash(version.blueprint)
-        ):
+        # Certification (matching approval) is part of playable_case_conditions above.
+        if not valid:
             raise HTTPException(409, "Case approval verification failed")
 
         # Confidential blueprint stays server-side in PostgreSQL.
